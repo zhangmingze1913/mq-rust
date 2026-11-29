@@ -1,5 +1,7 @@
 //! Bounded in-memory message trace with optional rotated JSONL persistence.
 
+use bytes::Bytes;
+use mq_protocol::message::{new_msg_id, StoredMessage};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
@@ -7,8 +9,10 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+
+use crate::store::BrokerStore;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TraceEvent {
@@ -108,6 +112,7 @@ pub struct TraceLog {
     sample: u32,
     seq: AtomicU64,
     enabled: bool,
+    topic_store: Mutex<Option<Arc<BrokerStore>>>,
 }
 
 impl TraceLog {
@@ -119,6 +124,7 @@ impl TraceLog {
             sample: 1,
             seq: AtomicU64::new(0),
             enabled: true,
+            topic_store: Mutex::new(None),
         }
     }
 
@@ -131,6 +137,7 @@ impl TraceLog {
             sample: 1,
             seq: AtomicU64::new(0),
             enabled: false,
+            topic_store: Mutex::new(None),
         }
     }
 
@@ -181,7 +188,46 @@ impl TraceLog {
             sample: sample.max(1),
             seq: AtomicU64::new(0),
             enabled: true,
+            topic_store: Mutex::new(None),
         })
+    }
+
+    /// Mirror trace events into `RMQ_SYS_TRACE_TOPIC`.
+    pub fn attach_store(&self, store: Arc<BrokerStore>) {
+        *self.topic_store.lock().unwrap() = Some(store);
+    }
+
+    fn persist_topic(&self, event: &TraceEvent) {
+        let store = self.topic_store.lock().unwrap().clone();
+        let Some(store) = store else {
+            return;
+        };
+        let Ok(body) = serde_json::to_vec(event) else {
+            return;
+        };
+        let message = StoredMessage {
+            msg_id: new_msg_id(),
+            topic: "RMQ_SYS_TRACE_TOPIC".to_string(),
+            queue_id: 0,
+            queue_offset: 0,
+            physical_offset: 0,
+            sys_flag: 0,
+            flag: 0,
+            born_timestamp: event.timestamp,
+            born_host: [0; 4],
+            born_port: 0,
+            store_timestamp: event.timestamp,
+            store_host: [0; 4],
+            store_port: 0,
+            reconsume_times: 0,
+            prepared_transaction_offset: 0,
+            body: Bytes::from(body),
+            properties: format!(
+                "TRACE_EVENT\u{1}{}\u{2}MSG_ID\u{1}{}\u{2}",
+                event.event, event.msg_id
+            ),
+        };
+        let _ = store.append(message);
     }
 
     pub fn record(
@@ -221,6 +267,7 @@ impl TraceLog {
                 }
             }
         }
+        self.persist_topic(&event);
         let mut events = self.events.lock().unwrap();
         if events.len() >= self.capacity {
             events.pop_front();
@@ -268,6 +315,19 @@ impl TraceLog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trace_topic_mirrors_events() {
+        let store = Arc::new(BrokerStore::new(4));
+        let trace = TraceLog::new(10);
+        trace.attach_store(Arc::clone(&store));
+        trace.record("send", "orders", 0, 0, "MSG-1", Some("g1"));
+        let (messages, _, _) = store.read("RMQ_SYS_TRACE_TOPIC", 0, 0, 10).unwrap();
+        assert_eq!(messages.len(), 1);
+        let body: TraceEvent = serde_json::from_slice(&messages[0].body).unwrap();
+        assert_eq!(body.event, "send");
+        assert_eq!(body.msg_id, "MSG-1");
+    }
 
     #[test]
     fn trace_page_filters_and_offsets() {

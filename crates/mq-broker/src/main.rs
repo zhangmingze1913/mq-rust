@@ -104,6 +104,8 @@ struct Args {
     #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
     trace_enabled: bool,
     #[arg(long)]
+    trace_topic: bool,
+    #[arg(long)]
     sync_replicate: bool,
     #[arg(long, default_value = "async")]
     flush_disk_type: String,
@@ -172,6 +174,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             None => mq_broker::trace::TraceLog::new(args.trace_capacity),
         }
     });
+    if args.trace_topic {
+        trace.attach_store(Arc::clone(&store));
+    }
     let read_only = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let acl_secrets = Arc::new(
         args.acl_secrets
