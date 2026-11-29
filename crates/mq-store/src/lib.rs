@@ -69,11 +69,42 @@ impl CommitLog {
     /// rotated segments use their 20-digit base offset.
     pub fn open_dir(dir: impl AsRef<Path>, segment_bytes: u64) -> Result<Self> {
         let dir = dir.as_ref().to_path_buf();
-        std::fs::create_dir_all(&dir)?;
+        if !dir.is_dir() {
+            if dir.is_file() {
+                Self::migrate_legacy_layout(&dir)?;
+            } else {
+                std::fs::create_dir_all(&dir)?;
+            }
+        }
         let path = dir.join("00000000000000000000");
         let mut log = Self::open_layout(path, segment_bytes, true)?;
         log.recover()?;
         Ok(log)
+    }
+
+    /// Migrate `<base>` / `<base>.N` into `<base>/000...` + 20-digit segments.
+    fn migrate_legacy_layout(dir: &Path) -> Result<()> {
+        let first = dir.join("00000000000000000000");
+        let meta = PathBuf::from(format!("{}.meta", dir.display()));
+        let temp = PathBuf::from(format!("{}.migrate", dir.display()));
+        std::fs::rename(dir, &temp)?;
+        std::fs::create_dir_all(dir)?;
+        std::fs::rename(&temp, &first)?;
+        let mut len = std::fs::metadata(&first)?.len();
+        for index in 1..100_000usize {
+            let old = PathBuf::from(format!("{}.{}", dir.display(), index));
+            if !old.exists() {
+                break;
+            }
+            let target = dir.join(format!("{:020}", len));
+            len += std::fs::metadata(&old)?.len();
+            std::fs::rename(old, target)?;
+        }
+        if meta.exists() {
+            let target = PathBuf::from(format!("{}.meta", first.display()));
+            std::fs::rename(meta, target)?;
+        }
+        Ok(())
     }
 
     /// Open without scanning; useful for tests and for a caller that wants the
@@ -1013,6 +1044,27 @@ mod tests {
     fn rocketmq_default_layout_constants() {
         assert_eq!(DEFAULT_COMMITLOG_SEGMENT_BYTES, 1024 * 1024 * 1024);
         assert_eq!(CQ_SEGMENT_ENTRIES, 300_000);
+    }
+
+    #[test]
+    fn commitlog_open_dir_migrates_legacy_layout() {
+        let dir = temp_dir("commitlog-migrate");
+        let path = dir.join("commitlog");
+        let expected;
+        {
+            let mut log = CommitLog::open_with_segment(&path, 32).unwrap();
+            for i in 0..6 {
+                log.append(format!("payload-{i}").as_bytes()).unwrap();
+            }
+            expected = log.scan().unwrap();
+            assert!(dir.join("commitlog.1").exists());
+        }
+        assert!(path.is_file());
+        let mut log = CommitLog::open_dir(&path, 32).unwrap();
+        assert!(path.is_dir());
+        assert!(path.join("00000000000000000000").exists());
+        assert_eq!(log.scan().unwrap(), expected);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
