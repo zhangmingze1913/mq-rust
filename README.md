@@ -33,6 +33,11 @@ Producer/Consumer (RocketMQ Java SDK)
 
 设计文档见 [00-项目总览](docs/00-项目总览.md)、[06-技术架构](docs/06-技术架构.md)、[04-关键关注点](docs/04-关键关注点.md)。
 
+**RocketMQ 对标研究**：
+- [RocketMQ 事实型研究笔记](docs/research/rocketmq-architecture-notes.md)
+- [MQ-rust 差距评估](docs/research/mq-rust-gap-analysis.md)
+- [对标执行规划](docs/research/rocketmq-alignment-plan.md)
+
 ---
 
 ## 2. 已实现功能

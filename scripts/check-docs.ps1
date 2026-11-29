@@ -25,11 +25,11 @@ foreach ($pair in @(
     @("16", $doc16),
     @("20", $doc20)
 )) {
-    if ($pair[1] -notmatch "90 ") {
+    if ($pair[1] -notmatch "94 ") {
         $errors.Add("$($pair[0]) does not mention 94 tests")
     }
 }
-if ($changelog -notmatch "90 ") { $errors.Add("CHANGELOG does not mention 94 tests") }
+if ($changelog -notmatch "94 ") { $errors.Add("CHANGELOG does not mention 94 tests") }
 
 $zip = Join-Path $Root "dist\mq-rust-0.9.0-rc.1-win64.zip"
 if (-not (Test-Path $zip)) {
