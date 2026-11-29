@@ -209,6 +209,7 @@ impl IndexFile {
         let from = from_ms.max(self.begin_timestamp_ms);
         let to = to_ms.min(self.end_timestamp_ms);
         let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for position in 0..self.index_count {
             if out.len() >= max {
                 break;
@@ -222,7 +223,7 @@ impl IndexFile {
                 u32::from_be_bytes(self.map[entry_pos + 12..entry_pos + 16].try_into().unwrap())
                     as i64;
             let timestamp = self.begin_timestamp_ms + diff;
-            if timestamp >= from && timestamp <= to {
+            if timestamp >= from && timestamp <= to && seen.insert(phy_offset) {
                 out.push(IndexHit {
                     phy_offset,
                     timestamp_ms: timestamp,
@@ -302,6 +303,17 @@ mod tests {
         let hits = reopened.get("key-7", 8).unwrap();
         assert!(hits.iter().any(|hit| hit.phy_offset == 700));
         assert_eq!(reopened.query_by_time(1_000, 1_005, 100).unwrap().len(), 6);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn time_query_dedups_multiple_keys_for_same_message() {
+        let path = temp_path("dedup");
+        let mut index = IndexFile::open_with_capacity(&path, 8, 32).unwrap();
+        index.put("topic#K1", 100, 1_000).unwrap();
+        index.put("topic#K2", 100, 1_000).unwrap();
+        index.put("topic#K3", 200, 1_000).unwrap();
+        assert_eq!(index.query_by_time(1_000, 1_000, 100).unwrap().len(), 2);
         let _ = std::fs::remove_file(path);
     }
 
