@@ -278,6 +278,8 @@ async fn handle(
                 "messages": messages,
                 "body_bytes": bytes,
                 "commitlog_bytes": store.commitlog_bytes(),
+                "pending_half": store.pending_count(),
+                "op_records": store.op_count(),
                 "retained_dropped": store.retained_dropped(),
                 "read_only": read_only.load(std::sync::atomic::Ordering::Relaxed),
                 "topics_detail": store
