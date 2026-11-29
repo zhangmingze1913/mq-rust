@@ -35,6 +35,41 @@ pub struct TxStatusResponse {
     #[prost(bool, tag = "2")]
     pub pending: bool,
 }
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct IndexQueryRequest {
+    #[prost(string, tag = "1")]
+    pub topic: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub key: ::prost::alloc::string::String,
+    #[prost(int64, tag = "3")]
+    pub from_ms: i64,
+    #[prost(int64, tag = "4")]
+    pub to_ms: i64,
+    #[prost(uint32, tag = "5")]
+    pub limit: u32,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct IndexMessage {
+    #[prost(string, tag = "1")]
+    pub msg_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub topic: ::prost::alloc::string::String,
+    #[prost(int32, tag = "3")]
+    pub queue_id: i32,
+    #[prost(int64, tag = "4")]
+    pub queue_offset: i64,
+    #[prost(int64, tag = "5")]
+    pub physical_offset: i64,
+    #[prost(int64, tag = "6")]
+    pub born_timestamp: i64,
+    #[prost(string, tag = "7")]
+    pub properties: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct IndexQueryResponse {
+    #[prost(message, repeated, tag = "1")]
+    pub messages: ::prost::alloc::vec::Vec<IndexMessage>,
+}
 /// Generated server implementations.
 pub mod admin_server {
     #![allow(
@@ -61,6 +96,13 @@ pub mod admin_server {
             request: tonic::Request<super::TxStatusRequest>,
         ) -> std::result::Result<
             tonic::Response<super::TxStatusResponse>,
+            tonic::Status,
+        >;
+        async fn index_query(
+            &self,
+            request: tonic::Request<super::IndexQueryRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::IndexQueryResponse>,
             tonic::Status,
         >;
     }
@@ -254,6 +296,49 @@ pub mod admin_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = TxStatusSvc(inner);
+                        let codec = tonic::codec::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/mqrust.admin.v1.Admin/IndexQuery" => {
+                    #[allow(non_camel_case_types)]
+                    struct IndexQuerySvc<T: Admin>(pub Arc<T>);
+                    impl<T: Admin> tonic::server::UnaryService<super::IndexQueryRequest>
+                    for IndexQuerySvc<T> {
+                        type Response = super::IndexQueryResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::IndexQueryRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as Admin>::index_query(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = IndexQuerySvc(inner);
                         let codec = tonic::codec::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

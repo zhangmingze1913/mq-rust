@@ -15,7 +15,8 @@ pub mod proto {
 
 use proto::admin_server::{Admin, AdminServer};
 use proto::{
-    HealthRequest, HealthResponse, StatsRequest, StatsResponse, TxStatusRequest, TxStatusResponse,
+    HealthRequest, HealthResponse, IndexMessage, IndexQueryRequest, IndexQueryResponse,
+    StatsRequest, StatsResponse, TxStatusRequest, TxStatusResponse,
 };
 
 #[derive(Clone)]
@@ -56,6 +57,35 @@ impl Admin for AdminSvc {
         let tx_id = request.into_inner().tx_id;
         let pending = self.store.pending_half().iter().any(|h| h.tx_id == tx_id);
         Ok(Response::new(TxStatusResponse { tx_id, pending }))
+    }
+
+    async fn index_query(
+        &self,
+        request: Request<IndexQueryRequest>,
+    ) -> Result<Response<IndexQueryResponse>, Status> {
+        let request = request.into_inner();
+        let limit = request.limit.clamp(1, 1000) as usize;
+        let messages = if request.key.is_empty() {
+            self.store
+                .query_by_time(request.from_ms, request.to_ms, limit)
+        } else {
+            self.store.query_by_key(&request.topic, &request.key, limit)
+        }
+        .map_err(|err| Status::internal(err.to_string()))?;
+        Ok(Response::new(IndexQueryResponse {
+            messages: messages
+                .into_iter()
+                .map(|msg| IndexMessage {
+                    msg_id: msg.msg_id,
+                    topic: msg.topic,
+                    queue_id: msg.queue_id,
+                    queue_offset: msg.queue_offset,
+                    physical_offset: msg.physical_offset,
+                    born_timestamp: msg.born_timestamp,
+                    properties: msg.properties,
+                })
+                .collect(),
+        }))
     }
 }
 

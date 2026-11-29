@@ -6,6 +6,7 @@ service Admin {
   rpc Health(HealthRequest) returns (HealthResponse);
   rpc Stats(StatsRequest) returns (StatsResponse);
   rpc TxStatus(TxStatusRequest) returns (TxStatusResponse);
+  rpc IndexQuery(IndexQueryRequest) returns (IndexQueryResponse);
 }
 
 message HealthRequest {}
@@ -32,4 +33,26 @@ message TxStatusRequest {
 message TxStatusResponse {
   string tx_id = 1;
   bool pending = 2;
+}
+
+message IndexQueryRequest {
+  string topic = 1;
+  string key = 2;
+  int64 from_ms = 3;
+  int64 to_ms = 4;
+  uint32 limit = 5;
+}
+
+message IndexMessage {
+  string msg_id = 1;
+  string topic = 2;
+  int32 queue_id = 3;
+  int64 queue_offset = 4;
+  int64 physical_offset = 5;
+  int64 born_timestamp = 6;
+  string properties = 7;
+}
+
+message IndexQueryResponse {
+  repeated IndexMessage messages = 1;
 }
