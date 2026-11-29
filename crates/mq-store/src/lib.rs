@@ -729,6 +729,40 @@ impl ConsumeQueue {
         cq_segment_path(&self.path, index, self.segment_entries)
     }
 
+    /// Migrate `<topic>/<queueId>.cq` (+ `.1`, `.2`, ...) into the modern
+    /// `<topic>/<queueId>/000...` layout when opening the modern path.
+    fn migrate_legacy_cq(path: &Path) -> Result<()> {
+        if path.exists() {
+            return Ok(());
+        }
+        let Some(queue_dir) = path.parent() else {
+            return Ok(());
+        };
+        let Some(topic_dir) = queue_dir.parent() else {
+            return Ok(());
+        };
+        let Some(queue_name) = queue_dir.file_name() else {
+            return Ok(());
+        };
+        let legacy = topic_dir.join(format!("{}.cq", queue_name.to_string_lossy()));
+        if !legacy.is_file() {
+            return Ok(());
+        }
+        std::fs::create_dir_all(queue_dir)?;
+        std::fs::rename(&legacy, path)?;
+        let mut entries = std::fs::metadata(path)?.len() / CQ_ENTRY_LEN as u64;
+        for index in 1..100_000usize {
+            let old = topic_dir.join(format!("{}.cq.{}", queue_name.to_string_lossy(), index));
+            if !old.exists() {
+                break;
+            }
+            let target = queue_dir.join(format!("{:020}", entries));
+            entries += std::fs::metadata(&old)?.len() / CQ_ENTRY_LEN as u64;
+            std::fs::rename(old, target)?;
+        }
+        Ok(())
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::open_with_segment(path, CQ_SEGMENT_ENTRIES)
     }
@@ -736,6 +770,7 @@ impl ConsumeQueue {
     pub fn open_with_segment(path: impl AsRef<Path>, segment_entries: u64) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         let segment_entries = segment_entries.max(1);
+        Self::migrate_legacy_cq(&path)?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -1171,6 +1206,36 @@ mod tests {
         assert_eq!(read.len(), 6);
         assert_eq!(read[0].commitlog_offset, 4);
         assert_eq!(read[5].commitlog_offset, 9);
+    }
+
+    #[test]
+    fn consumequeue_migrates_legacy_layout() {
+        let dir = temp_dir("cq-migrate");
+        let legacy = dir.join("topic").join("0.cq");
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        let mut offset = 0i64;
+        for (index, count) in [4usize, 4, 2].into_iter().enumerate() {
+            let mut bytes = Vec::new();
+            for _ in 0..count {
+                bytes.extend_from_slice(&offset.to_be_bytes());
+                bytes.extend_from_slice(&1i32.to_be_bytes());
+                bytes.extend_from_slice(&0i64.to_be_bytes());
+                offset += 1;
+            }
+            let path = if index == 0 {
+                legacy.clone()
+            } else {
+                PathBuf::from(format!("{}.{}", legacy.display(), index))
+            };
+            std::fs::write(path, bytes).unwrap();
+        }
+        let modern = dir.join("topic").join("0").join("00000000000000000000");
+        let mut cq = ConsumeQueue::open_with_segment(&modern, 4).unwrap();
+        assert_eq!(cq.len(), 10);
+        assert_eq!(cq.read(8, 2).unwrap()[1].commitlog_offset, 9);
+        assert!(!legacy.exists());
+        assert!(modern.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
