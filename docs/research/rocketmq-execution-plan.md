@@ -73,6 +73,8 @@
 - 重试阶梯/最大次数/DLQ；
 - 2 消费者广播全量、集群单份。
 
+**状态：🟡 R279 完成 Broker 侧广播模型与 offset 跳过；Java E2E 待补。**
+
 ### R7：Proxy + gRPC
 
 - 新增 `mq-proxy` crate（rocketmq-apis protobuf）；

@@ -978,9 +978,11 @@ async fn handle_command(
             let commit_offset: i64 = get(ext, "commitOffset")?
                 .parse()
                 .map_err(|e| MqError::Protocol(format!("bad commitOffset: {e}")))?;
-            config
-                .store
-                .update_offset(group, topic, queue_id, commit_offset);
+            if !config.store.is_broadcast_consumer(group) {
+                config
+                    .store
+                    .update_offset(group, topic, queue_id, commit_offset);
+            }
             tracing::info!(
                 group,
                 topic,
@@ -1314,6 +1316,11 @@ async fn handle_command(
                                     client_id,
                                     &peer.to_string(),
                                 );
+                                if let Some(model) =
+                                    consumer.get("messageModel").and_then(|v| v.as_str())
+                                {
+                                    config.store.register_consumer_model(group, model);
+                                }
                                 if let Some(subs) = consumer
                                     .get("subscriptionDataSet")
                                     .and_then(|v| v.as_array())

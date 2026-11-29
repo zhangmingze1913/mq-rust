@@ -255,6 +255,7 @@ pub struct BrokerStore {
     retry_log: Option<Mutex<CommitLog>>,
     delay_log: Option<Mutex<CommitLog>>,
     consumers: RwLock<HashMap<String, HashMap<String, Instant>>>,
+    consumer_models: RwLock<HashMap<String, String>>,
     consumer_addrs: RwLock<HashMap<String, String>>,
     producers: RwLock<HashMap<String, HashMap<String, Instant>>>,
     producer_addrs: RwLock<HashMap<String, String>>,
@@ -300,6 +301,7 @@ impl BrokerStore {
             retry_log: None,
             delay_log: None,
             consumers: RwLock::new(HashMap::new()),
+            consumer_models: RwLock::new(HashMap::new()),
             consumer_addrs: RwLock::new(HashMap::new()),
             producers: RwLock::new(HashMap::new()),
             producer_addrs: RwLock::new(HashMap::new()),
@@ -412,6 +414,7 @@ impl BrokerStore {
             retry_log: Some(Mutex::new(retry_log)),
             delay_log: Some(Mutex::new(delay_log)),
             consumers: RwLock::new(HashMap::new()),
+            consumer_models: RwLock::new(HashMap::new()),
             consumer_addrs: RwLock::new(HashMap::new()),
             producers: RwLock::new(HashMap::new()),
             producer_addrs: RwLock::new(HashMap::new()),
@@ -1731,6 +1734,24 @@ impl BrokerStore {
             .cloned()
     }
 
+    pub fn register_consumer_model(&self, group: &str, model: &str) {
+        if !group.is_empty() && !model.is_empty() {
+            self.consumer_models
+                .write()
+                .unwrap()
+                .insert(group.to_string(), model.to_string());
+        }
+    }
+
+    pub fn is_broadcast_consumer(&self, group: &str) -> bool {
+        self.consumer_models
+            .read()
+            .unwrap()
+            .get(group)
+            .map(|model| model.eq_ignore_ascii_case("BROADCASTING"))
+            .unwrap_or(false)
+    }
+
     pub fn register_consumer(&self, group: &str, client_id: &str) {
         self.consumers
             .write()
@@ -2290,6 +2311,16 @@ mod tests {
             body: Bytes::from_static(b"hello"),
             properties: String::new(),
         }
+    }
+
+    #[test]
+    fn broadcast_consumer_model_is_tracked_per_group() {
+        let store = BrokerStore::new(1);
+        assert!(!store.is_broadcast_consumer("g1"));
+        store.register_consumer_model("g1", "BROADCASTING");
+        assert!(store.is_broadcast_consumer("g1"));
+        store.register_consumer_model("g2", "CLUSTERING");
+        assert!(!store.is_broadcast_consumer("g2"));
     }
 
     #[test]
