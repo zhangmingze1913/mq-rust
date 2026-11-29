@@ -386,17 +386,15 @@ impl BrokerStore {
         let mut logs = Vec::with_capacity(shards);
         let mut writer = None;
         if shards == 1 && group_commit {
-            let mut log = CommitLog::open_with_segment(root.join("commitlog-0"), segment_bytes)?;
+            let mut log = CommitLog::open_dir(root.join("commitlog-0"), segment_bytes)?;
             records.extend(log.scan()?);
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || run_commit_writer(log, rx));
             writer = Some(CommitWriter { tx });
         } else {
             for i in 0..shards {
-                let mut log = CommitLog::open_with_segment(
-                    root.join(format!("commitlog-{i}")),
-                    segment_bytes,
-                )?;
+                let mut log =
+                    CommitLog::open_dir(root.join(format!("commitlog-{i}")), segment_bytes)?;
                 records.extend(log.scan()?);
                 logs.push(Mutex::new(log));
             }
@@ -623,9 +621,8 @@ impl BrokerStore {
                 messages.sort_by_key(|msg| msg.physical_offset);
                 let path = root.join(format!("commitlog-{shard}"));
                 let tmp = root.join(format!("commitlog-{shard}.compact"));
-                let _ = std::fs::remove_file(&tmp);
-                let _ = std::fs::remove_file(tmp.with_extension("compact.1"));
-                let mut log = CommitLog::open_with_segment(&tmp, 256 * 1024 * 1024)?;
+                let _ = std::fs::remove_dir_all(&tmp);
+                let mut log = CommitLog::open_dir(&tmp, 256 * 1024 * 1024)?;
                 for msg in &messages {
                     let payload = msg.encode();
                     let appended = log.append(&payload)?;
@@ -635,19 +632,13 @@ impl BrokerStore {
                     );
                 }
                 drop(log);
-                let prefix = format!("commitlog-{shard}");
-                for entry in std::fs::read_dir(&root)? {
-                    let entry = entry?;
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    if name == prefix
-                        || (name.starts_with(&format!("{prefix}."))
-                            && !name.starts_with(&format!("{prefix}.compact")))
-                    {
-                        let _ = std::fs::remove_file(entry.path());
-                    }
+                let _ = std::fs::remove_dir_all(&path);
+                let _ = std::fs::remove_file(&path);
+                for index in 1..16 {
+                    let _ = std::fs::remove_file(format!("{}.{}", path.display(), index));
                 }
                 std::fs::rename(&tmp, &path)?;
-                let reopened = CommitLog::open_with_segment(&path, 256 * 1024 * 1024)?;
+                let reopened = CommitLog::open_dir(&path, 256 * 1024 * 1024)?;
                 *self.logs[shard].lock().unwrap() = reopened;
             }
         }
@@ -2955,7 +2946,7 @@ mod tests {
         store.repair_cq_force().unwrap();
         let (msgs, _, _) = store.read("compact", 0, 0, 10).unwrap();
         assert_eq!(msgs.len(), 1);
-        let path = dir.join("commitlog-0");
+        let path = dir.join("commitlog-0").join("00000000000000000000");
         assert!(std::fs::metadata(path).unwrap().len() < 4096);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2981,7 +2972,7 @@ mod tests {
         store.compact_now().unwrap();
         let (msgs, _, _) = store.read("compactg", 0, 0, 10).unwrap();
         assert_eq!(msgs.len(), 1);
-        let path = dir.join("commitlog-0");
+        let path = dir.join("commitlog-0").join("00000000000000000000");
         assert!(std::fs::metadata(path).unwrap().len() < 4096);
         let _ = std::fs::remove_dir_all(&dir);
     }

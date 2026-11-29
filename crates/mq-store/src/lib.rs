@@ -339,6 +339,34 @@ impl CommitLog {
             return Ok(0);
         }
         let freed: u64 = self.segments[..drop_count].iter().map(|s| s.len).sum();
+        if self.modern_names {
+            let old_paths: Vec<PathBuf> = (0..self.segments.len())
+                .map(|i| self.segment_path(i))
+                .collect();
+            let old_lens: Vec<u64> = self.segments.iter().map(|s| s.len).collect();
+            for path in &old_paths[..drop_count] {
+                let _ = std::fs::remove_file(path);
+            }
+            self.segments.clear();
+            let new_base = self.base + freed;
+            let mut len = new_base;
+            for (offset, old_path) in old_paths[drop_count..].iter().enumerate() {
+                let target = if offset == 0 {
+                    self.path.clone()
+                } else {
+                    self.path
+                        .parent()
+                        .unwrap_or_else(|| Path::new("."))
+                        .join(format!("{:020}", len))
+                };
+                std::fs::rename(old_path, target)?;
+                len += old_lens[drop_count + offset];
+            }
+            self.base = new_base;
+            self.persist_base();
+            self.reopen_segments()?;
+            return Ok(freed);
+        }
         let old_count = self.segments.len();
         self.segments.clear();
         for index in 0..drop_count {
@@ -375,6 +403,11 @@ impl CommitLog {
         for index in 0..100_000usize {
             let path = if index == 0 {
                 self.path.clone()
+            } else if self.modern_names {
+                self.path
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join(format!("{:020}", len))
             } else {
                 PathBuf::from(format!("{}.{}", self.path.display(), index))
             };
@@ -400,6 +433,9 @@ impl CommitLog {
                 map,
             });
             len += file_len;
+            if index > 0 && self.modern_names && file_len == 0 {
+                break;
+            }
         }
         self.segments = segments;
         Ok(())
