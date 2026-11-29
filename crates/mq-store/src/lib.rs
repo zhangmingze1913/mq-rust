@@ -585,13 +585,26 @@ pub struct ConsumeQueue {
 
 const CQ_SEGMENT_ENTRIES: u64 = 300_000;
 
+fn cq_segment_path(base: &Path, index: usize, segment_entries: u64) -> PathBuf {
+    let dir = base.parent().unwrap_or_else(|| Path::new("."));
+    if index == 0 {
+        dir.join("00000000000000000000")
+    } else {
+        dir.join(format!("{:020}", index as u64 * segment_entries))
+    }
+}
+
+fn cq_legacy_path(base: &Path, index: usize) -> PathBuf {
+    if index == 0 {
+        base.to_path_buf()
+    } else {
+        PathBuf::from(format!("{}.{}", base.display(), index))
+    }
+}
+
 impl ConsumeQueue {
     fn segment_path(&self, index: usize) -> PathBuf {
-        if index == 0 {
-            self.path.clone()
-        } else {
-            PathBuf::from(format!("{}.{}", self.path.display(), index))
-        }
+        cq_segment_path(&self.path, index, self.segment_entries)
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -608,14 +621,17 @@ impl ConsumeQueue {
         let mut maps = Vec::new();
         let mut entries = 0u64;
         for index in 0..100_000usize {
-            let segment = if index == 0 {
-                path.clone()
+            let modern = cq_segment_path(&path, index, segment_entries);
+            let legacy = cq_legacy_path(&path, index);
+            let segment = if modern.exists() {
+                modern
+            } else if legacy.exists() {
+                legacy
+            } else if index == 0 {
+                modern
             } else {
-                PathBuf::from(format!("{}.{}", path.display(), index))
-            };
-            if index > 0 && !segment.exists() {
                 break;
-            }
+            };
             let file = OpenOptions::new()
                 .create(true)
                 .truncate(false)
@@ -720,19 +736,15 @@ impl ConsumeQueue {
         self.segments.clear();
         self.maps.clear();
         for index in 1..extra {
-            let path = if index == 0 {
-                self.path.clone()
-            } else {
-                PathBuf::from(format!("{}.{}", self.path.display(), index))
-            };
-            let _ = std::fs::remove_file(path);
+            let _ = std::fs::remove_file(self.segment_path(index));
+            let _ = std::fs::remove_file(cq_legacy_path(&self.path, index));
         }
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .open(&self.path)?;
+            .open(self.segment_path(0))?;
         file.set_len(0)?;
         self.segments.push(file);
         self.maps.push(None);
@@ -761,25 +773,15 @@ impl ConsumeQueue {
             let old_count = self.segments.len();
             self.segments.clear();
             for index in 0..drop_segments {
-                let path = if index == 0 {
-                    self.path.clone()
-                } else {
-                    PathBuf::from(format!("{}.{}", self.path.display(), index))
-                };
-                let _ = std::fs::remove_file(path);
+                let _ = std::fs::remove_file(self.segment_path(index));
+                let _ = std::fs::remove_file(cq_legacy_path(&self.path, index));
             }
             for index in drop_segments..old_count {
-                let from = if index == 0 {
-                    self.path.clone()
-                } else {
-                    PathBuf::from(format!("{}.{}", self.path.display(), index))
-                };
+                let modern = self.segment_path(index);
+                let legacy = cq_legacy_path(&self.path, index);
+                let from = if modern.exists() { modern } else { legacy };
                 let to_index = index - drop_segments;
-                let to = if to_index == 0 {
-                    self.path.clone()
-                } else {
-                    PathBuf::from(format!("{}.{}", self.path.display(), to_index))
-                };
+                let to = self.segment_path(to_index);
                 std::fs::rename(from, to)?;
             }
             self.reopen_segments()?;
@@ -794,14 +796,17 @@ impl ConsumeQueue {
         let mut segments = Vec::new();
         let mut maps = Vec::new();
         for index in 0..100_000usize {
-            let path = if index == 0 {
-                self.path.clone()
+            let modern = self.segment_path(index);
+            let legacy = cq_legacy_path(&self.path, index);
+            let path = if modern.exists() {
+                modern
+            } else if legacy.exists() {
+                legacy
+            } else if index == 0 {
+                modern
             } else {
-                PathBuf::from(format!("{}.{}", self.path.display(), index))
-            };
-            if index > 0 && !path.exists() {
                 break;
-            }
+            };
             let file = OpenOptions::new()
                 .create(true)
                 .truncate(false)
@@ -1061,15 +1066,15 @@ mod tests {
             .unwrap();
         }
         assert_eq!(cq.len(), 10);
-        assert!(dir.join("0.cq.1").exists());
-        assert!(dir.join("0.cq.2").exists());
+        assert!(dir.join("00000000000000000004").exists());
+        assert!(dir.join("00000000000000000008").exists());
         let read = cq.read(3, 5).unwrap();
         assert_eq!(read.len(), 5);
         assert_eq!(read[0].commitlog_offset, 3);
         assert_eq!(read[4].commitlog_offset, 7);
         cq.truncate().unwrap();
         assert_eq!(cq.len(), 0);
-        assert!(!dir.join("0.cq.1").exists());
+        assert!(!dir.join("00000000000000000004").exists());
         drop(cq);
         let reopened = ConsumeQueue::open(&path).unwrap();
         assert_eq!(reopened.len(), 0);

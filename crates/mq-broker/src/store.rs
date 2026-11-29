@@ -953,7 +953,8 @@ impl BrokerStore {
                 let path = root
                     .join("cq")
                     .join(&topic_dir)
-                    .join(format!("{queue_id}.cq"));
+                    .join(queue_id.to_string())
+                    .join("00000000000000000000");
                 let mut cq = ConsumeQueue::open_with_segment(
                     &path,
                     self.cq_segment_entries.load(Ordering::Relaxed),
@@ -1317,7 +1318,8 @@ impl BrokerStore {
         Some(
             root.join("cq")
                 .join(topic_dir)
-                .join(format!("{queue_id}.cq")),
+                .join(queue_id.to_string())
+                .join("00000000000000000000"),
         )
     }
 
@@ -2539,7 +2541,13 @@ mod tests {
         let mut c = sample("orders", 0);
         c.msg_id = "CQ-C".into();
         store.append(c).unwrap();
-        let mut cq = ConsumeQueue::open(dir.join("cq").join("orders").join("0.cq")).unwrap();
+        let mut cq = ConsumeQueue::open(
+            dir.join("cq")
+                .join("orders")
+                .join("0")
+                .join("00000000000000000000"),
+        )
+        .unwrap();
         assert_eq!(cq.len(), 3);
         let entries = cq.read(0, 10).unwrap();
         assert_eq!(entries.len(), 3);
@@ -2595,7 +2603,11 @@ mod tests {
                 store.append(msg).unwrap();
             }
         }
-        let path = dir.join("cq").join("orders").join("0.cq");
+        let path = dir
+            .join("cq")
+            .join("orders")
+            .join("0")
+            .join("00000000000000000000");
         {
             let mut cq = ConsumeQueue::open(&path).unwrap();
             cq.append(CqEntry {
@@ -2639,7 +2651,11 @@ mod tests {
         assert_eq!((start, len, msgs.len()), (5, 10, 5));
         assert_eq!(msgs[0].queue_offset, 5);
         assert_eq!(msgs[4].queue_offset, 9);
-        let cq_path = dir.join("cq").join("orders").join("0.cq");
+        let cq_path = dir
+            .join("cq")
+            .join("orders")
+            .join("0")
+            .join("00000000000000000000");
         let cq = ConsumeQueue::open(cq_path).unwrap();
         assert_eq!(cq.len(), 5);
         assert!(store.find_by_msg_id("RET-0").is_none());
