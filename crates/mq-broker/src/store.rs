@@ -1521,6 +1521,17 @@ impl BrokerStore {
         half_msg.queue_id = 0;
         half_msg.queue_offset = 0;
         half_msg.physical_offset = 0;
+        half_msg.properties = append_property(&half_msg.properties, "REAL_TOPIC", &msg.topic);
+        half_msg.properties = append_property(
+            &half_msg.properties,
+            "REAL_QUEUE_ID",
+            &msg.queue_id.to_string(),
+        );
+        half_msg.properties = append_property(
+            &half_msg.properties,
+            "REAL_QUEUE_OFFSET",
+            &msg.queue_offset.to_string(),
+        );
         self.append_internal(half_msg, true)?;
         self.half.write().unwrap().insert(
             msg.msg_id.clone(),
@@ -2336,6 +2347,19 @@ pub fn run_replica_writer(rx: Receiver<ReplicaCmd>) {
     }
 }
 
+fn append_property(properties: &str, key: &str, value: &str) -> String {
+    use mq_protocol::message::{NAME_VALUE_SEPARATOR, PROPERTY_SEPARATOR};
+    let mut out = properties.to_string();
+    if !out.is_empty() && !out.ends_with(PROPERTY_SEPARATOR) {
+        out.push(PROPERTY_SEPARATOR);
+    }
+    out.push_str(key);
+    out.push(NAME_VALUE_SEPARATOR);
+    out.push_str(value);
+    out.push(PROPERTY_SEPARATOR);
+    out
+}
+
 fn index_keys(msg: &StoredMessage) -> Vec<String> {
     let mut keys = Vec::new();
     if let Some(value) = mq_protocol::message::property_value(&msg.properties, "KEYS") {
@@ -3076,6 +3100,10 @@ mod tests {
         store.prepare_half(msg).unwrap();
         let (half, _, _) = store.read(mq_txn::HALF_TOPIC, 0, 0, 10).unwrap();
         assert_eq!(half.len(), 1);
+        assert_eq!(
+            mq_protocol::message::property_value(&half[0].properties, "REAL_TOPIC").as_deref(),
+            Some("orders")
+        );
         let (visible, _, _) = store.read("orders", 0, 0, 10).unwrap();
         assert!(visible.is_empty());
         store.commit_half(&tx, &tx).unwrap();

@@ -299,6 +299,23 @@ async fn handle(
             "200 OK",
             serde_json::json!({"acked": store.replica_acked()}).to_string(),
         )
+    } else if path == "/tx/op" || path.starts_with("/tx/op?") {
+        let messages = store
+            .read(mq_txn::OP_TOPIC, 0, 0, 1000)
+            .map(|(messages, _, _)| messages)
+            .unwrap_or_default();
+        (
+            "200 OK",
+            serde_json::json!({
+                "count": messages.len(),
+                "messages": messages.iter().map(|msg| serde_json::json!({
+                    "msg_id": msg.msg_id,
+                    "body": String::from_utf8_lossy(&msg.body),
+                    "properties": msg.properties,
+                })).collect::<Vec<_>>()
+            })
+            .to_string(),
+        )
     } else if path.starts_with("/tx/") {
         let pieces: Vec<&str> = path.split('/').collect();
         // ["", "tx", id, "commit"|"rollback"]
