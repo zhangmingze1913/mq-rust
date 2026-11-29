@@ -965,21 +965,30 @@ impl MessageRaft {
     }
 
     async fn client_write_or_forward(&self, req: ClientRequest) -> Result<(), String> {
-        let result = self.raft.client_write(req.clone()).await;
-        match result {
-            Ok(_) => Ok(()),
-            Err(err) => {
-                if let openraft::error::RaftError::APIError(
-                    openraft::error::ClientWriteError::ForwardToLeader(forward),
-                ) = &err
-                {
-                    if let Some(leader) = forward.leader_id {
-                        return self.forward_write(leader, req).await;
+        for attempt in 0..20 {
+            let result = self.raft.client_write(req.clone()).await;
+            match result {
+                Ok(_) => return Ok(()),
+                Err(err) => {
+                    if let openraft::error::RaftError::APIError(
+                        openraft::error::ClientWriteError::ForwardToLeader(forward),
+                    ) = &err
+                    {
+                        if let Some(leader) = forward.leader_id {
+                            return self.forward_write(leader, req).await;
+                        }
+                        // Leader is temporarily unknown during an election:
+                        // wait for the next heartbeat before giving up.
+                        if attempt < 19 {
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            continue;
+                        }
                     }
+                    return Err(err.to_string());
                 }
-                Err(err.to_string())
             }
         }
+        Err("leader unavailable".to_string())
     }
 
     async fn forward_write(&self, leader: u64, req: ClientRequest) -> Result<(), String> {
