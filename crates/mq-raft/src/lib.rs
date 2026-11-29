@@ -646,9 +646,10 @@ impl NetworkClient {
             let stream = TcpStream::connect(&self.addr)
                 .await
                 .map_err(|e| format!("connect {}: {e}", self.addr))?;
+            let _ = stream.set_nodelay(true);
             *guard = Some(stream);
         }
-        let first = exchange(guard.as_mut().unwrap(), &payload).await;
+        let first = call_with_timeout(guard.as_mut().unwrap(), &payload).await;
         if first.is_ok() {
             return first;
         }
@@ -656,9 +657,17 @@ impl NetworkClient {
         let mut stream = TcpStream::connect(&self.addr)
             .await
             .map_err(|e| format!("connect {}: {e}", self.addr))?;
-        let result = exchange(&mut stream, &payload).await;
+        let _ = stream.set_nodelay(true);
+        let result = call_with_timeout(&mut stream, &payload).await;
         *guard = Some(stream);
         result
+    }
+}
+
+async fn call_with_timeout(stream: &mut TcpStream, payload: &[u8]) -> Result<RpcResponse, String> {
+    match tokio::time::timeout(Duration::from_secs(2), exchange(stream, payload)).await {
+        Ok(result) => result,
+        Err(_) => Err("raft rpc timeout".to_string()),
     }
 }
 
@@ -698,6 +707,7 @@ async fn serve(listener: TcpListener, raft: Raft) {
 }
 
 async fn handle(mut stream: TcpStream, raft: Raft) -> std::io::Result<()> {
+    let _ = stream.set_nodelay(true);
     loop {
         let mut len = [0u8; 4];
         match stream.read_exact(&mut len).await {
