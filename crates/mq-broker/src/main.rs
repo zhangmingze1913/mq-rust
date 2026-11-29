@@ -365,6 +365,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         args.admin_token.clone(),
         Arc::clone(&trace),
         Arc::clone(&raft_slot),
+        args.store_root.clone(),
     ));
     let metrics = Arc::new(Metrics::new());
     metrics.tx_pending.store(

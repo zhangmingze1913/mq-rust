@@ -25,12 +25,14 @@ pub async fn serve(
     admin_token: Option<String>,
     trace: Arc<crate::trace::TraceLog>,
     raft: Arc<std::sync::OnceLock<Arc<mq_raft::MessageRaft>>>,
+    store_root: String,
 ) -> std::io::Result<()> {
     let listener = TcpListener::bind(addr).await?;
     tracing::info!(%addr, "admin endpoint listening");
     let advertise = Arc::new(advertise);
     let fence_token = Arc::new(fence_token);
     let admin_token = Arc::new(admin_token);
+    let store_root = Arc::new(store_root);
     loop {
         let (stream, _) = listener.accept().await?;
         let store = Arc::clone(&store);
@@ -42,6 +44,7 @@ pub async fn serve(
         let admin_token = Arc::clone(&admin_token);
         let trace = Arc::clone(&trace);
         let raft = Arc::clone(&raft);
+        let store_root = Arc::clone(&store_root);
         tokio::spawn(async move {
             let _ = handle(
                 stream,
@@ -54,6 +57,7 @@ pub async fn serve(
                 admin_token,
                 trace,
                 raft,
+                store_root,
             )
             .await;
         });
@@ -72,6 +76,7 @@ async fn handle(
     admin_token: Arc<Option<String>>,
     trace: Arc<crate::trace::TraceLog>,
     raft: Arc<std::sync::OnceLock<Arc<mq_raft::MessageRaft>>>,
+    store_root: Arc<String>,
 ) -> std::io::Result<()> {
     let mut data = Vec::new();
     loop {
@@ -268,6 +273,38 @@ async fn handle(
                 "{\"error\":\"bad trace request\"}".into(),
             )
         }
+    } else if path == "/controller/status" {
+        let epoch_path = std::path::Path::new(store_root.as_str()).join("fence_epoch");
+        let epoch = std::fs::read_to_string(epoch_path)
+            .ok()
+            .and_then(|text| text.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        let fenced = read_only.load(std::sync::atomic::Ordering::Relaxed);
+        (
+            "200 OK",
+            serde_json::json!({
+                "epoch": epoch,
+                "fenced": fenced,
+                "advertise": *advertise,
+            })
+            .to_string(),
+        )
+    } else if path == "/controller/fence" && method == "POST" {
+        let epoch_path = std::path::Path::new(store_root.as_str()).join("fence_epoch");
+        let epoch = std::fs::read_to_string(&epoch_path)
+            .ok()
+            .and_then(|text| text.trim().parse::<u64>().ok())
+            .unwrap_or(0)
+            + 1;
+        let _ = std::fs::write(&epoch_path, epoch.to_string());
+        read_only.store(true, std::sync::atomic::Ordering::Relaxed);
+        (
+            "200 OK",
+            serde_json::json!({ "epoch": epoch, "fenced": true }).to_string(),
+        )
+    } else if path == "/controller/unfence" && method == "POST" {
+        read_only.store(false, std::sync::atomic::Ordering::Relaxed);
+        ("200 OK", serde_json::json!({ "fenced": false }).to_string())
     } else if path == "/stats" {
         let (topics, queues, messages, bytes) = store.stats();
         (
