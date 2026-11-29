@@ -67,6 +67,8 @@
 - check-back 60s/15 次/4h 超时；
 - 与 4.x `TransactionMQProducer` 行为测试。
 
+**状态：🟡 R281 完成内部 Topic 常量 + 持久化 Op 记录；Half 写入普通 CommitLog/索引重建待续。**
+
 ### R6：广播消费与重试/DLQ
 
 - MessageModel.BROADCASTING + 本地 offset；

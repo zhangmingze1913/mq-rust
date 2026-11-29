@@ -7,6 +7,11 @@
 
 use mq_common::{MqError, Result};
 
+/// RocketMQ internal topic that stores half (prepared) transaction messages.
+pub const HALF_TOPIC: &str = "RMQ_SYS_TRANS_HALF_TOPIC";
+/// RocketMQ internal topic that stores commit/rollback operation records.
+pub const OP_TOPIC: &str = "RMQ_SYS_TRANS_OP_HALF_TOPIC";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TxState {
     Prepared,

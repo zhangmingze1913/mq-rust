@@ -876,6 +876,7 @@ dependencies = [
  "mq-protocol",
  "mq-raft",
  "mq-store",
+ "mq-txn",
  "prost",
  "rustls-pemfile",
  "serde",

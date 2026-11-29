@@ -82,6 +82,14 @@ struct HalfEvent {
 }
 
 #[derive(Serialize, Deserialize)]
+struct OpEvent {
+    msg_id: String,
+    state: String,
+    created_at_ms: i64,
+    half_topic: String,
+}
+
+#[derive(Serialize, Deserialize)]
 struct DelayEvent {
     msg: StoredMessage,
     due_at_ms: i64,
@@ -252,6 +260,7 @@ pub struct BrokerStore {
     writer: Option<CommitWriter>,
     shards: usize,
     half_log: Option<Mutex<CommitLog>>,
+    op_log: Option<Mutex<CommitLog>>,
     retry_log: Option<Mutex<CommitLog>>,
     delay_log: Option<Mutex<CommitLog>>,
     consumers: RwLock<HashMap<String, HashMap<String, Instant>>>,
@@ -298,6 +307,7 @@ impl BrokerStore {
             writer: None,
             shards: 1,
             half_log: None,
+            op_log: None,
             retry_log: None,
             delay_log: None,
             consumers: RwLock::new(HashMap::new()),
@@ -390,6 +400,8 @@ impl BrokerStore {
         }
         let mut half_log = CommitLog::open_with_segment(root.join("half"), segment_bytes)?;
         let half_records = half_log.scan()?;
+        let mut op_log = CommitLog::open_with_segment(root.join("op_half"), segment_bytes)?;
+        let _op_records = op_log.scan()?;
         let mut retry_log = CommitLog::open_with_segment(root.join("retry"), segment_bytes)?;
         let retry_records = retry_log.scan()?;
         let mut delay_log = CommitLog::open_with_segment(root.join("delay"), segment_bytes)?;
@@ -411,6 +423,7 @@ impl BrokerStore {
             writer,
             shards,
             half_log: Some(Mutex::new(half_log)),
+            op_log: Some(Mutex::new(op_log)),
             retry_log: Some(Mutex::new(retry_log)),
             delay_log: Some(Mutex::new(delay_log)),
             consumers: RwLock::new(HashMap::new()),
@@ -1686,7 +1699,31 @@ impl BrokerStore {
         let mut log = log.lock().unwrap();
         log.append(&payload)?;
         log.sync()?;
+        if state != "prepared" {
+            if let Some(op_log) = &self.op_log {
+                let op = OpEvent {
+                    msg_id: msg.msg_id.clone(),
+                    state: state.to_string(),
+                    created_at_ms,
+                    half_topic: mq_txn::HALF_TOPIC.to_string(),
+                };
+                if let Ok(op_payload) = serde_json::to_vec(&op) {
+                    let mut op_log = op_log.lock().unwrap();
+                    op_log.append(&op_payload)?;
+                    op_log.sync()?;
+                }
+            }
+        }
         Ok(())
+    }
+
+    /// Number of persisted commit/rollback operation records.
+    pub fn op_count(&self) -> usize {
+        let Some(log) = &self.op_log else {
+            return 0;
+        };
+        let mut log = log.lock().unwrap();
+        log.scan().map(|records| records.len()).unwrap_or(0)
     }
 
     pub fn sync(&self) -> Result<()> {
@@ -2981,6 +3018,34 @@ mod tests {
         assert_eq!(expired, vec![tx_id]);
         let (msgs, _, _) = store.read("orders", 0, 0, 10).unwrap();
         assert!(msgs.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn op_log_records_commit_and_rollback() {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-op-{}-{}",
+            std::process::id(),
+            mq_common::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        {
+            let store = BrokerStore::open(&dir, 8).unwrap();
+            let mut commit = sample("orders", 0);
+            commit.msg_id = "OP-COMMIT".into();
+            let tx = commit.msg_id.clone();
+            store.prepare_half(commit).unwrap();
+            store.commit_half(&tx, &tx).unwrap();
+
+            let mut rollback = sample("orders", 0);
+            rollback.msg_id = "OP-ROLLBACK".into();
+            let tx = rollback.msg_id.clone();
+            store.prepare_half(rollback).unwrap();
+            assert!(store.rollback_half(&tx, &tx));
+            assert_eq!(store.op_count(), 2);
+        }
+        let store = BrokerStore::open(&dir, 8).unwrap();
+        assert_eq!(store.op_count(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

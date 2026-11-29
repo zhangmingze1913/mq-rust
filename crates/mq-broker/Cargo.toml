@@ -20,6 +20,7 @@ rustls-pemfile.workspace = true
 tonic.workspace = true
 prost.workspace = true
 mq-raft = { path = "../mq-raft" }
+mq-txn = { path = "../mq-txn" }
 
 [[bin]]
 name = "mq-broker"
