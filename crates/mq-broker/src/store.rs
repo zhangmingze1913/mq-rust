@@ -277,6 +277,7 @@ pub struct BrokerStore {
     replica_ack_events: Arc<AtomicI64>,
     replica_active: Arc<AtomicBool>,
     sync_replicate: AtomicBool,
+    sync_flush: AtomicBool,
     replica_timeout_ms: AtomicU64,
     replica_quorum: AtomicUsize,
     notify: Notify,
@@ -321,6 +322,7 @@ impl BrokerStore {
             replica_ack_events: Arc::new(AtomicI64::new(0)),
             replica_active: Arc::new(AtomicBool::new(false)),
             sync_replicate: AtomicBool::new(false),
+            sync_flush: AtomicBool::new(false),
             replica_timeout_ms: AtomicU64::new(1000),
             replica_quorum: AtomicUsize::new(1),
             notify: Notify::new(),
@@ -436,6 +438,7 @@ impl BrokerStore {
             replica_ack_events: Arc::new(AtomicI64::new(0)),
             replica_active: Arc::new(AtomicBool::new(false)),
             sync_replicate: AtomicBool::new(false),
+            sync_flush: AtomicBool::new(false),
             replica_timeout_ms: AtomicU64::new(1000),
             replica_quorum: AtomicUsize::new(1),
             notify: Notify::new(),
@@ -992,7 +995,11 @@ impl BrokerStore {
             return Ok(Vec::new());
         }
         let (persisted, encoded_lens) = if let Some(writer) = &self.writer {
-            (writer.submit_batch(msgs)?, None)
+            let result = writer.submit_batch(msgs)?;
+            if self.sync_flush() {
+                writer.sync()?;
+            }
+            (result, None)
         } else {
             let shard = msgs[0].queue_id.rem_euclid(self.shards as i32) as usize;
             let mut out = Vec::with_capacity(msgs.len());
@@ -1002,6 +1009,9 @@ impl BrokerStore {
                 let payloads: Vec<Vec<u8>> = msgs.iter().map(|msg| msg.encode()).collect();
                 lens.extend(payloads.iter().map(|payload| payload.len()));
                 let offsets = log.append_batch(&payloads)?;
+                if self.sync_flush() {
+                    log.sync()?;
+                }
                 for (mut msg, offset) in msgs.into_iter().zip(offsets) {
                     msg.physical_offset = offset.physical_offset as i64;
                     out.push(msg);
@@ -1049,6 +1059,9 @@ impl BrokerStore {
         if persist {
             if let Some(writer) = &self.writer {
                 msg = writer.submit(msg)?;
+                if self.sync_flush() {
+                    writer.sync()?;
+                }
                 persisted_offset = Some(msg.physical_offset);
             } else {
                 let shard = msg.queue_id.rem_euclid(self.shards as i32) as usize;
@@ -1058,6 +1071,9 @@ impl BrokerStore {
                     let payload = msg.encode();
                     encoded_len = payload.len();
                     let offset = log.append(&payload)?;
+                    if self.sync_flush() {
+                        log.sync()?;
+                    }
                     msg.physical_offset = offset.physical_offset as i64;
                     persisted_offset = Some(msg.physical_offset);
                     self.append_count.fetch_add(1, Ordering::Relaxed);
@@ -1312,6 +1328,14 @@ impl BrokerStore {
         self.sync_replicate.store(enabled, Ordering::Relaxed);
         self.replica_timeout_ms
             .store(timeout_ms.max(1), Ordering::Relaxed);
+    }
+
+    pub fn set_sync_flush(&self, enabled: bool) {
+        self.sync_flush.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn sync_flush(&self) -> bool {
+        self.sync_flush.load(Ordering::Relaxed)
     }
 
     pub fn set_replica_quorum(&self, quorum: usize) {
@@ -2266,6 +2290,30 @@ mod tests {
             body: Bytes::from_static(b"hello"),
             properties: String::new(),
         }
+    }
+
+    #[test]
+    fn sync_flush_mode_persists_before_ack() {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-syncflush-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        {
+            let store = BrokerStore::open(&dir, 1).unwrap();
+            store.set_sync_flush(true);
+            assert!(store.sync_flush());
+            let mut msg = sample("orders", 0);
+            msg.msg_id = "SYNC-1".into();
+            store.append(msg).unwrap();
+        }
+        let store = BrokerStore::open(&dir, 1).unwrap();
+        assert!(store.find_by_msg_id("SYNC-1").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

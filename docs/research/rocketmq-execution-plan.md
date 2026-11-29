@@ -48,6 +48,8 @@
 - kill -9/重启恢复；
 - sync 模式已 ACK 0 丢失；async 可检测损失。
 
+**状态：🟡 R276 已完成 sync/async 刷盘；mmap 待续。**
+
 ### R4：文件布局对齐
 
 - CommitLog 默认 1GB、20 位命名；

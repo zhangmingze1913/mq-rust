@@ -105,6 +105,8 @@ struct Args {
     trace_enabled: bool,
     #[arg(long)]
     sync_replicate: bool,
+    #[arg(long, default_value = "async")]
+    flush_disk_type: String,
     #[arg(long, default_value_t = 1000)]
     replica_timeout_ms: u64,
     #[arg(long, default_value_t = 1)]
@@ -155,6 +157,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         args.group_commit,
         args.commitlog_segment_bytes,
     )?);
+    store.set_sync_flush(args.flush_disk_type.eq_ignore_ascii_case("sync"));
     let audit = Arc::new(AuditLog::open(&args.audit_path)?);
     let trace = Arc::new(if !args.trace_enabled {
         mq_broker::trace::TraceLog::disabled()
