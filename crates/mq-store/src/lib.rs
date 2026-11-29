@@ -6,6 +6,9 @@
 
 use crc32c::crc32c;
 use mq_common::{MqError, Result};
+
+pub mod index;
+pub use index::{IndexFile, IndexHit};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
