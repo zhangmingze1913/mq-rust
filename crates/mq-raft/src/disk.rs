@@ -246,11 +246,22 @@ impl RaftLogStorage<TypeConfig> for DiskLogStore {
         let entries: Vec<_> = entries.into_iter().collect();
         {
             let mut state = self.state.lock().unwrap();
+            let mut needs_sort = false;
             for entry in &entries {
-                state.entries.retain(|e| e.index() != entry.index());
+                let in_order = state
+                    .entries
+                    .last()
+                    .map(|last| last.index() < entry.index())
+                    .unwrap_or(true);
+                if !in_order {
+                    state.entries.retain(|e| e.index() != entry.index());
+                    needs_sort = true;
+                }
                 state.entries.push(entry.clone());
             }
-            state.entries.sort_by_key(|e| e.index());
+            if needs_sort {
+                state.entries.sort_by_key(|e| e.index());
+            }
         }
         for entry in &entries {
             self.write_record(&DiskRecord::Append {
