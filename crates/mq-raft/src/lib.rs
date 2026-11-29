@@ -148,6 +148,17 @@ struct SnapshotFile {
 }
 
 const SNAPSHOT_TAIL_MESSAGES: usize = 1000;
+/// Bound the in-memory diagnostic/replay tail; the broker's CommitLog is the
+/// durable source of truth, so this does not drop committed data.
+const MAX_TRACKED_MESSAGES: usize = 50_000;
+
+async fn trim_tracked_messages(messages: &Messages) {
+    let mut messages = messages.write().await;
+    if messages.len() > MAX_TRACKED_MESSAGES {
+        let drop = messages.len() - MAX_TRACKED_MESSAGES;
+        messages.drain(..drop);
+    }
+}
 
 impl Default for MessageSM {
     fn default() -> Self {
@@ -412,12 +423,14 @@ impl RaftStateMachine<TypeConfig> for MessageSM {
                                     }
                                 }
                                 self.messages.write().await.extend(messages);
+                                trim_tracked_messages(&self.messages).await;
                             }
                             RaftCommand::Single(message) => {
                                 if let Some(applier) = &self.applier {
                                     applier(message.clone());
                                 }
                                 self.messages.write().await.push(message);
+                                trim_tracked_messages(&self.messages).await;
                             }
                         }
                     }
@@ -1037,6 +1050,31 @@ mod tests {
         let encoded = encode_command(&command).unwrap();
         assert!(encoded.starts_with(COMMAND_PREFIX));
         assert!(decode_command(&encoded).is_some());
+    }
+
+    #[test]
+    fn tracked_messages_are_bounded() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let messages: Messages = Arc::new(RwLock::new(
+                (0..MAX_TRACKED_MESSAGES + 10)
+                    .map(|index| MessageCommand {
+                        topic: "t".into(),
+                        queue_id: 0,
+                        msg_id: format!("m{index}"),
+                        body: Vec::new(),
+                        properties: String::new(),
+                        deliver_at_ms: None,
+                        tx_id: None,
+                        tx_kind: None,
+                    })
+                    .collect(),
+            ));
+            trim_tracked_messages(&messages).await;
+            let guard = messages.read().await;
+            assert_eq!(guard.len(), MAX_TRACKED_MESSAGES);
+            assert_eq!(guard.first().unwrap().msg_id, "m10");
+        });
     }
 
     #[allow(clippy::await_holding_lock)]
