@@ -578,6 +578,7 @@ pub struct CqEntry {
 pub struct ConsumeQueue {
     path: PathBuf,
     segments: Vec<File>,
+    maps: Vec<Option<Mmap>>,
     entries: u64,
     segment_entries: u64,
 }
@@ -604,6 +605,7 @@ impl ConsumeQueue {
             std::fs::create_dir_all(parent)?;
         }
         let mut segments = Vec::new();
+        let mut maps = Vec::new();
         let mut entries = 0u64;
         for index in 0..100_000usize {
             let segment = if index == 0 {
@@ -621,11 +623,18 @@ impl ConsumeQueue {
                 .write(true)
                 .open(&segment)?;
             entries += file.metadata()?.len() / CQ_ENTRY_LEN as u64;
+            let file_len = file.metadata()?.len();
+            maps.push(if file_len > 0 {
+                Some(unsafe { Mmap::map(&file)? })
+            } else {
+                None
+            });
             segments.push(file);
         }
         Ok(Self {
             path,
             segments,
+            maps,
             entries,
             segment_entries,
         })
@@ -651,6 +660,7 @@ impl ConsumeQueue {
                 .write(true)
                 .open(path)?;
             self.segments.push(file);
+            self.maps.push(None);
         }
         let file = &mut self.segments[segment];
         file.seek(SeekFrom::End(0))?;
@@ -659,6 +669,7 @@ impl ConsumeQueue {
         buf[8..12].copy_from_slice(&entry.msg_size.to_be_bytes());
         buf[12..20].copy_from_slice(&entry.tag_hash.to_be_bytes());
         file.write_all(&buf)?;
+        self.maps[segment] = None;
         self.entries += 1;
         Ok(index)
     }
@@ -678,6 +689,7 @@ impl ConsumeQueue {
                     .write(true)
                     .open(path)?;
                 self.segments.push(file);
+                self.maps.push(None);
             }
             if segment != current_segment {
                 self.segments[segment].seek(SeekFrom::End(0))?;
@@ -688,6 +700,7 @@ impl ConsumeQueue {
             buf[8..12].copy_from_slice(&entry.msg_size.to_be_bytes());
             buf[12..20].copy_from_slice(&entry.tag_hash.to_be_bytes());
             self.segments[segment].write_all(&buf)?;
+            self.maps[segment] = None;
             self.entries += 1;
             offsets.push(index);
         }
@@ -705,6 +718,7 @@ impl ConsumeQueue {
     pub fn truncate(&mut self) -> Result<()> {
         let extra = self.segments.len();
         self.segments.clear();
+        self.maps.clear();
         for index in 1..extra {
             let path = if index == 0 {
                 self.path.clone()
@@ -721,6 +735,7 @@ impl ConsumeQueue {
             .open(&self.path)?;
         file.set_len(0)?;
         self.segments.push(file);
+        self.maps.push(None);
         self.entries = 0;
         Ok(())
     }
@@ -777,6 +792,7 @@ impl ConsumeQueue {
 
     fn reopen_segments(&mut self) -> Result<()> {
         let mut segments = Vec::new();
+        let mut maps = Vec::new();
         for index in 0..100_000usize {
             let path = if index == 0 {
                 self.path.clone()
@@ -792,9 +808,16 @@ impl ConsumeQueue {
                 .read(true)
                 .write(true)
                 .open(path)?;
+            let file_len = file.metadata()?.len();
+            maps.push(if file_len > 0 {
+                Some(unsafe { Mmap::map(&file)? })
+            } else {
+                None
+            });
             segments.push(file);
         }
         self.segments = segments;
+        self.maps = maps;
         Ok(())
     }
 
@@ -812,18 +835,41 @@ impl ConsumeQueue {
             let offset = (index % self.segment_entries) * CQ_ENTRY_LEN as u64;
             let in_segment = (self.segment_entries - index % self.segment_entries) as usize;
             let take = remaining.min(in_segment);
-            let file = self
-                .segments
-                .get_mut(segment)
-                .ok_or_else(|| MqError::Store(format!("missing CQ segment {segment}")))?;
-            file.seek(SeekFrom::Start(offset))?;
-            for _ in 0..take {
-                file.read_exact(&mut buf)?;
-                out.push(CqEntry {
-                    commitlog_offset: i64::from_be_bytes(buf[0..8].try_into().unwrap()),
-                    msg_size: i32::from_be_bytes(buf[8..12].try_into().unwrap()),
-                    tag_hash: i64::from_be_bytes(buf[12..20].try_into().unwrap()),
-                });
+            let needed = offset + take as u64 * CQ_ENTRY_LEN as u64;
+            let mapped = self
+                .maps
+                .get(segment)
+                .and_then(|map| map.as_ref())
+                .filter(|map| map.len() as u64 >= needed);
+            if let Some(map) = mapped {
+                for i in 0..take {
+                    let start = offset as usize + i * CQ_ENTRY_LEN;
+                    out.push(CqEntry {
+                        commitlog_offset: i64::from_be_bytes(
+                            map[start..start + 8].try_into().unwrap(),
+                        ),
+                        msg_size: i32::from_be_bytes(
+                            map[start + 8..start + 12].try_into().unwrap(),
+                        ),
+                        tag_hash: i64::from_be_bytes(
+                            map[start + 12..start + 20].try_into().unwrap(),
+                        ),
+                    });
+                }
+            } else {
+                let file = self
+                    .segments
+                    .get_mut(segment)
+                    .ok_or_else(|| MqError::Store(format!("missing CQ segment {segment}")))?;
+                file.seek(SeekFrom::Start(offset))?;
+                for _ in 0..take {
+                    file.read_exact(&mut buf)?;
+                    out.push(CqEntry {
+                        commitlog_offset: i64::from_be_bytes(buf[0..8].try_into().unwrap()),
+                        msg_size: i32::from_be_bytes(buf[8..12].try_into().unwrap()),
+                        tag_hash: i64::from_be_bytes(buf[12..20].try_into().unwrap()),
+                    });
+                }
             }
             index += take as u64;
             remaining -= take;
@@ -977,6 +1023,28 @@ mod tests {
         assert_eq!(read.len(), 6);
         assert_eq!(read[0].commitlog_offset, 4);
         assert_eq!(read[5].commitlog_offset, 9);
+    }
+
+    #[test]
+    fn consumequeue_reads_from_mmap_after_reopen() {
+        let dir = temp_dir("cq-mmap");
+        let path = dir.join("0.cq");
+        {
+            let mut cq = ConsumeQueue::open_with_segment(&path, 1024).unwrap();
+            for i in 0..10i64 {
+                cq.append(CqEntry {
+                    commitlog_offset: i,
+                    msg_size: 10,
+                    tag_hash: i * 7,
+                })
+                .unwrap();
+            }
+        }
+        let mut cq = ConsumeQueue::open_with_segment(&path, 1024).unwrap();
+        assert!(cq.maps[0].is_some());
+        let entries = cq.read(0, 10).unwrap();
+        assert_eq!(entries.len(), 10);
+        assert_eq!(entries[7].commitlog_offset, 7);
     }
 
     #[test]

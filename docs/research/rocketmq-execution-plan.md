@@ -48,7 +48,7 @@
 - kill -9/重启恢复；
 - sync 模式已 ACK 0 丢失；async 可检测损失。
 
-**状态：🟡 R276 sync/async 刷盘；R277 IndexFile mmap；R287 CommitLog 读 mmap；R288 CQ mmap 回退；R289 修复 CQ repair 生命周期，可重试 CQ mmap。**
+**状态：✅ 刷盘 + IndexFile mmap + CommitLog 读 mmap + CQ 读 mmap（R290）；写 mmap/固定 1GB 预映射待续。**
 
 ### R4：文件布局对齐
 
