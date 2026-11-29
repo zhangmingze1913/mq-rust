@@ -41,3 +41,7 @@ Kiri 的 Windows 代理中继当前不可用，Docker Hub/镜像站均 TLS EOF�
 ```text
 未运行压测；代码未改动
 ```
+
+## 6. 后续
+
+恢复 Clash Verge 后 Kiri 代理恢复，镜像构建成功；2C8G 结果见 R272。
