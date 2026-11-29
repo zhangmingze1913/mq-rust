@@ -261,13 +261,11 @@ impl Parser<'_> {
 
 fn compare_eq(a: Option<&String>, b: Option<&String>) -> bool {
     match (a, b) {
-        (Some(a), Some(b)) => {
-            if let (Ok(x), Ok(y)) = (a.parse::<f64>(), b.parse::<f64>()) {
-                (x - y).abs() < f64::EPSILON
-            } else {
-                a == b
-            }
-        }
+        (Some(a), Some(b)) => match (a.parse::<f64>(), b.parse::<f64>()) {
+            (Ok(x), Ok(y)) => (x - y).abs() < f64::EPSILON,
+            (Err(_), Err(_)) => a == b,
+            _ => false,
+        },
         (None, None) => true,
         _ => false,
     }
@@ -277,7 +275,8 @@ fn compare_op(a: Option<&String>, b: Option<&String>, op: &str) -> bool {
     let (Some(a), Some(b)) = (a, b) else {
         return false;
     };
-    if let (Ok(x), Ok(y)) = (a.parse::<f64>(), b.parse::<f64>()) {
+    let numeric = (a.parse::<f64>(), b.parse::<f64>());
+    if let (Ok(x), Ok(y)) = numeric {
         return match op {
             "=" => (x - y).abs() < f64::EPSILON,
             "<>" | "!=" => (x - y).abs() >= f64::EPSILON,
@@ -287,6 +286,9 @@ fn compare_op(a: Option<&String>, b: Option<&String>, op: &str) -> bool {
             "<=" => x <= y,
             _ => false,
         };
+    }
+    if matches!(numeric, (Err(_), Ok(_)) | (Ok(_), Err(_))) {
+        return false;
     }
     match op {
         "=" => a == b,
@@ -303,8 +305,15 @@ fn compare_between(a: Option<&String>, low: Option<&String>, high: Option<&Strin
     let (Some(a), Some(low), Some(high)) = (a, low, high) else {
         return false;
     };
-    if let (Ok(x), Ok(l), Ok(h)) = (a.parse::<f64>(), low.parse::<f64>(), high.parse::<f64>()) {
+    let numeric = (a.parse::<f64>(), low.parse::<f64>(), high.parse::<f64>());
+    if let (Ok(x), Ok(l), Ok(h)) = numeric {
         return x >= l && x <= h;
+    }
+    if matches!(
+        numeric,
+        (Ok(_), Err(_), _) | (Ok(_), _, Err(_)) | (Err(_), Ok(_), _) | (Err(_), _, Ok(_))
+    ) {
+        return false;
     }
     a >= low && a <= high
 }
@@ -342,5 +351,23 @@ mod tests {
         assert!(matches_sql92(props(), "region IS NOT NULL"));
         assert!(matches_sql92(props(), "qty NOT IN (1, 2)"));
         assert!(!matches_sql92(props(), "region NOT IN ('CN', 'US')"));
+    }
+
+    #[test]
+    fn sql92_matrix() {
+        assert!(matches_sql92(props(), "price NOT BETWEEN 200 AND 300"));
+        assert!(!matches_sql92(props(), "price NOT BETWEEN 100 AND 200"));
+        assert!(matches_sql92(props(), "status IN ('PAID', 'OK')"));
+        assert!(!matches_sql92(props(), "NOT price > 100"));
+        assert!(matches_sql92(props(), "NOT NOT region = 'CN'"));
+        assert!(matches_sql92(
+            props(),
+            "price >= 150 and (region = 'CN' or region = 'US')"
+        ));
+        assert!(!matches_sql92(props(), "missing = 'x'"));
+        assert!(matches_sql92(props(), "region <> 'US'"));
+        assert!(matches_sql92(props(), "region != 'US'"));
+        assert!(matches_sql92("name\u{1}O'Brien\u{2}", "name = 'O''Brien'"));
+        assert!(!matches_sql92(props(), "price < 'abc'"));
     }
 }
