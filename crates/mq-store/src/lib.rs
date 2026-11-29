@@ -47,7 +47,7 @@ struct CommitSegment {
     len: u64,
 }
 
-const DEFAULT_COMMITLOG_SEGMENT_BYTES: u64 = 256 * 1024 * 1024;
+const DEFAULT_COMMITLOG_SEGMENT_BYTES: u64 = 1024 * 1024 * 1024;
 
 impl CommitLog {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -542,7 +542,7 @@ pub struct ConsumeQueue {
     segment_entries: u64,
 }
 
-const CQ_SEGMENT_ENTRIES: u64 = 100_000;
+const CQ_SEGMENT_ENTRIES: u64 = 300_000;
 
 impl ConsumeQueue {
     fn segment_path(&self, index: usize) -> PathBuf {
@@ -825,6 +825,12 @@ mod tests {
         let mut reopened = CommitLog::open_with_segment(&path, 64).unwrap();
         assert_eq!(reopened.scan().unwrap().len(), 5);
         assert_eq!(reopened.read_at(new_offset).unwrap(), vec![99u8; 20]);
+    }
+
+    #[test]
+    fn rocketmq_default_layout_constants() {
+        assert_eq!(DEFAULT_COMMITLOG_SEGMENT_BYTES, 1024 * 1024 * 1024);
+        assert_eq!(CQ_SEGMENT_ENTRIES, 300_000);
     }
 
     #[test]

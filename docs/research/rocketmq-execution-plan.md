@@ -57,6 +57,8 @@
 - IndexFile 400MB；
 - 保留小段测试参数。
 
+**状态：🟡 R278 默认段大小/CQ 条目已对齐；20 位文件名待续。**
+
 ### R5：事务 Half/Op Topic
 
 - `RMQ_SYS_TRANS_HALF_TOPIC`、`RMQ_SYS_TRANS_OP_HALF_TOPIC`；

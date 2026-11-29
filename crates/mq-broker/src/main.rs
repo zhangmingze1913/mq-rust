@@ -115,9 +115,9 @@ struct Args {
     fence_interval_ms: u64,
     #[arg(long, default_value_t = 1)]
     commitlog_shards: usize,
-    #[arg(long, default_value_t = 268435456)]
+    #[arg(long, default_value_t = 1073741824)]
     commitlog_segment_bytes: u64,
-    #[arg(long, default_value_t = 100000)]
+    #[arg(long, default_value_t = 300000)]
     cq_segment_entries: u64,
     #[arg(long, default_value_t = false)]
     group_commit: bool,
