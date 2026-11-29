@@ -5,6 +5,7 @@
 //! replace the inner read/write loops with `memmap2` + `positioned-io`.
 
 use crc32c::crc32c;
+use memmap2::Mmap;
 use mq_common::{MqError, Result};
 
 pub mod index;
@@ -45,6 +46,7 @@ struct CommitSegment {
     base: u64,
     file: File,
     len: u64,
+    map: Option<Mmap>,
 }
 
 const DEFAULT_COMMITLOG_SEGMENT_BYTES: u64 = 1024 * 1024 * 1024;
@@ -100,10 +102,16 @@ impl CommitLog {
                 .write(true)
                 .open(&segment_path)?;
             let file_len = file.metadata()?.len();
+            let map = if file_len > 0 {
+                Some(unsafe { Mmap::map(&file)? })
+            } else {
+                None
+            };
             segments.push(CommitSegment {
                 base: len,
                 file,
                 len: file_len,
+                map,
             });
             len += file_len;
         }
@@ -183,6 +191,7 @@ impl CommitLog {
         buf.extend_from_slice(payload);
         Self::write_at(&mut segment.file, segment.len, &buf)?;
         segment.len += record_len as u64;
+        segment.map = None;
         self.len = offset + record_len as u64;
         Ok(AppendResult {
             physical_offset: offset,
@@ -211,6 +220,7 @@ impl CommitLog {
                 base: self.len,
                 file,
                 len: 0,
+                map: None,
             });
         }
         Ok(())
@@ -245,6 +255,7 @@ impl CommitLog {
             base: 0,
             file,
             len: 0,
+            map: None,
         }];
         self.len = 0;
         self.base = 0;
@@ -322,10 +333,16 @@ impl CommitLog {
                 .write(true)
                 .open(path)?;
             let file_len = file.metadata()?.len();
+            let map = if file_len > 0 {
+                Some(unsafe { Mmap::map(&file)? })
+            } else {
+                None
+            };
             segments.push(CommitSegment {
                 base: len,
                 file,
                 len: file_len,
+                map,
             });
             len += file_len;
         }
@@ -384,6 +401,7 @@ impl CommitLog {
         }
         Self::write_at(&mut segment.file, segment.len, &buf)?;
         segment.len += total as u64;
+        segment.map = None;
         self.len = offset;
         Ok(results)
     }
@@ -399,9 +417,19 @@ impl CommitLog {
             .find(|segment| offset >= segment.base && offset < segment.base + segment.len)
             .ok_or_else(|| MqError::Store(format!("offset not in any segment: {offset}")))?;
         let relative = offset - segment.base;
-        segment.file.seek(SeekFrom::Start(relative))?;
         let mut header = [0u8; RECORD_HEADER_LEN];
-        segment.file.read_exact(&mut header)?;
+        let header_in_map = segment
+            .map
+            .as_ref()
+            .map(|map| relative + RECORD_HEADER_LEN as u64 <= map.len() as u64)
+            .unwrap_or(false);
+        if header_in_map {
+            let map = segment.map.as_ref().unwrap();
+            header.copy_from_slice(&map[relative as usize..relative as usize + RECORD_HEADER_LEN]);
+        } else {
+            segment.file.seek(SeekFrom::Start(relative))?;
+            segment.file.read_exact(&mut header)?;
+        }
         let magic = u32::from_be_bytes(header[0..4].try_into().unwrap());
         if magic != RECORD_MAGIC {
             return Err(MqError::Store(format!("bad record magic at {offset}")));
@@ -413,8 +441,19 @@ impl CommitLog {
             )));
         }
         let expected_crc = u32::from_be_bytes(header[8..12].try_into().unwrap());
-        let mut payload = vec![0u8; len];
-        segment.file.read_exact(&mut payload)?;
+        let needed = relative + RECORD_HEADER_LEN as u64 + len as u64;
+        let needs_map = segment
+            .map
+            .as_ref()
+            .map(|map| needed > map.len() as u64)
+            .unwrap_or(true);
+        if needs_map {
+            segment.map = Some(unsafe { Mmap::map(&segment.file)? });
+        }
+        let payload = {
+            let map = segment.map.as_ref().unwrap();
+            map[relative as usize + RECORD_HEADER_LEN..needed as usize].to_vec()
+        };
         let actual_crc = crc32c(&payload);
         if actual_crc != expected_crc {
             return Err(MqError::Store(format!(
@@ -493,6 +532,7 @@ impl CommitLog {
                 records += 1;
             }
             if corrupt || pos != file_len {
+                segment.map = None;
                 segment.file.set_len(pos)?;
                 segment.file.sync_all()?;
                 segment.len = pos;
