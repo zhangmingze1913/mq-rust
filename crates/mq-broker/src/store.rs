@@ -932,6 +932,9 @@ impl BrokerStore {
         let Some(root) = &self.cq_root else {
             return Ok(());
         };
+        // Drop cached CQ handles first: a rewrite/truncate must not race with
+        // an open mmap/file handle for the same segment.
+        self.cq.write().unwrap().clear();
         let topics: Vec<_> = self
             .topics
             .read()
