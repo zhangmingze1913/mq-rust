@@ -25,6 +25,12 @@ function Invoke-Kiri([string]$Command) {
 Write-Host "== removing stale benchmark containers =="
 Invoke-Kiri "docker ps -q --filter ancestor=mq-rust-test:latest | xargs -r docker rm -f >/dev/null 2>&1 || true"
 
+$images = Invoke-Kiri "docker images --format '{{.Repository}}:{{.Tag}}'"
+if ($images -notmatch "mq-rust-test:latest") {
+    Write-Host "== building mq-rust-test:latest =="
+    Invoke-Kiri "cd /mnt/h/mq/k8stest && docker build -t mq-rust-test:latest ."
+}
+
 Write-Host "== restarting 3 brokers =="
 wsl -d kiri -- sh /mnt/h/mq/start-kiri.sh | Select-Object -Last 3
 
@@ -39,6 +45,10 @@ for ($i = 0; $i -lt $TimeoutSeconds; $i++) {
     }
 }
 if (-not $ready) {
+    Write-Host "== smoke failed; diagnostics =="
+    Invoke-Kiri "docker ps --format '{{.Names}} {{.Status}}' | head -10"
+    Invoke-Kiri "docker logs --tail 8 mq-broker-1 2>&1 | tail -8"
+    Invoke-Kiri "docker ps -q --filter ancestor=mq-rust-test:latest | xargs -r docker rm -f >/dev/null 2>&1 || true"
     throw "broker cluster did not become ready within $TimeoutSeconds seconds"
 }
 
