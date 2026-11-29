@@ -48,7 +48,7 @@
 - kill -9/重启恢复；
 - sync 模式已 ACK 0 丢失；async 可检测损失。
 
-**状态：🟡 R276 sync/async 刷盘；R277 IndexFile mmap；R287 CommitLog 读 mmap；CommitLog/CQ 写 mmap 待续。**
+**状态：🟡 R276 sync/async 刷盘；R277 IndexFile mmap；R287 CommitLog 读 mmap；R288 CQ mmap 尝试因 Windows 映射/truncate 冲突回退。**
 
 ### R4：文件布局对齐
 
