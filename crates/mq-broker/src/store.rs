@@ -4,6 +4,7 @@
 //! protocol surface honest first: Java SDK -> broker -> pull -> Java SDK. The
 //! `StoredMessage` shape is already the one the CommitLog will persist.
 
+use bytes::Bytes;
 use mq_common::{MqError, Result};
 use mq_protocol::message::StoredMessage;
 use mq_store::{CommitLog, ConsumeQueue, CqEntry, IndexFile};
@@ -1718,6 +1719,18 @@ impl BrokerStore {
                     op_log.append(&op_payload)?;
                     op_log.sync()?;
                 }
+                let mut op_msg = msg.clone();
+                op_msg.msg_id = mq_protocol::message::new_msg_id();
+                op_msg.topic = mq_txn::OP_TOPIC.to_string();
+                op_msg.queue_id = 0;
+                op_msg.queue_offset = 0;
+                op_msg.physical_offset = 0;
+                op_msg.body = Bytes::from(format!("{}:{}", msg.msg_id, state).into_bytes());
+                op_msg.properties = format!(
+                    "HALF_MSG_ID\u{1}{}\u{2}HALF_STATE\u{1}{}\u{2}",
+                    msg.msg_id, state
+                );
+                self.append_internal(op_msg, true)?;
             }
         }
         Ok(())
@@ -1730,6 +1743,12 @@ impl BrokerStore {
         };
         let mut log = log.lock().unwrap();
         log.scan().map(|records| records.len()).unwrap_or(0)
+    }
+
+    pub fn op_topic_count(&self) -> usize {
+        self.read(mq_txn::OP_TOPIC, 0, 0, 10_000)
+            .map(|(messages, _, _)| messages.len())
+            .unwrap_or(0)
     }
 
     pub fn sync(&self) -> Result<()> {
@@ -3073,6 +3092,7 @@ mod tests {
             store.prepare_half(rollback).unwrap();
             assert!(store.rollback_half(&tx, &tx));
             assert_eq!(store.op_count(), 2);
+            assert_eq!(store.op_topic_count(), 2);
         }
         let store = BrokerStore::open(&dir, 8).unwrap();
         assert_eq!(store.op_count(), 2);
