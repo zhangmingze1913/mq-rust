@@ -420,6 +420,53 @@ async fn handle(
                 ),
             }
         }
+    } else if path == "/index/query" || path.starts_with("/index/query?") {
+        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let mut topic = String::new();
+        let mut key = String::new();
+        let mut from = 0i64;
+        let mut to = i64::MAX;
+        let mut limit = 100usize;
+        for pair in query.split('&') {
+            let mut it = pair.splitn(2, '=');
+            let name = it.next().unwrap_or("");
+            let value = it.next().unwrap_or("");
+            match name {
+                "topic" => topic = value.to_string(),
+                "key" => key = value.to_string(),
+                "from" => from = value.parse().unwrap_or(0),
+                "to" => to = value.parse().unwrap_or(i64::MAX),
+                "limit" => limit = value.parse().unwrap_or(100).min(1000),
+                _ => {}
+            }
+        }
+        let result = if !key.is_empty() && !topic.is_empty() {
+            store.query_by_key(&topic, &key, limit)
+        } else {
+            store.query_by_time(from, to, limit)
+        };
+        match result {
+            Ok(messages) => (
+                "200 OK",
+                serde_json::json!({
+                    "count": messages.len(),
+                    "messages": messages.iter().map(|msg| serde_json::json!({
+                        "msg_id": msg.msg_id,
+                        "topic": msg.topic,
+                        "queue_id": msg.queue_id,
+                        "queue_offset": msg.queue_offset,
+                        "physical_offset": msg.physical_offset,
+                        "born_timestamp": msg.born_timestamp,
+                        "properties": msg.properties,
+                    })).collect::<Vec<_>>()
+                })
+                .to_string(),
+            ),
+            Err(err) => (
+                "500 Internal Server Error",
+                serde_json::json!({"error": err.to_string()}).to_string(),
+            ),
+        }
     } else if path.starts_with("/health") {
         ("200 OK", "ok".to_string())
     } else {

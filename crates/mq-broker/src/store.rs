@@ -6,7 +6,7 @@
 
 use mq_common::{MqError, Result};
 use mq_protocol::message::StoredMessage;
-use mq_store::{CommitLog, ConsumeQueue, CqEntry};
+use mq_store::{CommitLog, ConsumeQueue, CqEntry, IndexFile};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug)]
@@ -264,6 +264,8 @@ pub struct BrokerStore {
     retry_counts: RwLock<HashMap<String, i32>>,
     msg_index: RwLock<HashMap<String, (String, i32, i64)>>,
     index_log: Option<Mutex<CommitLog>>,
+    index_file: Option<Mutex<IndexFile>>,
+    physical_index: RwLock<HashMap<i64, (String, i32, i64)>>,
     subscriptions: RwLock<HashMap<(String, String), (String, String)>>,
     delayed: RwLock<HashMap<String, (StoredMessage, i64)>>,
     cq: RwLock<HashMap<(String, i32), Mutex<ConsumeQueue>>>,
@@ -306,6 +308,8 @@ impl BrokerStore {
             retry_counts: RwLock::new(HashMap::new()),
             msg_index: RwLock::new(HashMap::new()),
             index_log: None,
+            index_file: None,
+            physical_index: RwLock::new(HashMap::new()),
             subscriptions: RwLock::new(HashMap::new()),
             delayed: RwLock::new(HashMap::new()),
             cq: RwLock::new(HashMap::new()),
@@ -390,6 +394,7 @@ impl BrokerStore {
         let index_records = index_log.scan()?;
         let mut offset_log = CommitLog::open_with_segment(root.join("offsets"), segment_bytes)?;
         let offset_records = offset_log.scan()?;
+        let (index_slots, index_entries) = index_capacity();
         let store = Self {
             topics: RwLock::new(HashMap::new()),
             offsets: RwLock::new(HashMap::new()),
@@ -414,6 +419,12 @@ impl BrokerStore {
             retry_counts: RwLock::new(HashMap::new()),
             msg_index: RwLock::new(HashMap::new()),
             index_log: Some(Mutex::new(index_log)),
+            index_file: Some(Mutex::new(IndexFile::open_with_capacity(
+                root.join("indexfile"),
+                index_slots,
+                index_entries,
+            )?)),
+            physical_index: RwLock::new(HashMap::new()),
             subscriptions: RwLock::new(HashMap::new()),
             delayed: RwLock::new(HashMap::new()),
             cq: RwLock::new(HashMap::new()),
@@ -438,6 +449,21 @@ impl BrokerStore {
             }
         }
         *store.msg_index.write().unwrap() = index;
+        let mut physical = HashMap::new();
+        let topics: Vec<_> = store.topics.read().unwrap().values().cloned().collect();
+        for topic in topics {
+            let topic = topic.read().unwrap();
+            for queue in &topic.queues {
+                let queue = queue.read().unwrap();
+                for msg in &queue.messages {
+                    physical.insert(
+                        msg.physical_offset,
+                        (msg.topic.clone(), msg.queue_id, msg.queue_offset),
+                    );
+                }
+            }
+        }
+        *store.physical_index.write().unwrap() = physical;
         for payload in offset_records {
             if let Ok((group, topic, queue_id, offset)) =
                 serde_json::from_slice::<(String, String, i32, i64)>(&payload)
@@ -1099,6 +1125,30 @@ impl BrokerStore {
             msg.msg_id.clone(),
             (msg.topic.clone(), msg.queue_id, msg.queue_offset),
         );
+        self.physical_index.write().unwrap().insert(
+            msg.physical_offset,
+            (msg.topic.clone(), msg.queue_id, msg.queue_offset),
+        );
+        if persist && !msg.topic.starts_with('%') {
+            if let Some(index) = &self.index_file {
+                let timestamp = if msg.born_timestamp > 0 {
+                    msg.born_timestamp
+                } else {
+                    mq_common::now_ms()
+                };
+                let mut index = index.lock().unwrap();
+                for key in index_keys(&msg) {
+                    if let Err(err) = index.put(
+                        &format!("{}#{}", msg.topic, key),
+                        msg.physical_offset,
+                        timestamp,
+                    ) {
+                        tracing::warn!(error = %err, "append index file failed");
+                        break;
+                    }
+                }
+            }
+        }
         if let Some(log) = &self.index_log {
             if let Ok(payload) = serde_json::to_vec(&(
                 msg.msg_id.clone(),
@@ -1160,6 +1210,56 @@ impl BrokerStore {
             queue_offset: message.queue_offset,
             physical_offset: message.physical_offset,
         })
+    }
+
+    pub fn query_by_key(&self, topic: &str, key: &str, max: usize) -> Result<Vec<StoredMessage>> {
+        let Some(index) = &self.index_file else {
+            return Ok(Vec::new());
+        };
+        let hits = index.lock().unwrap().get(&format!("{topic}#{key}"), max)?;
+        let mut out = Vec::new();
+        for hit in hits {
+            let Some(msg) = self.message_by_physical(hit.phy_offset) else {
+                continue;
+            };
+            if msg.topic == topic && index_keys(&msg).iter().any(|candidate| candidate == key) {
+                out.push(msg);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn query_by_time(
+        &self,
+        from_ms: i64,
+        to_ms: i64,
+        max: usize,
+    ) -> Result<Vec<StoredMessage>> {
+        let Some(index) = &self.index_file else {
+            return Ok(Vec::new());
+        };
+        let hits = index.lock().unwrap().query_by_time(from_ms, to_ms, max)?;
+        Ok(hits
+            .into_iter()
+            .filter_map(|hit| self.message_by_physical(hit.phy_offset))
+            .collect())
+    }
+
+    fn message_by_physical(&self, physical_offset: i64) -> Option<StoredMessage> {
+        let (topic, queue_id, queue_offset) = self
+            .physical_index
+            .read()
+            .unwrap()
+            .get(&physical_offset)
+            .cloned()?;
+        let topic = self.topics.read().unwrap().get(&topic).cloned()?;
+        let topic = topic.read().unwrap();
+        let queue = topic.queues.get(queue_id as usize)?;
+        let queue = queue.read().unwrap();
+        queue
+            .messages
+            .get((queue_offset - queue.base_offset) as usize)
+            .cloned()
     }
 
     fn cq_path(&self, topic: &str, queue_id: i32) -> Option<PathBuf> {
@@ -2114,6 +2214,25 @@ pub fn run_replica_writer(rx: Receiver<ReplicaCmd>) {
     }
 }
 
+fn index_keys(msg: &StoredMessage) -> Vec<String> {
+    let mut keys = Vec::new();
+    if let Some(value) = mq_protocol::message::property_value(&msg.properties, "KEYS") {
+        keys.extend(value.split_whitespace().map(str::to_string));
+    }
+    keys.push(msg.msg_id.clone());
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+fn index_capacity() -> (u32, u32) {
+    if cfg!(test) {
+        (4096, 65536)
+    } else {
+        (5_000_000, 20_000_000)
+    }
+}
+
 fn dedup_shard(topic: &str, msg_id: &str) -> usize {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -2147,6 +2266,40 @@ mod tests {
             body: Bytes::from_static(b"hello"),
             properties: String::new(),
         }
+    }
+
+    #[test]
+    fn index_file_supports_key_and_time_queries_across_reopen() {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-indexfile-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        {
+            let store = BrokerStore::open(&dir, 1).unwrap();
+            let mut msg = sample("orders", 0);
+            msg.msg_id = "KEY-1".into();
+            msg.born_timestamp = 1_000;
+            msg.properties = "KEYS\u{1}K1 K2\u{2}".into();
+            store.append(msg).unwrap();
+            let mut other = sample("orders", 0);
+            other.msg_id = "KEY-2".into();
+            other.born_timestamp = 2_000;
+            other.properties = "KEYS\u{1}K2\u{2}".into();
+            store.append(other).unwrap();
+        }
+        let store = BrokerStore::open(&dir, 1).unwrap();
+        let by_key = store.query_by_key("orders", "K1", 10).unwrap();
+        assert_eq!(by_key.len(), 1);
+        assert_eq!(by_key[0].msg_id, "KEY-1");
+        let by_time = store.query_by_time(1_000, 1_500, 10).unwrap();
+        assert!(by_time.iter().any(|msg| msg.msg_id == "KEY-1"));
+        assert!(!by_time.iter().any(|msg| msg.msg_id == "KEY-2"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
