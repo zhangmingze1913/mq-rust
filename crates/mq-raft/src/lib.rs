@@ -568,7 +568,6 @@ struct NetworkFactory {
 
 struct NetworkClient {
     addr: String,
-    conn: tokio::sync::Mutex<Option<TcpStream>>,
 }
 
 impl RaftNetworkFactory<TypeConfig> for NetworkFactory {
@@ -583,7 +582,6 @@ impl RaftNetworkFactory<TypeConfig> for NetworkFactory {
                 .get(&target)
                 .cloned()
                 .unwrap_or_default(),
-            conn: tokio::sync::Mutex::new(None),
         }
     }
 }
@@ -639,28 +637,22 @@ impl RaftNetworkV2<TypeConfig> for NetworkClient {
 }
 
 impl NetworkClient {
+    /// One connection per RPC: Raft heartbeats and votes must not head-of-line
+    /// block behind a slow append on a shared connection.
     async fn call(&self, req: &RpcRequest) -> Result<RpcResponse, String> {
         let payload = encode_rpc(req)?;
-        let mut guard = self.conn.lock().await;
-        if guard.is_none() {
-            let stream = TcpStream::connect(&self.addr)
+        for attempt in 0..2 {
+            let mut stream = TcpStream::connect(&self.addr)
                 .await
                 .map_err(|e| format!("connect {}: {e}", self.addr))?;
             let _ = stream.set_nodelay(true);
-            *guard = Some(stream);
+            match call_with_timeout(&mut stream, &payload).await {
+                Ok(response) => return Ok(response),
+                Err(_) if attempt == 0 => continue,
+                Err(err) => return Err(err),
+            }
         }
-        let first = call_with_timeout(guard.as_mut().unwrap(), &payload).await;
-        if first.is_ok() {
-            return first;
-        }
-        *guard = None;
-        let mut stream = TcpStream::connect(&self.addr)
-            .await
-            .map_err(|e| format!("connect {}: {e}", self.addr))?;
-        let _ = stream.set_nodelay(true);
-        let result = call_with_timeout(&mut stream, &payload).await;
-        *guard = Some(stream);
-        result
+        Err("raft rpc failed".to_string())
     }
 }
 
@@ -998,10 +990,7 @@ impl MessageRaft {
             .get(&leader)
             .cloned()
             .ok_or_else(|| format!("missing leader addr {leader}"))?;
-        let client = NetworkClient {
-            addr,
-            conn: tokio::sync::Mutex::new(None),
-        };
+        let client = NetworkClient { addr };
         match client.call(&RpcRequest::Forward(req)).await? {
             RpcResponse::Forward(result) => result,
             _ => Err("unexpected forward response".into()),
