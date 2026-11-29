@@ -73,7 +73,7 @@
 - 重试阶梯/最大次数/DLQ；
 - 2 消费者广播全量、集群单份。
 
-**状态：🟡 R279 完成 Broker 侧广播模型与 offset 跳过；Java E2E 待补。**
+**状态：✅ R279 Broker 侧模型/offset；R280 Java 广播 E2E 20/20+20/20；集群重复为 at-least-once。**
 
 ### R7：Proxy + gRPC
 
