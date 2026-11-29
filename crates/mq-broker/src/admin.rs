@@ -456,6 +456,7 @@ async fn handle(
         let mut from = 0i64;
         let mut to = i64::MAX;
         let mut limit = 100usize;
+        let mut offset = 0usize;
         for pair in query.split('&') {
             let mut it = pair.splitn(2, '=');
             let name = it.next().unwrap_or("");
@@ -466,31 +467,38 @@ async fn handle(
                 "from" => from = value.parse().unwrap_or(0),
                 "to" => to = value.parse().unwrap_or(i64::MAX),
                 "limit" => limit = value.parse().unwrap_or(100).min(1000),
+                "offset" => offset = value.parse().unwrap_or(0).min(100_000),
                 _ => {}
             }
         }
+        let fetch = offset.saturating_add(limit);
         let result = if !key.is_empty() && !topic.is_empty() {
-            store.query_by_key(&topic, &key, limit)
+            store.query_by_key(&topic, &key, fetch)
         } else {
-            store.query_by_time(from, to, limit)
+            store.query_by_time(from, to, fetch)
         };
         match result {
-            Ok(messages) => (
-                "200 OK",
-                serde_json::json!({
-                    "count": messages.len(),
-                    "messages": messages.iter().map(|msg| serde_json::json!({
-                        "msg_id": msg.msg_id,
-                        "topic": msg.topic,
-                        "queue_id": msg.queue_id,
-                        "queue_offset": msg.queue_offset,
-                        "physical_offset": msg.physical_offset,
-                        "born_timestamp": msg.born_timestamp,
-                        "properties": msg.properties,
-                    })).collect::<Vec<_>>()
-                })
-                .to_string(),
-            ),
+            Ok(messages) => {
+                let page: Vec<_> = messages.iter().skip(offset).take(limit).collect();
+                (
+                    "200 OK",
+                    serde_json::json!({
+                        "count": page.len(),
+                        "offset": offset,
+                        "limit": limit,
+                        "messages": page.iter().map(|msg| serde_json::json!({
+                            "msg_id": msg.msg_id,
+                            "topic": msg.topic,
+                            "queue_id": msg.queue_id,
+                            "queue_offset": msg.queue_offset,
+                            "physical_offset": msg.physical_offset,
+                            "born_timestamp": msg.born_timestamp,
+                            "properties": msg.properties,
+                        })).collect::<Vec<_>>()
+                    })
+                    .to_string(),
+                )
+            }
             Err(err) => (
                 "500 Internal Server Error",
                 serde_json::json!({"error": err.to_string()}).to_string(),
