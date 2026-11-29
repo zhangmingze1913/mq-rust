@@ -29,3 +29,7 @@ path = "src/main.rs"
 [[bin]]
 name = "mq-proxy"
 path = "src/bin/mq-proxy.rs"
+
+[[bin]]
+name = "mq-bench"
+path = "src/bin/mq-bench.rs"
