@@ -271,6 +271,7 @@ pub struct BrokerStore {
     producer_addrs: RwLock<HashMap<String, String>>,
     extra_groups: RwLock<std::collections::HashSet<String>>,
     half: RwLock<HashMap<String, HalfEntry>>,
+    op_done: RwLock<std::collections::HashSet<String>>,
     dedup: Vec<Mutex<DedupMap>>,
     retry_counts: RwLock<HashMap<String, i32>>,
     msg_index: RwLock<HashMap<String, (String, i32, i64)>>,
@@ -318,6 +319,7 @@ impl BrokerStore {
             producer_addrs: RwLock::new(HashMap::new()),
             extra_groups: RwLock::new(std::collections::HashSet::new()),
             half: RwLock::new(HashMap::new()),
+            op_done: RwLock::new(std::collections::HashSet::new()),
             dedup: (0..16).map(|_| Mutex::new(HashMap::new())).collect(),
             retry_counts: RwLock::new(HashMap::new()),
             msg_index: RwLock::new(HashMap::new()),
@@ -402,7 +404,7 @@ impl BrokerStore {
         let mut half_log = CommitLog::open_with_segment(root.join("half"), segment_bytes)?;
         let half_records = half_log.scan()?;
         let mut op_log = CommitLog::open_with_segment(root.join("op_half"), segment_bytes)?;
-        let _op_records = op_log.scan()?;
+        let op_records = op_log.scan()?;
         let mut retry_log = CommitLog::open_with_segment(root.join("retry"), segment_bytes)?;
         let retry_records = retry_log.scan()?;
         let mut delay_log = CommitLog::open_with_segment(root.join("delay"), segment_bytes)?;
@@ -434,6 +436,7 @@ impl BrokerStore {
             producer_addrs: RwLock::new(HashMap::new()),
             extra_groups: RwLock::new(std::collections::HashSet::new()),
             half: RwLock::new(HashMap::new()),
+            op_done: RwLock::new(std::collections::HashSet::new()),
             dedup: (0..16).map(|_| Mutex::new(HashMap::new())).collect(),
             retry_counts: RwLock::new(HashMap::new()),
             msg_index: RwLock::new(HashMap::new()),
@@ -512,6 +515,11 @@ impl BrokerStore {
                 } else {
                     delayed.remove(&event.msg.msg_id);
                 }
+            }
+        }
+        for payload in &op_records {
+            if let Ok(event) = serde_json::from_slice::<OpEvent>(payload) {
+                store.op_done.write().unwrap().insert(event.msg_id);
             }
         }
         for payload in half_records {
@@ -1630,18 +1638,24 @@ impl BrokerStore {
     /// Half messages due for another check-back.
     pub fn due_half(&self, min_age_ms: i64, backoff_ms: i64, max_check: u32) -> Vec<StoredMessage> {
         let now = mq_common::now_ms();
+        let done = self.op_done.read().unwrap();
         self.half
             .read()
             .unwrap()
             .values()
             .filter(|entry| {
-                entry.check_count < max_check
+                !done.contains(&entry.msg.msg_id)
+                    && entry.check_count < max_check
                     && now.saturating_sub(entry.created_at_ms) >= min_age_ms
                     && (entry.last_check_ms == 0
                         || now.saturating_sub(entry.last_check_ms) >= backoff_ms)
             })
             .map(|entry| entry.msg.clone())
             .collect()
+    }
+
+    pub fn is_op_done(&self, msg_id: &str) -> bool {
+        self.op_done.read().unwrap().contains(msg_id)
     }
 
     pub fn mark_checked(&self, tx_id: &str) {
@@ -1707,6 +1721,7 @@ impl BrokerStore {
         log.append(&payload)?;
         log.sync()?;
         if state != "prepared" {
+            self.op_done.write().unwrap().insert(msg.msg_id.clone());
             if let Some(op_log) = &self.op_log {
                 let op = OpEvent {
                     msg_id: msg.msg_id.clone(),
@@ -3067,6 +3082,7 @@ mod tests {
         let (visible, _, _) = store.read("orders", 0, 0, 10).unwrap();
         assert_eq!(visible.len(), 1);
         assert_eq!(store.op_count(), 1);
+        assert!(store.is_op_done("HALF-TOPIC-1"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -67,7 +67,7 @@
 - check-back 60s/15 次/4h 超时；
 - 与 4.x `TransactionMQProducer` 行为测试。
 
-**状态：🟡 R281 内部 Topic 常量 + Op 记录；R282 Half 写入普通 CommitLog/CQ；R283 Op Topic 写入 CQ；原地址属性/checkpoint 对比待续。**
+**状态：🟡 R281 内部 Topic 常量 + Op 记录；R282 Half 写入普通 CommitLog/CQ；R283 Op Topic 写入 CQ；R284 op_done checkpoint。原地址属性/真正 Op CQ 对比待续。**
 
 ### R6：广播消费与重试/DLQ
 
