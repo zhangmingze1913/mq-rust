@@ -990,8 +990,9 @@ impl BrokerStore {
                 .and_then(|lens| lens.get(index).copied())
                 .unwrap_or_else(|| msg.encode().len());
             let physical = msg.physical_offset;
-            out.push(self.register_message(msg, Some(physical), true, len)?);
+            out.push(self.register_message(msg, Some(physical), true, len, true)?);
         }
+        self.append_cq_batch(&out, encoded_lens.as_ref());
         Ok(out)
     }
 
@@ -1037,7 +1038,7 @@ impl BrokerStore {
                 }
             }
         }
-        self.register_message(msg, persisted_offset, persist, encoded_len)
+        self.register_message(msg, persisted_offset, persist, encoded_len, false)
     }
 
     fn register_message(
@@ -1046,6 +1047,7 @@ impl BrokerStore {
         persisted_offset: Option<i64>,
         persist: bool,
         encoded_len: usize,
+        defer_cq: bool,
     ) -> Result<StoredMessage> {
         let shard = dedup_shard(&msg.topic, &msg.msg_id);
         let topic_lock = {
@@ -1084,7 +1086,9 @@ impl BrokerStore {
             msg.physical_offset = self.next_physical.fetch_add(1, Ordering::Relaxed);
         }
         queue.messages.push(msg.clone());
-        self.append_cq(&msg, encoded_len);
+        if !defer_cq {
+            self.append_cq(&msg, encoded_len);
+        }
         drop(queue);
         drop(topic);
         self.dedup[shard].lock().unwrap().insert(
@@ -1254,6 +1258,61 @@ impl BrokerStore {
             use std::io::Write;
             stream.write_all(&frame).is_ok()
         });
+    }
+
+    fn append_cq_batch(&self, msgs: &[StoredMessage], lens: Option<&Vec<usize>>) {
+        let mut groups: HashMap<(String, i32), Vec<(usize, CqEntry)>> = HashMap::new();
+        for (index, msg) in msgs.iter().enumerate() {
+            let len = lens
+                .and_then(|lens| lens.get(index).copied())
+                .unwrap_or_else(|| msg.encode().len());
+            let entry = CqEntry {
+                commitlog_offset: msg.physical_offset,
+                msg_size: len as i32,
+                tag_hash: 0,
+            };
+            groups
+                .entry((msg.topic.clone(), msg.queue_id))
+                .or_default()
+                .push((index, entry));
+        }
+        for ((topic, queue_id), entries) in groups {
+            let Some(path) = self.cq_path(&topic, queue_id) else {
+                continue;
+            };
+            let mut map = self.cq.write().unwrap();
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                map.entry((topic.clone(), queue_id))
+            {
+                match ConsumeQueue::open_with_segment(
+                    &path,
+                    self.cq_segment_entries.load(Ordering::Relaxed),
+                ) {
+                    Ok(cq) => {
+                        entry.insert(Mutex::new(cq));
+                    }
+                    Err(err) => {
+                        tracing::warn!(error = %err, "open consume queue failed");
+                        continue;
+                    }
+                }
+            }
+            let Some(cq) = map.get(&(topic, queue_id)) else {
+                continue;
+            };
+            let mut cq = cq.lock().unwrap();
+            let pending: Vec<CqEntry> = entries
+                .into_iter()
+                .filter(|(index, _)| {
+                    let offset = msgs[*index].queue_offset;
+                    cq.len() as i64 <= offset
+                })
+                .map(|(_, entry)| entry)
+                .collect();
+            if let Err(err) = cq.append_batch(&pending) {
+                tracing::warn!(error = %err, "append consume queue batch failed");
+            }
+        }
     }
 
     fn append_cq(&self, msg: &StoredMessage, encoded_len: usize) {

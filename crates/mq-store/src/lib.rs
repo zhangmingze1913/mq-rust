@@ -620,6 +620,37 @@ impl ConsumeQueue {
         Ok(index)
     }
 
+    pub fn append_batch(&mut self, entries: &[CqEntry]) -> Result<Vec<u64>> {
+        let mut offsets = Vec::with_capacity(entries.len());
+        let mut current_segment = usize::MAX;
+        for entry in entries {
+            let index = self.entries;
+            let segment = (index / self.segment_entries) as usize;
+            while self.segments.len() <= segment {
+                let path = self.segment_path(self.segments.len());
+                let file = OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .read(true)
+                    .write(true)
+                    .open(path)?;
+                self.segments.push(file);
+            }
+            if segment != current_segment {
+                self.segments[segment].seek(SeekFrom::End(0))?;
+                current_segment = segment;
+            }
+            let mut buf = [0u8; CQ_ENTRY_LEN];
+            buf[0..8].copy_from_slice(&entry.commitlog_offset.to_be_bytes());
+            buf[8..12].copy_from_slice(&entry.msg_size.to_be_bytes());
+            buf[12..20].copy_from_slice(&entry.tag_hash.to_be_bytes());
+            self.segments[segment].write_all(&buf)?;
+            self.entries += 1;
+            offsets.push(index);
+        }
+        Ok(offsets)
+    }
+
     pub fn sync(&mut self) -> Result<()> {
         for file in &mut self.segments {
             file.sync_data()?;
