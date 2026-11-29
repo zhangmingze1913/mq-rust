@@ -768,14 +768,17 @@ async fn handle_command(
                 }
             }
             let count = decoded.len() as u64;
-            let mut last: Option<StoredMessage> = None;
+            let mut last: Option<crate::store::MessageMeta> = None;
             for msg in decoded {
                 let saved = if config.raft.is_some() {
-                    config.store.message_by_id(&msg.msg_id).ok_or_else(|| {
-                        MqError::Store("raft applied batch message not found".into())
-                    })?
+                    config
+                        .store
+                        .message_meta_by_id(&msg.msg_id)
+                        .ok_or_else(|| {
+                            MqError::Store("raft applied batch message not found".into())
+                        })?
                 } else {
-                    config.store.append(msg)?
+                    crate::store::MessageMeta::from(config.store.append(msg)?)
                 };
                 config.trace.record(
                     "send",

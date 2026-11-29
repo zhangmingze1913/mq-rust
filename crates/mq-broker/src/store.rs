@@ -8,6 +8,27 @@ use mq_common::{MqError, Result};
 use mq_protocol::message::StoredMessage;
 use mq_store::{CommitLog, ConsumeQueue, CqEntry};
 use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug)]
+pub struct MessageMeta {
+    pub msg_id: String,
+    pub topic: String,
+    pub queue_id: i32,
+    pub queue_offset: i64,
+    pub physical_offset: i64,
+}
+
+impl From<StoredMessage> for MessageMeta {
+    fn from(message: StoredMessage) -> Self {
+        Self {
+            msg_id: message.msg_id,
+            topic: message.topic,
+            queue_id: message.queue_id,
+            queue_offset: message.queue_offset,
+            physical_offset: message.physical_offset,
+        }
+    }
+}
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
@@ -1116,6 +1137,25 @@ impl BrokerStore {
             .messages
             .get((queue_offset - queue.base_offset) as usize)
             .cloned()
+    }
+
+    pub fn message_meta_by_id(&self, msg_id: &str) -> Option<MessageMeta> {
+        let (topic, queue_id, queue_offset) =
+            self.msg_index.read().unwrap().get(msg_id).cloned()?;
+        let topic_lock = self.topics.read().unwrap().get(&topic).cloned()?;
+        let topic_lock = topic_lock.read().unwrap();
+        let queue = topic_lock.queues.get(queue_id as usize)?;
+        let queue = queue.read().unwrap();
+        let message = queue
+            .messages
+            .get((queue_offset - queue.base_offset) as usize)?;
+        Some(MessageMeta {
+            msg_id: message.msg_id.clone(),
+            topic: message.topic.clone(),
+            queue_id: message.queue_id,
+            queue_offset: message.queue_offset,
+            physical_offset: message.physical_offset,
+        })
     }
 
     fn cq_path(&self, topic: &str, queue_id: i32) -> Option<PathBuf> {
