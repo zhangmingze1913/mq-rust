@@ -4,6 +4,8 @@ use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+use bytes::Bytes;
+use mq_protocol::message::StoredMessage;
 use tonic::{Request, Response, Status};
 
 use crate::metrics::Metrics;
@@ -16,7 +18,8 @@ pub mod proto {
 use proto::admin_server::{Admin, AdminServer};
 use proto::{
     HealthRequest, HealthResponse, IndexMessage, IndexQueryRequest, IndexQueryResponse,
-    StatsRequest, StatsResponse, TxStatusRequest, TxStatusResponse,
+    PullMessageRequest, PullMessageResponse, SendMessageRequest, SendMessageResponse, StatsRequest,
+    StatsResponse, TxStatusRequest, TxStatusResponse,
 };
 
 #[derive(Clone)]
@@ -85,6 +88,77 @@ impl Admin for AdminSvc {
                     properties: msg.properties,
                 })
                 .collect(),
+        }))
+    }
+
+    async fn send_message(
+        &self,
+        request: Request<SendMessageRequest>,
+    ) -> Result<Response<SendMessageResponse>, Status> {
+        let request = request.into_inner();
+        if request.topic.is_empty() || request.body.is_empty() {
+            return Err(Status::invalid_argument("topic and body are required"));
+        }
+        let now = mq_common::now_ms();
+        let properties = if request.keys.is_empty() {
+            String::new()
+        } else {
+            format!("KEYS\u{1}{}\u{2}", request.keys)
+        };
+        let msg = StoredMessage {
+            msg_id: mq_protocol::message::new_msg_id(),
+            topic: request.topic,
+            queue_id: request.queue_id,
+            queue_offset: 0,
+            physical_offset: 0,
+            sys_flag: 0,
+            flag: 0,
+            born_timestamp: now,
+            born_host: [0; 4],
+            born_port: 0,
+            store_timestamp: now,
+            store_host: [0; 4],
+            store_port: 0,
+            reconsume_times: 0,
+            prepared_transaction_offset: 0,
+            body: Bytes::from(request.body),
+            properties,
+        };
+        let stored = self
+            .store
+            .append(msg)
+            .map_err(|err| Status::internal(err.to_string()))?;
+        Ok(Response::new(SendMessageResponse {
+            msg_id: stored.msg_id,
+            queue_offset: stored.queue_offset,
+            physical_offset: stored.physical_offset,
+        }))
+    }
+
+    async fn pull_message(
+        &self,
+        request: Request<PullMessageRequest>,
+    ) -> Result<Response<PullMessageResponse>, Status> {
+        let request = request.into_inner();
+        let max = request.max.clamp(1, 1000) as usize;
+        let (messages, next_offset, _) = self
+            .store
+            .read(&request.topic, request.queue_id, request.offset, max)
+            .map_err(|err| Status::internal(err.to_string()))?;
+        Ok(Response::new(PullMessageResponse {
+            messages: messages
+                .into_iter()
+                .map(|msg| IndexMessage {
+                    msg_id: msg.msg_id,
+                    topic: msg.topic,
+                    queue_id: msg.queue_id,
+                    queue_offset: msg.queue_offset,
+                    physical_offset: msg.physical_offset,
+                    born_timestamp: msg.born_timestamp,
+                    properties: msg.properties,
+                })
+                .collect(),
+            next_offset,
         }))
     }
 }
@@ -180,5 +254,43 @@ pub async fn serve(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn grpc_send_pull_roundtrip() {
+        let svc = AdminSvc {
+            store: Arc::new(BrokerStore::new(4)),
+            metrics: Arc::new(Metrics::default()),
+        };
+        let sent = svc
+            .send_message(Request::new(SendMessageRequest {
+                topic: "grpc".into(),
+                body: b"hello".to_vec(),
+                keys: "K1".into(),
+                queue_id: 0,
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(!sent.msg_id.is_empty());
+        assert_eq!(sent.queue_offset, 0);
+        let pulled = svc
+            .pull_message(Request::new(PullMessageRequest {
+                topic: "grpc".into(),
+                queue_id: 0,
+                offset: 0,
+                max: 10,
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(pulled.messages.len(), 1);
+        assert_eq!(pulled.messages[0].msg_id, sent.msg_id);
+        assert_eq!(pulled.next_offset, 0);
     }
 }
