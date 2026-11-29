@@ -1161,7 +1161,7 @@ impl BrokerStore {
             msg.physical_offset,
             (msg.topic.clone(), msg.queue_id, msg.queue_offset),
         );
-        if persist && !msg.topic.starts_with('%') {
+        if persist && !msg.topic.starts_with('%') && !msg.topic.starts_with("RMQ_SYS_") {
             if let Some(index) = &self.index_file {
                 let timestamp = if msg.born_timestamp > 0 {
                     msg.born_timestamp
@@ -1507,6 +1507,12 @@ impl BrokerStore {
             return Ok(existing.msg.clone());
         }
         self.persist_half_event(&msg, "prepared", created_at_ms)?;
+        let mut half_msg = msg.clone();
+        half_msg.topic = mq_txn::HALF_TOPIC.to_string();
+        half_msg.queue_id = 0;
+        half_msg.queue_offset = 0;
+        half_msg.physical_offset = 0;
+        self.append_internal(half_msg, true)?;
         self.half.write().unwrap().insert(
             msg.msg_id.clone(),
             HalfEntry {
@@ -3018,6 +3024,30 @@ mod tests {
         assert_eq!(expired, vec![tx_id]);
         let (msgs, _, _) = store.read("orders", 0, 0, 10).unwrap();
         assert!(msgs.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn half_message_is_written_to_internal_topic_and_committed_to_original() {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-half-topic-{}-{}",
+            std::process::id(),
+            mq_common::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = BrokerStore::open(&dir, 8).unwrap();
+        let mut msg = sample("orders", 0);
+        msg.msg_id = "HALF-TOPIC-1".into();
+        let tx = msg.msg_id.clone();
+        store.prepare_half(msg).unwrap();
+        let (half, _, _) = store.read(mq_txn::HALF_TOPIC, 0, 0, 10).unwrap();
+        assert_eq!(half.len(), 1);
+        let (visible, _, _) = store.read("orders", 0, 0, 10).unwrap();
+        assert!(visible.is_empty());
+        store.commit_half(&tx, &tx).unwrap();
+        let (visible, _, _) = store.read("orders", 0, 0, 10).unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(store.op_count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
