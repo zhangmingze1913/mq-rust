@@ -1686,10 +1686,12 @@ impl BrokerStore {
 
     pub fn pending_half(&self) -> Vec<HalfStatus> {
         let now = mq_common::now_ms();
+        let done = self.op_done.read().unwrap();
         self.half
             .read()
             .unwrap()
             .iter()
+            .filter(|(_, entry)| !done.contains(&entry.msg.msg_id))
             .map(|(id, entry)| HalfStatus {
                 tx_id: id.clone(),
                 topic: entry.msg.topic.clone(),

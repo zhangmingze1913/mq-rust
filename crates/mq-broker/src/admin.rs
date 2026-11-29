@@ -300,8 +300,18 @@ async fn handle(
             serde_json::json!({"acked": store.replica_acked()}).to_string(),
         )
     } else if path == "/tx/op" || path.starts_with("/tx/op?") {
+        let limit = path
+            .split_once('?')
+            .and_then(|(_, query)| {
+                query
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix("limit="))
+            })
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(1000)
+            .min(10_000);
         let messages = store
-            .read(mq_txn::OP_TOPIC, 0, 0, 1000)
+            .read(mq_txn::OP_TOPIC, 0, 0, limit)
             .map(|(messages, _, _)| messages)
             .unwrap_or_default();
         (
