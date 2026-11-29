@@ -25,3 +25,7 @@ mq-txn = { path = "../mq-txn" }
 [[bin]]
 name = "mq-broker"
 path = "src/main.rs"
+
+[[bin]]
+name = "mq-proxy"
+path = "src/bin/mq-proxy.rs"
