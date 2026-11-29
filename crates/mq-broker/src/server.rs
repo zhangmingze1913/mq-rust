@@ -53,6 +53,41 @@ pub struct BrokerConfig {
     pub raft: Option<Arc<mq_raft::MessageRaft>>,
 }
 
+static INFLIGHT_SENDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static INFLIGHT_LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+struct InflightGuard {
+    counted: bool,
+}
+
+impl InflightGuard {
+    fn acquire() -> Option<Self> {
+        let limit = *INFLIGHT_LIMIT.get_or_init(|| {
+            std::env::var("MQ_MAX_INFLIGHT_SENDS")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(0)
+        });
+        if limit == 0 {
+            return Some(Self { counted: false });
+        }
+        let current = INFLIGHT_SENDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if current >= limit {
+            INFLIGHT_SENDS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            return None;
+        }
+        Some(Self { counted: true })
+    }
+}
+
+impl Drop for InflightGuard {
+    fn drop(&mut self) {
+        if self.counted {
+            INFLIGHT_SENDS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 /// Apply TC decisions to locally pending half messages.
 ///
 /// TC is the decision source: `committed` makes the half visible, `rolled_back`
@@ -498,6 +533,12 @@ async fn handle_command(
     }
     match cmd.code {
         request_code::SEND_MESSAGE | request_code::SEND_MESSAGE_V2 => {
+            let Some(_inflight) = InflightGuard::acquire() else {
+                return Ok(Some(RemotingCommand::response(
+                    response_code::SYSTEM_BUSY,
+                    opaque,
+                )));
+            };
             let req = SendMessageRequest::from_ext(ext, cmd.code == request_code::SEND_MESSAGE_V2)?;
             let queue_id = if req.queue_id < 0 { 0 } else { req.queue_id };
             let body_len = cmd.body.len() as u64;
@@ -712,6 +753,12 @@ async fn handle_command(
             Ok(Some(resp))
         }
         request_code::SEND_BATCH_MESSAGE => {
+            let Some(_inflight) = InflightGuard::acquire() else {
+                return Ok(Some(RemotingCommand::response(
+                    response_code::SYSTEM_BUSY,
+                    opaque,
+                )));
+            };
             let req = SendMessageRequest::from_ext(ext, true)?;
             let queue_id = if req.queue_id < 0 { 0 } else { req.queue_id };
             let mut pos = 0usize;
