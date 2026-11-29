@@ -401,17 +401,17 @@ impl BrokerStore {
                 logs.push(Mutex::new(log));
             }
         }
-        let mut half_log = CommitLog::open_with_segment(root.join("half"), segment_bytes)?;
+        let mut half_log = CommitLog::open_dir(root.join("half"), segment_bytes)?;
         let half_records = half_log.scan()?;
-        let mut op_log = CommitLog::open_with_segment(root.join("op_half"), segment_bytes)?;
+        let mut op_log = CommitLog::open_dir(root.join("op_half"), segment_bytes)?;
         let _op_records = op_log.scan()?;
-        let mut retry_log = CommitLog::open_with_segment(root.join("retry"), segment_bytes)?;
+        let mut retry_log = CommitLog::open_dir(root.join("retry"), segment_bytes)?;
         let retry_records = retry_log.scan()?;
-        let mut delay_log = CommitLog::open_with_segment(root.join("delay"), segment_bytes)?;
+        let mut delay_log = CommitLog::open_dir(root.join("delay"), segment_bytes)?;
         let delay_records = delay_log.scan()?;
-        let mut index_log = CommitLog::open_with_segment(root.join("index"), segment_bytes)?;
+        let mut index_log = CommitLog::open_dir(root.join("index"), segment_bytes)?;
         let index_records = index_log.scan()?;
-        let mut offset_log = CommitLog::open_with_segment(root.join("offsets"), segment_bytes)?;
+        let mut offset_log = CommitLog::open_dir(root.join("offsets"), segment_bytes)?;
         let offset_records = offset_log.scan()?;
         let (index_slots, index_entries) = index_capacity();
         let store = Self {
@@ -2896,9 +2896,10 @@ mod tests {
                 store.update_offset("g1", "orders", 0, i);
             }
         }
-        let before = std::fs::metadata(dir.join("offsets")).unwrap().len();
+        let segment = dir.join("offsets").join("00000000000000000000");
+        let before = std::fs::metadata(&segment).unwrap().len();
         let store = BrokerStore::open(&dir, 1).unwrap();
-        let after = std::fs::metadata(dir.join("offsets")).unwrap().len();
+        let after = std::fs::metadata(&segment).unwrap().len();
         assert!(after < before, "offsets not compacted: {before} -> {after}");
         assert_eq!(store.query_offset("g1", "orders", 0), 49);
         let _ = std::fs::remove_dir_all(&dir);

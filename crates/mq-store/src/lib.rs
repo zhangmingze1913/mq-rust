@@ -40,6 +40,7 @@ pub struct CommitLog {
     len: u64,
     base: u64,
     segment_bytes: u64,
+    modern_names: bool,
 }
 
 struct CommitSegment {
@@ -64,6 +65,17 @@ impl CommitLog {
         Ok(log)
     }
 
+    /// Open a directory layout: first segment is `<dir>/00000000000000000000`,
+    /// rotated segments use their 20-digit base offset.
+    pub fn open_dir(dir: impl AsRef<Path>, segment_bytes: u64) -> Result<Self> {
+        let dir = dir.as_ref().to_path_buf();
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("00000000000000000000");
+        let mut log = Self::open_layout(path, segment_bytes, true)?;
+        log.recover()?;
+        Ok(log)
+    }
+
     /// Open without scanning; useful for tests and for a caller that wants the
     /// `RecoveryReport` from `recover()` itself.
     pub fn open_unrecovered(path: impl AsRef<Path>) -> Result<Self> {
@@ -74,7 +86,10 @@ impl CommitLog {
         path: impl AsRef<Path>,
         segment_bytes: u64,
     ) -> Result<Self> {
-        let path = path.as_ref().to_path_buf();
+        Self::open_layout(path.as_ref().to_path_buf(), segment_bytes, false)
+    }
+
+    fn open_layout(path: PathBuf, segment_bytes: u64, modern_names: bool) -> Result<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -89,6 +104,10 @@ impl CommitLog {
         for index in 0..100_000usize {
             let segment_path = if index == 0 {
                 path.clone()
+            } else if modern_names {
+                path.parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join(format!("{:020}", len))
             } else {
                 PathBuf::from(format!("{}.{}", path.display(), index))
             };
@@ -102,6 +121,9 @@ impl CommitLog {
                 .write(true)
                 .open(&segment_path)?;
             let file_len = file.metadata()?.len();
+            if index > 0 && modern_names && file_len == 0 {
+                break;
+            }
             let map = if file_len > 0 {
                 Some(unsafe { Mmap::map(&file)? })
             } else {
@@ -121,6 +143,7 @@ impl CommitLog {
             len,
             base,
             segment_bytes,
+            modern_names,
         })
     }
 
@@ -138,10 +161,25 @@ impl CommitLog {
     }
 
     fn segment_path(&self, index: usize) -> PathBuf {
+        if !self.modern_names {
+            return if index == 0 {
+                self.path.clone()
+            } else {
+                PathBuf::from(format!("{}.{}", self.path.display(), index))
+            };
+        }
         if index == 0 {
             self.path.clone()
         } else {
-            PathBuf::from(format!("{}.{}", self.path.display(), index))
+            let base = self
+                .segments
+                .get(index)
+                .map(|segment| segment.base)
+                .unwrap_or(self.len);
+            self.path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(format!("{:020}", base))
         }
     }
 
@@ -236,12 +274,29 @@ impl CommitLog {
     /// Truncate the log to zero and remove rotated segment files.
     pub fn truncate(&mut self) -> Result<()> {
         self.segments.clear();
-        for index in 1..100_000usize {
-            let path = self.segment_path(index);
-            if !path.exists() {
-                break;
+        if self.modern_names {
+            if let Some(parent) = self.path.parent() {
+                if let Ok(entries) = std::fs::read_dir(parent) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name();
+                        let name = name.to_string_lossy();
+                        if name.len() == 20
+                            && name.bytes().all(|byte| byte.is_ascii_digit())
+                            && entry.path() != self.path
+                        {
+                            let _ = std::fs::remove_file(entry.path());
+                        }
+                    }
+                }
             }
-            let _ = std::fs::remove_file(path);
+        } else {
+            for index in 1..100_000usize {
+                let path = self.segment_path(index);
+                if !path.exists() {
+                    break;
+                }
+                let _ = std::fs::remove_file(path);
+            }
         }
         let mut file = OpenOptions::new()
             .create(true)
