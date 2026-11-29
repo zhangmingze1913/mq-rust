@@ -75,6 +75,8 @@ async fn controller_fence_and_status() {
     assert!(status.contains("\"epoch\":0"));
     assert!(status.contains("\"fenced\":false"));
     assert!(status.contains("\"controller_epoch\":0"));
+    let raft = request(port, "GET", "/raft/state");
+    assert!(raft.contains("\"initialized\":false"));
 
     let registered = request(port, "POST", "/controller/register?addr=b:10911");
     assert!(registered.contains("b:10911"));

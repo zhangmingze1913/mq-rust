@@ -360,6 +360,20 @@ async fn handle(
     } else if path == "/controller/unfence" && method == "POST" {
         read_only.store(false, std::sync::atomic::Ordering::Relaxed);
         ("200 OK", serde_json::json!({ "fenced": false }).to_string())
+    } else if path == "/raft/state" {
+        let messages = if let Some(raft) = raft.get() {
+            Some(raft.messages().await.len())
+        } else {
+            None
+        };
+        (
+            "200 OK",
+            serde_json::json!({
+                "initialized": messages.is_some(),
+                "messages": messages,
+            })
+            .to_string(),
+        )
     } else if path == "/stats" {
         let (topics, queues, messages, bytes) = store.stats();
         (
