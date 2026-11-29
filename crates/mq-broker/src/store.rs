@@ -404,7 +404,7 @@ impl BrokerStore {
         let mut half_log = CommitLog::open_with_segment(root.join("half"), segment_bytes)?;
         let half_records = half_log.scan()?;
         let mut op_log = CommitLog::open_with_segment(root.join("op_half"), segment_bytes)?;
-        let op_records = op_log.scan()?;
+        let _op_records = op_log.scan()?;
         let mut retry_log = CommitLog::open_with_segment(root.join("retry"), segment_bytes)?;
         let retry_records = retry_log.scan()?;
         let mut delay_log = CommitLog::open_with_segment(root.join("delay"), segment_bytes)?;
@@ -517,11 +517,6 @@ impl BrokerStore {
                 }
             }
         }
-        for payload in &op_records {
-            if let Ok(event) = serde_json::from_slice::<OpEvent>(payload) {
-                store.op_done.write().unwrap().insert(event.msg_id);
-            }
-        }
         for payload in half_records {
             let Ok(event) = serde_json::from_slice::<HalfEvent>(&payload) else {
                 continue;
@@ -563,6 +558,16 @@ impl BrokerStore {
         if std::env::var("MQ_COMPACT_COMMITLOG").as_deref() == Ok("1") {
             store.compact_commitlogs_exact()?;
             store.repair_cq_force()?;
+        }
+        if let Ok((op_messages, _, _)) = store.read(mq_txn::OP_TOPIC, 0, 0, 100_000) {
+            let mut done = store.op_done.write().unwrap();
+            for msg in op_messages {
+                if let Some(id) =
+                    mq_protocol::message::property_value(&msg.properties, "HALF_MSG_ID")
+                {
+                    done.insert(id);
+                }
+            }
         }
         Ok(store)
     }
@@ -3140,6 +3145,8 @@ mod tests {
         }
         let store = BrokerStore::open(&dir, 8).unwrap();
         assert_eq!(store.op_count(), 2);
+        assert!(store.is_op_done("OP-COMMIT"));
+        assert!(store.is_op_done("OP-ROLLBACK"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
