@@ -27,11 +27,11 @@ struct Args {
     store_root: String,
     #[arg(long, default_value = "127.0.0.1:9090")]
     metrics_listen: String,
-    #[arg(long, default_value_t = 10000)]
+    #[arg(long, default_value_t = 14_400_000)]
     tx_timeout_ms: i64,
-    #[arg(long, default_value_t = 3000)]
+    #[arg(long, default_value_t = 60_000)]
     tx_check_interval_ms: i64,
-    #[arg(long, default_value_t = 3000)]
+    #[arg(long, default_value_t = 60_000)]
     tx_check_backoff_ms: i64,
     #[arg(long, default_value_t = 15)]
     tx_check_max: u32,

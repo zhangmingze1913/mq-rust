@@ -67,7 +67,7 @@
 - check-back 60s/15 次/4h 超时；
 - 与 4.x `TransactionMQProducer` 行为测试。
 
-**状态：🟡 R281–R285 Half/Op Topic + checkpoint；R286 从 Op Topic CQ 恢复 op_done。offset 级 checkpoint 待续。**
+**状态：🟡 R281–R286 Half/Op Topic + checkpoint；R285 原地址属性；R291 check-back 默认 60s/4h/15。offset 级对比待续。**
 
 ### R6：广播消费与重试/DLQ
 
