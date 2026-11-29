@@ -74,6 +74,17 @@ async fn controller_fence_and_status() {
     let status = request(port, "GET", "/controller/status");
     assert!(status.contains("\"epoch\":0"));
     assert!(status.contains("\"fenced\":false"));
+    assert!(status.contains("\"controller_epoch\":0"));
+
+    let registered = request(port, "POST", "/controller/register?addr=b:10911");
+    assert!(registered.contains("b:10911"));
+    assert!(registered.contains("\"quorum\":1"));
+    let master = request(port, "POST", "/controller/master?addr=b:10911");
+    assert!(master.contains("\"epoch\":1"));
+    assert!(master.contains("\"master\":\"b:10911\""));
+    let status = request(port, "GET", "/controller/status");
+    assert!(status.contains("\"controller_epoch\":1"));
+    assert!(status.contains("\"master\":\"b:10911\""));
 
     let fenced = request(port, "POST", "/controller/fence");
     assert!(fenced.contains("\"epoch\":1"));

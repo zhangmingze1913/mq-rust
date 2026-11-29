@@ -280,15 +280,70 @@ async fn handle(
             .and_then(|text| text.trim().parse::<u64>().ok())
             .unwrap_or(0);
         let fenced = read_only.load(std::sync::atomic::Ordering::Relaxed);
+        let state_path = std::path::Path::new(store_root.as_str()).join("controller.json");
+        let state = crate::controller::ControllerState::load(&state_path);
         (
             "200 OK",
             serde_json::json!({
                 "epoch": epoch,
                 "fenced": fenced,
                 "advertise": *advertise,
+                "controller_epoch": state.epoch,
+                "master": state.master,
+                "sync_state_set": state.sync_state_set,
             })
             .to_string(),
         )
+    } else if path.starts_with("/controller/register") && method == "POST" {
+        let addr = path
+            .split_once('?')
+            .and_then(|(_, query)| query.split('&').find_map(|pair| pair.strip_prefix("addr=")))
+            .unwrap_or("");
+        if addr.is_empty() {
+            (
+                "400 Bad Request",
+                "{\"error\":\"addr required\"}".to_string(),
+            )
+        } else {
+            let state_path = std::path::Path::new(store_root.as_str()).join("controller.json");
+            let mut state = crate::controller::ControllerState::load(&state_path);
+            state.register(addr);
+            let _ = state.save(&state_path);
+            (
+                "200 OK",
+                serde_json::json!({
+                    "master": state.master,
+                    "sync_state_set": state.sync_state_set,
+                    "quorum": state.quorum(),
+                })
+                .to_string(),
+            )
+        }
+    } else if path.starts_with("/controller/master") && method == "POST" {
+        let addr = path
+            .split_once('?')
+            .and_then(|(_, query)| query.split('&').find_map(|pair| pair.strip_prefix("addr=")))
+            .unwrap_or("");
+        if addr.is_empty() {
+            (
+                "400 Bad Request",
+                "{\"error\":\"addr required\"}".to_string(),
+            )
+        } else {
+            let state_path = std::path::Path::new(store_root.as_str()).join("controller.json");
+            let mut state = crate::controller::ControllerState::load(&state_path);
+            state.set_master(addr);
+            let _ = state.save(&state_path);
+            (
+                "200 OK",
+                serde_json::json!({
+                    "epoch": state.epoch,
+                    "master": state.master,
+                    "sync_state_set": state.sync_state_set,
+                })
+                .to_string(),
+            )
+        }
     } else if path == "/controller/fence" && method == "POST" {
         let epoch_path = std::path::Path::new(store_root.as_str()).join("fence_epoch");
         let epoch = std::fs::read_to_string(&epoch_path)

@@ -6,6 +6,7 @@ pub mod acl;
 pub mod admin;
 pub mod audit;
 pub mod connections;
+pub mod controller;
 pub mod filter;
 pub mod grpc;
 pub mod hmac;
