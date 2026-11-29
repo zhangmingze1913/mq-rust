@@ -25,11 +25,11 @@ foreach ($pair in @(
     @("16", $doc16),
     @("20", $doc20)
 )) {
-    if ($pair[1] -notmatch "113 ") {
-        $errors.Add("$($pair[0]) does not mention 113 tests")
+    if ($pair[1] -notmatch "114 ") {
+        $errors.Add("$($pair[0]) does not mention 114 tests")
     }
 }
-if ($changelog -notmatch "113 ") { $errors.Add("CHANGELOG does not mention 113 tests") }
+if ($changelog -notmatch "114 ") { $errors.Add("CHANGELOG does not mention 114 tests") }
 
 $zip = Join-Path $Root "dist\mq-rust-0.9.0-rc.1-win64.zip"
 if (-not (Test-Path $zip)) {
@@ -43,8 +43,8 @@ if (-not (Test-Path $zip)) {
     }
 }
 
-if ($readme -notmatch "R312") { $errors.Add("README does not mention R312") }
-if ($doc20 -notmatch "R312") { $errors.Add("20 does not mention R312") }
+if ($readme -notmatch "R313") { $errors.Add("README does not mention R313") }
+if ($doc20 -notmatch "R313") { $errors.Add("20 does not mention R313") }
 
 $mdFiles = @(Get-ChildItem (Join-Path $Root "docs") -Recurse -Filter *.md)
 $mdFiles += Get-Item (Join-Path $Root "README.md")

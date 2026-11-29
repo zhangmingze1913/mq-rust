@@ -19,9 +19,9 @@
 //! 5,000,000 slots and 20,000,000 entries => 420,000,040 bytes.
 //!
 //! The file is accessed through `memmap2::MmapMut`, so reads/writes are direct
-//! memory accesses instead of seek/read/write syscalls. The hash is CRC32C in
-//! this implementation; RocketMQ's historical `UtilAll.hash` differs, so this
-//! file is structurally compatible but not byte-for-byte interoperable.
+//! memory accesses instead of seek/read/write syscalls. The hash follows
+//! RocketMQ `UtilAll.hash` (Java `String.hashCode`); slot selection uses
+//! `abs(hash) % slot_count`.
 
 use memmap2::MmapMut;
 use mq_common::{MqError, Result};
@@ -32,6 +32,18 @@ pub const HEADER_LEN: u64 = 40;
 pub const SLOT_LEN: u64 = 4;
 pub const ENTRY_LEN: u64 = 20;
 pub const DEFAULT_SLOT_COUNT: u32 = 5_000_000;
+
+/// RocketMQ `UtilAll.hash` equivalent: Java `String.hashCode`, 31-based over
+/// UTF-16 code units with wrapping i32 arithmetic.
+fn rocketmq_hash(key: &str) -> i32 {
+    key.encode_utf16().fold(0i32, |hash, unit| {
+        hash.wrapping_mul(31).wrapping_add(unit as i32)
+    })
+}
+
+fn slot_for_hash(hash: i32, slot_count: u32) -> u64 {
+    i64::from(hash).unsigned_abs() % u64::from(slot_count)
+}
 pub const DEFAULT_INDEX_COUNT: u32 = 20_000_000;
 pub const DEFAULT_FILE_LEN: u64 =
     HEADER_LEN + DEFAULT_SLOT_COUNT as u64 * SLOT_LEN + DEFAULT_INDEX_COUNT as u64 * ENTRY_LEN;
@@ -143,15 +155,15 @@ impl IndexFile {
             self.begin_timestamp_ms = timestamp_ms;
             self.begin_phy_offset = phy_offset;
         }
-        let hash = crc32c::crc32c(key.as_bytes());
-        let slot = (hash % self.slot_count) as u64;
+        let hash = rocketmq_hash(key);
+        let slot = slot_for_hash(hash, self.slot_count);
         let slot_pos = (HEADER_LEN + slot * SLOT_LEN) as usize;
         let next = u32::from_be_bytes(self.map[slot_pos..slot_pos + 4].try_into().unwrap());
         let position = self.index_count as u64;
         let entry_pos =
             (HEADER_LEN + self.slot_count as u64 * SLOT_LEN + position * ENTRY_LEN) as usize;
         let diff = (timestamp_ms - self.begin_timestamp_ms).clamp(0, u32::MAX as i64) as u32;
-        self.map[entry_pos..entry_pos + 4].copy_from_slice(&hash.to_be_bytes());
+        self.map[entry_pos..entry_pos + 4].copy_from_slice(&(hash as u32).to_be_bytes());
         self.map[entry_pos + 4..entry_pos + 12].copy_from_slice(&phy_offset.to_be_bytes());
         self.map[entry_pos + 12..entry_pos + 16].copy_from_slice(&diff.to_be_bytes());
         self.map[entry_pos + 16..entry_pos + 20].copy_from_slice(&next.to_be_bytes());
@@ -174,8 +186,8 @@ impl IndexFile {
     }
 
     pub fn get(&mut self, key: &str, max: usize) -> Result<Vec<IndexHit>> {
-        let hash = crc32c::crc32c(key.as_bytes());
-        let slot = (hash % self.slot_count) as u64;
+        let hash = rocketmq_hash(key);
+        let slot = slot_for_hash(hash, self.slot_count);
         let slot_pos = (HEADER_LEN + slot * SLOT_LEN) as usize;
         let mut pos = u32::from_be_bytes(self.map[slot_pos..slot_pos + 4].try_into().unwrap());
         let mut out = Vec::new();
@@ -193,7 +205,7 @@ impl IndexFile {
                     as i64;
             let next =
                 u32::from_be_bytes(self.map[entry_pos + 16..entry_pos + 20].try_into().unwrap());
-            if stored_hash == hash {
+            if stored_hash == hash as u32 {
                 out.push(IndexHit {
                     phy_offset,
                     timestamp_ms: self.begin_timestamp_ms + diff,
@@ -304,6 +316,14 @@ mod tests {
         assert!(hits.iter().any(|hit| hit.phy_offset == 700));
         assert_eq!(reopened.query_by_time(1_000, 1_005, 100).unwrap().len(), 6);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn rocketmq_hash_matches_java_string_hash() {
+        assert_eq!(rocketmq_hash("hello"), 99_162_322);
+        assert_eq!(rocketmq_hash(""), 0);
+        assert_eq!(slot_for_hash(99_162_322, 5_000_000), 4_162_322);
+        assert_eq!(slot_for_hash(-1, 5_000_000), 1);
     }
 
     #[test]
