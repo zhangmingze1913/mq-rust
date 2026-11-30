@@ -141,6 +141,8 @@ struct Args {
     raft_id: u64,
     #[arg(long)]
     raft_peers: Option<String>,
+    #[arg(long, default_value_t = 30)]
+    raft_snapshot_interval_secs: u64,
     #[arg(long, default_value_t = 2000)]
     tc_reconcile_ms: u64,
     #[arg(long, default_value = "./data/tc-outbox.log")]
@@ -545,6 +547,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             });
             let raft_log = std::path::Path::new(&args.store_root).join("raft.log");
             let raft_snapshot = std::path::Path::new(&args.store_root).join("raft.snapshot");
+            std::env::set_var(
+                "MQ_RAFT_SNAPSHOT_INTERVAL_SECS",
+                args.raft_snapshot_interval_secs.to_string(),
+            );
             let raft = mq_raft::MessageRaft::start_with_appliers_snapshot(
                 args.raft_id,
                 listen_addr,
