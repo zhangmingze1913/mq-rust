@@ -31,6 +31,7 @@ pub struct NameServerConfig {
     pub admin_token: Option<String>,
     pub route_file: Option<std::path::PathBuf>,
     pub controller_file: std::path::PathBuf,
+    pub controller_ttl_ms: i64,
     pub tls_cert: Option<String>,
     pub tls_key: Option<String>,
     pub tls_client_ca: Option<String>,
@@ -173,13 +174,13 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                     let mut controller =
                         crate::controller::ControllerState::load(&state.controller_file);
                     controller.heartbeat_with_leader(addr, mq_common::now_ms(), leader);
-                    let elected = controller.elect(mq_common::now_ms(), 10_000);
+                    let elected = controller.elect(mq_common::now_ms(), state.controller_ttl_ms);
                     let _ = controller.save(&state.controller_file);
                     (
                         "200 OK",
                         serde_json::json!({
                             "addr": addr,
-                            "alive": controller.alive(mq_common::now_ms(), 10_000),
+                            "alive": controller.alive(mq_common::now_ms(), state.controller_ttl_ms),
                             "master": controller.master,
                             "elected": elected,
                             "fenced": controller.fenced,
@@ -190,7 +191,7 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
             } else if path.starts_with("/controller/elect") && method == "POST" {
                 let mut controller =
                     crate::controller::ControllerState::load(&state.controller_file);
-                match controller.elect(mq_common::now_ms(), 10_000) {
+                match controller.elect(mq_common::now_ms(), state.controller_ttl_ms) {
                     Some(addr) => {
                         let _ = controller.save(&state.controller_file);
                         (
@@ -281,7 +282,7 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                         "epoch": controller.epoch,
                         "master": controller.master,
                         "sync_state_set": controller.sync_state_set,
-                        "alive": controller.alive(mq_common::now_ms(), 10_000),
+                        "alive": controller.alive(mq_common::now_ms(), state.controller_ttl_ms),
                         "quorum": controller.quorum(),
                         "fenced": controller.fenced,
                     })
@@ -471,6 +472,7 @@ mod tests {
             admin_token: None,
             route_file: None,
             controller_file: std::env::temp_dir().join("mq-namesrv-controller-test.json"),
+            controller_ttl_ms: 10_000,
             tls_cert: None,
             tls_key: None,
             tls_client_ca: None,

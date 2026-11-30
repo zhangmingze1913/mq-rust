@@ -137,6 +137,8 @@ struct Args {
     namesrv_admin: Option<String>,
     #[arg(long)]
     controller_url: Option<String>,
+    #[arg(long, default_value_t = 5000)]
+    controller_heartbeat_ms: u64,
     #[arg(long)]
     raft_listen: Option<String>,
     #[arg(long, default_value_t = 1)]
@@ -191,6 +193,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let read_only = Arc::clone(&read_only);
         let raft_leader = Arc::clone(&raft_leader);
         let broker_id = args.raft_id.saturating_sub(1);
+        let heartbeat_ms = args.controller_heartbeat_ms.max(500);
         std::thread::spawn(move || {
             use std::io::{Read, Write};
             let addr = controller
@@ -228,7 +231,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         }
                     }
                 }
-                std::thread::sleep(std::time::Duration::from_secs(5));
+                std::thread::sleep(std::time::Duration::from_millis(heartbeat_ms));
             }
         });
     }
