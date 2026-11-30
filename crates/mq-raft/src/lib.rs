@@ -862,9 +862,9 @@ impl MessageRaft {
         let config = Arc::new(
             openraft::Config {
                 cluster_name: "mq-rust-raft".into(),
-                heartbeat_interval: 500,
-                election_timeout_min: 1_500,
-                election_timeout_max: 3_000,
+                heartbeat_interval: 1_000,
+                election_timeout_min: 5_000,
+                election_timeout_max: 10_000,
                 snapshot_policy: openraft::SnapshotPolicy::LogsSinceLast(50000),
                 max_in_snapshot_log_to_keep: 1000,
                 purge_batch_size: 16,
