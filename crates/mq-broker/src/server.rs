@@ -863,7 +863,23 @@ async fn handle_command(
         request_code::QUERY_MESSAGE => {
             let req = QueryMessageRequest::from_ext(ext)?;
             let max = req.max_num.clamp(1, 1024) as usize;
-            let msgs = config.store.query_by_key(&req.topic, &req.key, max)?;
+            let mut msgs = if !req.key.is_empty() {
+                config.store.query_by_key(&req.topic, &req.key, max)?
+            } else if req.begin_timestamp > 0 || req.end_timestamp > 0 {
+                config
+                    .store
+                    .query_by_time(req.begin_timestamp, req.end_timestamp, max)?
+            } else {
+                Vec::new()
+            };
+            msgs.retain(|m| {
+                if m.topic != req.topic {
+                    return false;
+                }
+                req.key.is_empty()
+                    || mq_protocol::message::property_value(&m.properties, "KEYS")
+                        .is_some_and(|keys| keys.split(' ').any(|key| key == req.key))
+            });
             let mut body = Vec::new();
             for m in &msgs {
                 body.extend_from_slice(&m.encode());
