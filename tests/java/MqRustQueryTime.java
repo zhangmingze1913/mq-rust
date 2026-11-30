@@ -14,7 +14,6 @@ public class MqRustQueryTime {
         long begin = System.currentTimeMillis() - 60_000;
         for (int i = 0; i < 3; i++) {
             Message message = new Message(topic, "tagA", ("time-value-" + i).getBytes());
-            message.setKeys("time-key-" + i);
             producer.send(message);
         }
         long end = System.currentTimeMillis() + 60_000;
