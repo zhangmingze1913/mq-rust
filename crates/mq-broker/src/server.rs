@@ -880,6 +880,38 @@ async fn handle_command(
                     || mq_protocol::message::property_value(&m.properties, "KEYS")
                         .is_some_and(|keys| keys.split(' ').any(|key| key == req.key))
             });
+            if msgs.is_empty()
+                && req.key.is_empty()
+                && (req.begin_timestamp > 0 || req.end_timestamp > 0)
+            {
+                // IndexFile time scans are O(index entries); fall back to a
+                // bounded queue scan so small queries stay responsive.
+                let from = if req.begin_timestamp > 0 {
+                    req.begin_timestamp
+                } else {
+                    i64::MIN
+                };
+                let to = if req.end_timestamp > 0 {
+                    req.end_timestamp
+                } else {
+                    i64::MAX
+                };
+                for queue in 0..config.store.queue_nums() {
+                    if msgs.len() >= max {
+                        break;
+                    }
+                    if let Ok((raw, _, _)) = config.store.read(&req.topic, queue, 0, max) {
+                        for msg in raw {
+                            if msg.store_timestamp >= from
+                                && msg.store_timestamp <= to
+                                && msgs.len() < max
+                            {
+                                msgs.push(msg);
+                            }
+                        }
+                    }
+                }
+            }
             let mut body = Vec::new();
             for m in &msgs {
                 body.extend_from_slice(&m.encode());
