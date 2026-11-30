@@ -9,7 +9,7 @@ use bytes::BytesMut;
 use mq_common::{MqError, Result as MqResult};
 use mq_protocol::header::{
     GetMaxOffsetRequest, PullMessageRequest, PullMessageResponse, QueryConsumerOffsetRequest,
-    SendMessageRequest, SendMessageResponse,
+    QueryMessageRequest, QueryMessageResponse, SendMessageRequest, SendMessageResponse,
 };
 use mq_protocol::message::{new_msg_id, StoredMessage};
 use mq_protocol::request_code;
@@ -455,6 +455,7 @@ async fn handle_command(
             | request_code::SEND_MESSAGE_V2
             | request_code::SEND_BATCH_MESSAGE => Some("WRITE"),
             request_code::PULL_MESSAGE => Some("READ"),
+            request_code::QUERY_MESSAGE => Some("READ"),
             _ => None,
         };
         if let Some(action) = action {
@@ -857,6 +858,29 @@ async fn handle_command(
             }
             .apply(&mut resp);
             tracing::debug!(count, queue = queue_id, "batch message appended");
+            Ok(Some(resp))
+        }
+        request_code::QUERY_MESSAGE => {
+            let req = QueryMessageRequest::from_ext(ext)?;
+            let max = req.max_num.clamp(1, 1024) as usize;
+            let msgs = config.store.query_by_key(&req.topic, &req.key, max)?;
+            let mut body = Vec::new();
+            for m in &msgs {
+                body.extend_from_slice(&m.encode());
+            }
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            QueryMessageResponse {
+                index_last_update_phy_offset: 0,
+                index_last_update_timestamp: mq_common::now_ms(),
+            }
+            .apply(&mut resp);
+            resp.body = bytes::Bytes::from(body);
+            tracing::debug!(
+                topic = %req.topic,
+                key = %req.key,
+                count = msgs.len(),
+                "query message served"
+            );
             Ok(Some(resp))
         }
         request_code::PULL_MESSAGE => {

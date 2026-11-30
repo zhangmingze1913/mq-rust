@@ -177,6 +177,46 @@ impl PullMessageResponse {
 }
 
 #[derive(Clone, Debug)]
+pub struct QueryMessageRequest {
+    pub topic: String,
+    pub key: String,
+    pub max_num: i32,
+    pub begin_timestamp: i64,
+    pub end_timestamp: i64,
+}
+
+impl QueryMessageRequest {
+    pub fn from_ext(ext: Ext<'_>) -> Result<Self> {
+        Ok(Self {
+            topic: get(ext, "topic")?.to_string(),
+            key: opt(ext, "key").unwrap_or("").to_string(),
+            max_num: get_i32(ext, "maxNum").unwrap_or(32),
+            begin_timestamp: get_i64(ext, "beginTimestamp").unwrap_or(0),
+            end_timestamp: get_i64(ext, "endTimestamp").unwrap_or(0),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct QueryMessageResponse {
+    pub index_last_update_phy_offset: i64,
+    pub index_last_update_timestamp: i64,
+}
+
+impl QueryMessageResponse {
+    pub fn apply(&self, cmd: &mut super::RemotingCommand) {
+        cmd.put_ext(
+            "indexLastUpdatePhyoffset",
+            self.index_last_update_phy_offset.to_string(),
+        );
+        cmd.put_ext(
+            "indexLastUpdateTimestamp",
+            self.index_last_update_timestamp.to_string(),
+        );
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct QueryConsumerOffsetRequest {
     pub consumer_group: String,
     pub topic: String,
