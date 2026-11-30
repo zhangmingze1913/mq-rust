@@ -218,24 +218,39 @@ impl IndexFile {
     }
 
     pub fn query_by_time(&mut self, from_ms: i64, to_ms: i64, max: usize) -> Result<Vec<IndexHit>> {
+        if self.index_count == 0 || from_ms > to_ms {
+            return Ok(Vec::new());
+        }
         let from = from_ms.max(self.begin_timestamp_ms);
         let to = to_ms.min(self.end_timestamp_ms);
+        if from > to {
+            return Ok(Vec::new());
+        }
+        // Entries are appended in store-timestamp order; binary-search the
+        // first entry at/after `from` instead of walking the whole 20M-entry
+        // index on every time query.
+        let mut lo = 0u32;
+        let mut hi = self.index_count;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let (_, timestamp) = self.entry_meta(mid);
+            if timestamp < from {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
         let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        for position in 0..self.index_count {
+        for position in lo..self.index_count {
             if out.len() >= max {
                 break;
             }
-            let entry_pos = (HEADER_LEN
-                + self.slot_count as u64 * SLOT_LEN
-                + position as u64 * ENTRY_LEN) as usize;
-            let phy_offset =
-                i64::from_be_bytes(self.map[entry_pos + 4..entry_pos + 12].try_into().unwrap());
-            let diff =
-                u32::from_be_bytes(self.map[entry_pos + 12..entry_pos + 16].try_into().unwrap())
-                    as i64;
-            let timestamp = self.begin_timestamp_ms + diff;
-            if timestamp >= from && timestamp <= to && seen.insert(phy_offset) {
+            let (phy_offset, timestamp) = self.entry_meta(position);
+            if timestamp > to {
+                break;
+            }
+            if timestamp >= from && seen.insert(phy_offset) {
                 out.push(IndexHit {
                     phy_offset,
                     timestamp_ms: timestamp,
@@ -243,6 +258,16 @@ impl IndexFile {
             }
         }
         Ok(out)
+    }
+
+    fn entry_meta(&self, position: u32) -> (i64, i64) {
+        let entry_pos =
+            (HEADER_LEN + self.slot_count as u64 * SLOT_LEN + position as u64 * ENTRY_LEN) as usize;
+        let phy_offset =
+            i64::from_be_bytes(self.map[entry_pos + 4..entry_pos + 12].try_into().unwrap());
+        let diff =
+            u32::from_be_bytes(self.map[entry_pos + 12..entry_pos + 16].try_into().unwrap()) as i64;
+        (phy_offset, self.begin_timestamp_ms + diff)
     }
 
     pub fn sync(&mut self) -> Result<()> {
@@ -334,6 +359,21 @@ mod tests {
         index.put("topic#K2", 100, 1_000).unwrap();
         index.put("topic#K3", 200, 1_000).unwrap();
         assert_eq!(index.query_by_time(1_000, 1_000, 100).unwrap().len(), 2);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn time_query_uses_timestamp_bounds() {
+        let path = temp_path("time-bounds");
+        let mut index = IndexFile::open_with_capacity(&path, 8, 32).unwrap();
+        index.put("topic#A", 100, 1_000).unwrap();
+        index.put("topic#B", 200, 2_000).unwrap();
+        index.put("topic#C", 300, 3_000).unwrap();
+        let hits = index.query_by_time(1_500, 2_500, 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].phy_offset, 200);
+        assert_eq!(index.query_by_time(2_500, 3_500, 10).unwrap().len(), 1);
+        assert!(index.query_by_time(4_000, 5_000, 10).unwrap().is_empty());
         let _ = std::fs::remove_file(path);
     }
 
