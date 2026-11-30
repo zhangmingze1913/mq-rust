@@ -34,11 +34,16 @@ if ($images -notmatch "mq-rust-test:latest") {
 Write-Host "== restarting 3 brokers =="
 wsl -d kiri -- sh /mnt/h/mq/start-kiri.sh | Select-Object -Last 3
 
+Write-Host "== resolving namesrv address (avoid host fake-ip DNS) =="
+$nsIp = (Invoke-Kiri "docker inspect mq-ns --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'").Trim()
+$hostArg = if ($nsIp) { "--add-host mq-ns:$nsIp" } else { "" }
+Write-Host "namesrv ip: $nsIp"
+
 Write-Host "== waiting for smoke (up to ${TimeoutSeconds}x2s) =="
 $ready = $false
 for ($i = 0; $i -lt $TimeoutSeconds; $i++) {
     Start-Sleep -Seconds 2
-    $result = Invoke-Kiri "docker run --rm --network mqnet mq-rust-test:latest mq-ns:9877 SMOKE_$i 2>&1 | tail -1"
+    $result = Invoke-Kiri "docker run --rm --network mqnet $hostArg mq-rust-test:latest mq-ns:9877 SMOKE_$i 2>&1 | tail -1"
     if ($result -match "RESULT received=15") {
         $ready = $true
         break
@@ -53,5 +58,5 @@ if (-not $ready) {
 }
 
 Write-Host "== running full link: producers=$Producers consumers=$Consumers batch=$Batch seconds=$Seconds =="
-$result = Invoke-Kiri "docker run --rm --network mqnet -v /mnt/h/mq/k8stest/out:/app/extra --entrypoint java mq-rust-test:latest -cp '/app/extra:/app/out:/app/lib/*' MqRustFullLink mq-ns:9877 $Topic $Producers $Consumers $Seconds $Batch 3000 2>&1 | tail -2"
+$result = Invoke-Kiri "docker run --rm --network mqnet $hostArg -v /mnt/h/mq/k8stest/out:/app/extra --entrypoint java mq-rust-test:latest -cp '/app/extra:/app/out:/app/lib/*' MqRustFullLink mq-ns:9877 $Topic $Producers $Consumers $Seconds $Batch 3000 2>&1 | tail -2"
 $result
