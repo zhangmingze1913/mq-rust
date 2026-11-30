@@ -16,6 +16,10 @@ pub struct ControllerState {
     pub heartbeats: HashMap<String, i64>,
     #[serde(default)]
     pub fenced: bool,
+    #[serde(default)]
+    pub next_broker_id: u64,
+    #[serde(default)]
+    pub broker_ids: HashMap<String, u64>,
 }
 
 impl ControllerState {
@@ -74,6 +78,34 @@ impl ControllerState {
     pub fn quorum(&self) -> usize {
         (self.sync_state_set.len() / 2) + 1
     }
+
+    /// Next unused broker id (DLedger controller `getNextBrokerId` shape).
+    pub fn next_broker_id(&self) -> u64 {
+        self.next_broker_id
+    }
+
+    /// Apply a broker id; the id is idempotent for the same address.
+    pub fn apply_broker_id(&mut self, broker_id: u64, addr: &str) -> Result<(), String> {
+        if let Some(existing) = self.broker_ids.get(addr) {
+            if *existing != broker_id {
+                return Err(format!(
+                    "broker {addr} already has id {existing}, cannot apply {broker_id}"
+                ));
+            }
+            return Ok(());
+        }
+        if self
+            .broker_ids
+            .iter()
+            .any(|(known, id)| *id == broker_id && known != addr)
+        {
+            return Err(format!("broker id {broker_id} already in use"));
+        }
+        self.broker_ids.insert(addr.to_string(), broker_id);
+        self.heartbeat(addr, mq_common::now_ms());
+        self.next_broker_id = self.next_broker_id.max(broker_id.saturating_add(1));
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -93,5 +125,18 @@ mod tests {
         assert!(state.elect(10_000, 1_000).is_none());
         state.fenced = true;
         assert!(state.fenced);
+    }
+
+    #[test]
+    fn broker_ids_are_unique_and_advance_next() {
+        let mut state = ControllerState::default();
+        assert_eq!(state.next_broker_id(), 0);
+        state.apply_broker_id(0, "a").unwrap();
+        assert_eq!(state.next_broker_id(), 1);
+        state.apply_broker_id(0, "a").unwrap();
+        state.apply_broker_id(1, "b").unwrap();
+        assert_eq!(state.next_broker_id(), 2);
+        assert!(state.apply_broker_id(1, "c").is_err());
+        assert!(state.apply_broker_id(9, "a").is_err());
     }
 }

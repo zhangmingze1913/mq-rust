@@ -201,6 +201,52 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                         "{\"error\":\"no alive broker\"}".to_string(),
                     ),
                 }
+            } else if path == "/controller/getNextBrokerId" && method == "POST" {
+                let controller = crate::controller::ControllerState::load(&state.controller_file);
+                (
+                    "200 OK",
+                    serde_json::json!({ "brokerId": controller.next_broker_id() }).to_string(),
+                )
+            } else if path.starts_with("/controller/applyBrokerId") && method == "POST" {
+                let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+                let mut broker_id = None;
+                let mut addr = None;
+                for pair in query.split('&') {
+                    let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+                    match key {
+                        "brokerId" => broker_id = value.parse::<u64>().ok(),
+                        "addr" => addr = Some(value.to_string()),
+                        _ => {}
+                    }
+                }
+                match (broker_id, addr) {
+                    (Some(broker_id), Some(addr)) if !addr.is_empty() => {
+                        let mut controller =
+                            crate::controller::ControllerState::load(&state.controller_file);
+                        match controller.apply_broker_id(broker_id, &addr) {
+                            Ok(()) => {
+                                let _ = controller.save(&state.controller_file);
+                                (
+                                    "200 OK",
+                                    serde_json::json!({
+                                        "brokerId": broker_id,
+                                        "addr": addr,
+                                        "nextBrokerId": controller.next_broker_id(),
+                                    })
+                                    .to_string(),
+                                )
+                            }
+                            Err(err) => (
+                                "409 Conflict",
+                                serde_json::json!({ "error": err }).to_string(),
+                            ),
+                        }
+                    }
+                    _ => (
+                        "400 Bad Request",
+                        "{\"error\":\"brokerId and addr required\"}".to_string(),
+                    ),
+                }
             } else if path.starts_with("/controller/fence") && method == "POST" {
                 let fenced = path
                     .split_once('?')
