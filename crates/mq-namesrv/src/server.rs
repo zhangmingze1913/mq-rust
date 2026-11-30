@@ -165,12 +165,15 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                     let mut controller =
                         crate::controller::ControllerState::load(&state.controller_file);
                     controller.heartbeat(addr, mq_common::now_ms());
+                    let elected = controller.elect(mq_common::now_ms(), 10_000);
                     let _ = controller.save(&state.controller_file);
                     (
                         "200 OK",
                         serde_json::json!({
                             "addr": addr,
                             "alive": controller.alive(mq_common::now_ms(), 10_000),
+                            "master": controller.master,
+                            "elected": elected,
                         })
                         .to_string(),
                     )
