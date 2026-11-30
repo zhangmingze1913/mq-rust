@@ -5,13 +5,13 @@
 //! replace the inner read/write loops with `memmap2` + `positioned-io`.
 
 use crc32c::crc32c;
-use memmap2::Mmap;
+use memmap2::{Mmap, MmapMut};
 use mq_common::{MqError, Result};
 
 pub mod index;
 pub use index::{IndexFile, IndexHit};
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 const RECORD_MAGIC: u32 = 0x4D51_5231; // "MQR1"
@@ -700,7 +700,7 @@ pub struct CqEntry {
 pub struct ConsumeQueue {
     path: PathBuf,
     segments: Vec<File>,
-    maps: Vec<Option<Mmap>>,
+    maps: Vec<Option<MmapMut>>,
     entries: u64,
     segment_entries: u64,
 }
@@ -798,7 +798,7 @@ impl ConsumeQueue {
             entries += file.metadata()?.len() / CQ_ENTRY_LEN as u64;
             let file_len = file.metadata()?.len();
             maps.push(if file_len > 0 {
-                Some(unsafe { Mmap::map(&file)? })
+                Some(unsafe { MmapMut::map_mut(&file)? })
             } else {
                 None
             });
@@ -836,20 +836,29 @@ impl ConsumeQueue {
             self.maps.push(None);
         }
         let file = &mut self.segments[segment];
-        file.seek(SeekFrom::End(0))?;
+        let position = (index % self.segment_entries) as usize * CQ_ENTRY_LEN;
+        let needed = (position + CQ_ENTRY_LEN) as u64;
+        if file.metadata()?.len() < needed {
+            file.set_len(needed)?;
+        }
+        if self.maps[segment]
+            .as_ref()
+            .is_none_or(|map| map.len() < needed as usize)
+        {
+            self.maps[segment] = Some(unsafe { MmapMut::map_mut(&*file)? });
+        }
         let mut buf = [0u8; CQ_ENTRY_LEN];
         buf[0..8].copy_from_slice(&entry.commitlog_offset.to_be_bytes());
         buf[8..12].copy_from_slice(&entry.msg_size.to_be_bytes());
         buf[12..20].copy_from_slice(&entry.tag_hash.to_be_bytes());
-        file.write_all(&buf)?;
-        self.maps[segment] = None;
+        self.maps[segment].as_mut().unwrap()[position..position + CQ_ENTRY_LEN]
+            .copy_from_slice(&buf);
         self.entries += 1;
         Ok(index)
     }
 
     pub fn append_batch(&mut self, entries: &[CqEntry]) -> Result<Vec<u64>> {
         let mut offsets = Vec::with_capacity(entries.len());
-        let mut current_segment = usize::MAX;
         for entry in entries {
             let index = self.entries;
             let segment = (index / self.segment_entries) as usize;
@@ -864,16 +873,24 @@ impl ConsumeQueue {
                 self.segments.push(file);
                 self.maps.push(None);
             }
-            if segment != current_segment {
-                self.segments[segment].seek(SeekFrom::End(0))?;
-                current_segment = segment;
+            let position = (index % self.segment_entries) as usize * CQ_ENTRY_LEN;
+            let needed = (position + CQ_ENTRY_LEN) as u64;
+            let file = &mut self.segments[segment];
+            if file.metadata()?.len() < needed {
+                file.set_len(needed)?;
+            }
+            if self.maps[segment]
+                .as_ref()
+                .is_none_or(|map| map.len() < needed as usize)
+            {
+                self.maps[segment] = Some(unsafe { MmapMut::map_mut(&*file)? });
             }
             let mut buf = [0u8; CQ_ENTRY_LEN];
             buf[0..8].copy_from_slice(&entry.commitlog_offset.to_be_bytes());
             buf[8..12].copy_from_slice(&entry.msg_size.to_be_bytes());
             buf[12..20].copy_from_slice(&entry.tag_hash.to_be_bytes());
-            self.segments[segment].write_all(&buf)?;
-            self.maps[segment] = None;
+            self.maps[segment].as_mut().unwrap()[position..position + CQ_ENTRY_LEN]
+                .copy_from_slice(&buf);
             self.entries += 1;
             offsets.push(index);
         }
@@ -881,6 +898,9 @@ impl ConsumeQueue {
     }
 
     pub fn sync(&mut self) -> Result<()> {
+        for map in self.maps.iter_mut().flatten() {
+            map.flush()?;
+        }
         for file in &mut self.segments {
             file.sync_data()?;
         }
@@ -972,7 +992,7 @@ impl ConsumeQueue {
                 .open(path)?;
             let file_len = file.metadata()?.len();
             maps.push(if file_len > 0 {
-                Some(unsafe { Mmap::map(&file)? })
+                Some(unsafe { MmapMut::map_mut(&file)? })
             } else {
                 None
             });
@@ -1043,6 +1063,7 @@ impl ConsumeQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("mq-rust-test-{name}-{}", std::process::id()));
