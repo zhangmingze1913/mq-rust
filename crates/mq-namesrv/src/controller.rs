@@ -37,8 +37,19 @@ impl ControllerState {
             std::fs::create_dir_all(parent)?;
         }
         let temp = PathBuf::from(format!("{}.tmp", path.display()));
-        std::fs::write(&temp, serde_json::to_vec_pretty(self)?)?;
-        std::fs::rename(temp, path)
+        {
+            use std::io::Write;
+            let mut file = std::fs::File::create(&temp)?;
+            file.write_all(&serde_json::to_vec_pretty(self)?)?;
+            file.sync_all()?;
+        }
+        std::fs::rename(temp, path)?;
+        if let Some(parent) = path.parent() {
+            if let Ok(dir) = std::fs::File::open(parent) {
+                let _ = dir.sync_all();
+            }
+        }
+        Ok(())
     }
 
     pub fn heartbeat(&mut self, addr: &str, now_ms: i64) {
