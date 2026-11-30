@@ -931,6 +931,11 @@ async fn handle_command(
             .apply(&mut resp);
             resp.body = bytes::Bytes::from(body);
             tracing::debug!(
+                code = resp.code,
+                body_len = resp.body.len(),
+                "query response prepared"
+            );
+            tracing::debug!(
                 topic = %req.topic,
                 key = %req.key,
                 count = msgs.len(),
