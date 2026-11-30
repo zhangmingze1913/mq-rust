@@ -4,6 +4,7 @@
 //! Controller RPC protocol.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -14,6 +15,8 @@ pub struct ControllerState {
     pub master: String,
     #[serde(default)]
     pub sync_state_set: Vec<String>,
+    #[serde(default)]
+    pub heartbeats: HashMap<String, i64>,
 }
 
 impl ControllerState {
@@ -48,6 +51,40 @@ impl ControllerState {
         self.register(addr);
         self.master = addr.to_string();
         self.epoch = self.epoch.saturating_add(1);
+    }
+
+    pub fn heartbeat(&mut self, addr: &str, now_ms: i64) {
+        self.register(addr);
+        self.heartbeats.insert(addr.to_string(), now_ms);
+    }
+
+    pub fn alive(&self, now_ms: i64, ttl_ms: i64) -> Vec<String> {
+        self.sync_state_set
+            .iter()
+            .filter(|addr| {
+                self.heartbeats
+                    .get(*addr)
+                    .is_some_and(|seen| now_ms.saturating_sub(*seen) <= ttl_ms)
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Elect a master from brokers alive within `ttl_ms`.
+    pub fn elect(&mut self, now_ms: i64, ttl_ms: i64) -> Option<String> {
+        let alive = self.alive(now_ms, ttl_ms);
+        if alive.is_empty() {
+            return None;
+        }
+        let chosen = if alive.iter().any(|addr| addr == &self.master) {
+            self.master.clone()
+        } else {
+            alive[0].clone()
+        };
+        if self.master != chosen {
+            self.set_master(&chosen);
+        }
+        Some(chosen)
     }
 
     pub fn quorum(&self) -> usize {
@@ -93,5 +130,18 @@ mod tests {
         let state = ControllerState::load(&path);
         assert_eq!(state.epoch, 0);
         assert!(state.sync_state_set.is_empty());
+    }
+
+    #[test]
+    fn elect_requires_alive_broker_and_fails_over() {
+        let mut state = ControllerState::default();
+        state.heartbeat("a:10911", 1_000);
+        state.heartbeat("b:10911", 1_000);
+        state.set_master("a:10911");
+        assert_eq!(state.elect(1_500, 1_000).as_deref(), Some("a:10911"));
+        state.heartbeat("b:10911", 3_000);
+        assert_eq!(state.elect(3_500, 1_000).as_deref(), Some("b:10911"));
+        assert_eq!(state.master, "b:10911");
+        assert_eq!(state.elect(10_000, 1_000), None);
     }
 }

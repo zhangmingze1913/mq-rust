@@ -84,6 +84,9 @@ async fn controller_fence_and_status() {
     let master = request(port, "POST", "/controller/master?addr=b:10911");
     assert!(master.contains("\"epoch\":1"));
     assert!(master.contains("\"master\":\"b:10911\""));
+    let heartbeat = request(port, "POST", "/controller/heartbeat?addr=b:10911");
+    assert!(heartbeat.contains("b:10911"));
+    assert!(heartbeat.contains("\"alive\":[\"b:10911\"]"));
     let elected = request(port, "POST", "/controller/elect");
     assert!(elected.contains("\"master\":\"b:10911\""));
     let sync = request(port, "GET", "/controller/sync-state-set");

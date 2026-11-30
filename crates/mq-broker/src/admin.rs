@@ -344,18 +344,37 @@ async fn handle(
                 .to_string(),
             )
         }
+    } else if path.starts_with("/controller/heartbeat") && method == "POST" {
+        let addr = path
+            .split_once('?')
+            .and_then(|(_, query)| query.split('&').find_map(|pair| pair.strip_prefix("addr=")))
+            .unwrap_or("");
+        if addr.is_empty() {
+            (
+                "400 Bad Request",
+                "{\"error\":\"addr required\"}".to_string(),
+            )
+        } else {
+            let state_path = std::path::Path::new(store_root.as_str()).join("controller.json");
+            let mut state = crate::controller::ControllerState::load(&state_path);
+            state.heartbeat(addr, mq_common::now_ms());
+            let _ = state.save(&state_path);
+            (
+                "200 OK",
+                serde_json::json!({
+                    "addr": addr,
+                    "alive": state.alive(mq_common::now_ms(), 10_000),
+                })
+                .to_string(),
+            )
+        }
     } else if path.starts_with("/controller/elect") && method == "POST" {
         let state_path = std::path::Path::new(store_root.as_str()).join("controller.json");
         let mut state = crate::controller::ControllerState::load(&state_path);
-        let chosen = Some(state.master.clone())
-            .filter(|addr| state.sync_state_set.iter().any(|item| item == addr))
-            .or_else(|| state.sync_state_set.first().cloned());
+        let chosen = state.elect(mq_common::now_ms(), 10_000);
         match chosen {
-            Some(addr) => {
-                if state.master != addr {
-                    state.set_master(&addr);
-                    let _ = state.save(&state_path);
-                }
+            Some(_) => {
+                let _ = state.save(&state_path);
                 (
                     "200 OK",
                     serde_json::json!({
@@ -368,7 +387,7 @@ async fn handle(
             }
             None => (
                 "409 Conflict",
-                "{\"error\":\"no registered broker\"}".to_string(),
+                "{\"error\":\"no alive broker\"}".to_string(),
             ),
         }
     } else if path == "/controller/sync-state-set" {
