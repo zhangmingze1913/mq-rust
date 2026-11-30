@@ -188,6 +188,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .clone()
             .unwrap_or_else(|| args.advertise_addr.clone());
         let read_only = Arc::clone(&read_only);
+        let broker_id = args.raft_id.saturating_sub(1);
         std::thread::spawn(move || {
             use std::io::{Read, Write};
             let addr = controller
@@ -195,6 +196,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .trim_start_matches("https://")
                 .trim_end_matches('/')
                 .to_string();
+            if let Ok(mut stream) = std::net::TcpStream::connect(&addr) {
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(1500)));
+                let req = format!(
+                    "POST /controller/applyBrokerId?brokerId={broker_id}&addr={advertise} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                if stream.write_all(req.as_bytes()).is_ok() {
+                    let mut buf = [0u8; 1024];
+                    let _ = stream.read(&mut buf);
+                }
+            }
             loop {
                 if let Ok(mut stream) = std::net::TcpStream::connect(&addr) {
                     let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(1500)));
