@@ -344,6 +344,46 @@ async fn handle(
                 .to_string(),
             )
         }
+    } else if path.starts_with("/controller/elect") && method == "POST" {
+        let state_path = std::path::Path::new(store_root.as_str()).join("controller.json");
+        let mut state = crate::controller::ControllerState::load(&state_path);
+        let chosen = Some(state.master.clone())
+            .filter(|addr| state.sync_state_set.iter().any(|item| item == addr))
+            .or_else(|| state.sync_state_set.first().cloned());
+        match chosen {
+            Some(addr) => {
+                if state.master != addr {
+                    state.set_master(&addr);
+                    let _ = state.save(&state_path);
+                }
+                (
+                    "200 OK",
+                    serde_json::json!({
+                        "epoch": state.epoch,
+                        "master": state.master,
+                        "sync_state_set": state.sync_state_set,
+                    })
+                    .to_string(),
+                )
+            }
+            None => (
+                "409 Conflict",
+                "{\"error\":\"no registered broker\"}".to_string(),
+            ),
+        }
+    } else if path == "/controller/sync-state-set" {
+        let state_path = std::path::Path::new(store_root.as_str()).join("controller.json");
+        let state = crate::controller::ControllerState::load(&state_path);
+        (
+            "200 OK",
+            serde_json::json!({
+                "epoch": state.epoch,
+                "master": state.master,
+                "sync_state_set": state.sync_state_set,
+                "quorum": state.quorum(),
+            })
+            .to_string(),
+        )
     } else if path == "/controller/fence" && method == "POST" {
         let epoch_path = std::path::Path::new(store_root.as_str()).join("fence_epoch");
         let epoch = std::fs::read_to_string(&epoch_path)
