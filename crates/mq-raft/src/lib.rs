@@ -23,6 +23,7 @@ use openraft::type_config::alias::SnapshotMetaOf;
 use openraft::type_config::alias::SnapshotOf;
 use openraft::type_config::alias::StoredMembershipOf;
 use openraft::type_config::alias::VoteOf;
+use openraft::type_config::async_runtime::WatchReceiver;
 use openraft::OptionalSend;
 use openraft::RaftNetworkFactory;
 use openraft::RaftNetworkV2;
@@ -919,10 +920,24 @@ impl MessageRaft {
             tokio::spawn(async move {
                 let mut interval = tokio::time::interval(Duration::from_secs(snapshot_secs));
                 interval.tick().await;
+                let mut last_snapshot = 0u64;
                 loop {
                     interval.tick().await;
-                    if compact.is_leader() {
-                        let _ = compact.trigger().snapshot().await;
+                    if !compact.is_leader() {
+                        continue;
+                    }
+                    let metrics = compact.metrics();
+                    let applied = metrics
+                        .borrow_watched()
+                        .last_applied
+                        .map(|id| id.index)
+                        .unwrap_or(0);
+                    // Avoid re-snapshotting an unchanged state every tick.
+                    if applied < last_snapshot.saturating_add(100_000) {
+                        continue;
+                    }
+                    if compact.trigger().snapshot().await.is_ok() {
+                        last_snapshot = applied;
                     }
                 }
             });
