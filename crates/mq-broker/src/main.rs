@@ -165,7 +165,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     )?);
     store.set_sync_flush(args.flush_disk_type.eq_ignore_ascii_case("sync"));
     if let Some(controller) = args.controller_url.clone() {
-        let advertise = args.advertise_addr.clone();
+        let advertise = args
+            .advertise
+            .clone()
+            .unwrap_or_else(|| args.advertise_addr.clone());
         std::thread::spawn(move || {
             use std::io::{Read, Write};
             let addr = controller
