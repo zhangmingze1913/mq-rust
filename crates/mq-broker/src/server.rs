@@ -861,6 +861,7 @@ async fn handle_command(
             Ok(Some(resp))
         }
         request_code::QUERY_MESSAGE => {
+            tracing::debug!(?ext, "query message request");
             let req = QueryMessageRequest::from_ext(ext)?;
             let max = req.max_num.clamp(1, 1024) as usize;
             let mut msgs = if !req.key.is_empty() {
@@ -916,6 +917,12 @@ async fn handle_command(
             for m in &msgs {
                 body.extend_from_slice(&m.encode());
             }
+            tracing::debug!(
+                count = msgs.len(),
+                from = req.begin_timestamp,
+                to = req.end_timestamp,
+                "query message result"
+            );
             let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
             QueryMessageResponse {
                 index_last_update_phy_offset: 0,
