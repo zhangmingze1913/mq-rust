@@ -182,12 +182,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         trace.attach_store(Arc::clone(&store));
     }
     let read_only = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let raft_leader = Arc::new(std::sync::atomic::AtomicBool::new(false));
     if let Some(controller) = args.controller_url.clone() {
         let advertise = args
             .advertise
             .clone()
             .unwrap_or_else(|| args.advertise_addr.clone());
         let read_only = Arc::clone(&read_only);
+        let raft_leader = Arc::clone(&raft_leader);
         let broker_id = args.raft_id.saturating_sub(1);
         std::thread::spawn(move || {
             use std::io::{Read, Write};
@@ -210,7 +212,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 if let Ok(mut stream) = std::net::TcpStream::connect(&addr) {
                     let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(1500)));
                     let req = format!(
-                        "POST /controller/heartbeat?addr={advertise} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        "POST /controller/heartbeat?addr={advertise}&leader={} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        raft_leader.load(std::sync::atomic::Ordering::Relaxed)
                     );
                     if stream.write_all(req.as_bytes()).is_ok() {
                         let mut buf = [0u8; 4096];
@@ -620,6 +623,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         _ => None,
     };
+    if let Some(raft) = &raft {
+        let raft = std::sync::Arc::clone(raft);
+        let flag = std::sync::Arc::clone(&raft_leader);
+        std::thread::spawn(move || loop {
+            flag.store(raft.is_leader(), std::sync::atomic::Ordering::Relaxed);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        });
+    }
     if let (Some(raft), Some(admin)) = (&raft, &args.namesrv_admin) {
         let advertise = args
             .advertise

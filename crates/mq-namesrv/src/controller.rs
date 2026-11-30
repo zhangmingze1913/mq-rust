@@ -20,6 +20,8 @@ pub struct ControllerState {
     pub next_broker_id: u64,
     #[serde(default)]
     pub broker_ids: HashMap<String, u64>,
+    #[serde(default)]
+    pub leaders: HashMap<String, bool>,
 }
 
 impl ControllerState {
@@ -40,10 +42,15 @@ impl ControllerState {
     }
 
     pub fn heartbeat(&mut self, addr: &str, now_ms: i64) {
+        self.heartbeat_with_leader(addr, now_ms, false);
+    }
+
+    pub fn heartbeat_with_leader(&mut self, addr: &str, now_ms: i64, leader: bool) {
         if !self.sync_state_set.iter().any(|item| item == addr) {
             self.sync_state_set.push(addr.to_string());
         }
         self.heartbeats.insert(addr.to_string(), now_ms);
+        self.leaders.insert(addr.to_string(), leader);
     }
 
     pub fn alive(&self, now_ms: i64, ttl_ms: i64) -> Vec<String> {
@@ -63,11 +70,17 @@ impl ControllerState {
         if alive.is_empty() {
             return None;
         }
-        let chosen = if alive.iter().any(|addr| addr == &self.master) {
-            self.master.clone()
-        } else {
-            alive[0].clone()
-        };
+        let chosen = alive
+            .iter()
+            .find(|addr| self.leaders.get(*addr).copied().unwrap_or(false))
+            .cloned()
+            .or_else(|| {
+                if alive.iter().any(|addr| addr == &self.master) {
+                    Some(self.master.clone())
+                } else {
+                    alive.first().cloned()
+                }
+            })?;
         if self.master != chosen {
             self.master = chosen.clone();
             self.epoch = self.epoch.saturating_add(1);
@@ -138,5 +151,15 @@ mod tests {
         assert_eq!(state.next_broker_id(), 2);
         assert!(state.apply_broker_id(1, "c").is_err());
         assert!(state.apply_broker_id(9, "a").is_err());
+    }
+
+    #[test]
+    fn elect_prefers_raft_leader() {
+        let mut state = ControllerState::default();
+        state.heartbeat_with_leader("a", 1_000, false);
+        state.heartbeat_with_leader("b", 1_000, true);
+        assert_eq!(state.elect(1_500, 1_000).as_deref(), Some("b"));
+        state.heartbeat_with_leader("b", 2_000, false);
+        assert_eq!(state.elect(2_500, 1_000).as_deref(), Some("b"));
     }
 }

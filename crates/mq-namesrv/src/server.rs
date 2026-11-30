@@ -156,6 +156,14 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                         query.split('&').find_map(|pair| pair.strip_prefix("addr="))
                     })
                     .unwrap_or("");
+                let leader = path
+                    .split_once('?')
+                    .and_then(|(_, query)| {
+                        query
+                            .split('&')
+                            .find_map(|pair| pair.strip_prefix("leader="))
+                    })
+                    .is_some_and(|value| value == "true" || value == "1");
                 if addr.is_empty() {
                     (
                         "400 Bad Request",
@@ -164,7 +172,7 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                 } else {
                     let mut controller =
                         crate::controller::ControllerState::load(&state.controller_file);
-                    controller.heartbeat(addr, mq_common::now_ms());
+                    controller.heartbeat_with_leader(addr, mq_common::now_ms(), leader);
                     let elected = controller.elect(mq_common::now_ms(), 10_000);
                     let _ = controller.save(&state.controller_file);
                     (
