@@ -908,19 +908,25 @@ impl MessageRaft {
         if initialize {
             let _ = raft.initialize(members).await;
         }
-        // Periodic snapshot lets openraft purge the on-disk log instead of
-        // growing `raft.log` for the lifetime of the broker.
-        let compact = Arc::clone(&raft);
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(30));
-            interval.tick().await;
-            loop {
+        // Periodic snapshot lets openraft purge the on-disk log. Opt-in via
+        // `MQ_RAFT_SNAPSHOT_INTERVAL_SECS` because snapshots can add IO peaks.
+        let snapshot_secs = std::env::var("MQ_RAFT_SNAPSHOT_INTERVAL_SECS")
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        if snapshot_secs > 0 {
+            let compact = Arc::clone(&raft);
+            tokio::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(snapshot_secs));
                 interval.tick().await;
-                if compact.is_leader() {
-                    let _ = compact.trigger().snapshot().await;
+                loop {
+                    interval.tick().await;
+                    if compact.is_leader() {
+                        let _ = compact.trigger().snapshot().await;
+                    }
                 }
-            }
-        });
+            });
+        }
         Ok(Self {
             node_id,
             raft,
