@@ -174,6 +174,7 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                             "alive": controller.alive(mq_common::now_ms(), 10_000),
                             "master": controller.master,
                             "elected": elected,
+                            "fenced": controller.fenced,
                         })
                         .to_string(),
                     )
@@ -200,6 +201,24 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                         "{\"error\":\"no alive broker\"}".to_string(),
                     ),
                 }
+            } else if path.starts_with("/controller/fence") && method == "POST" {
+                let fenced = path
+                    .split_once('?')
+                    .and_then(|(_, query)| {
+                        query
+                            .split('&')
+                            .find_map(|pair| pair.strip_prefix("fenced="))
+                    })
+                    .map(|value| value == "true" || value == "1")
+                    .unwrap_or(true);
+                let mut controller =
+                    crate::controller::ControllerState::load(&state.controller_file);
+                controller.fenced = fenced;
+                let _ = controller.save(&state.controller_file);
+                (
+                    "200 OK",
+                    serde_json::json!({ "fenced": controller.fenced }).to_string(),
+                )
             } else if path == "/controller/status" {
                 let controller = crate::controller::ControllerState::load(&state.controller_file);
                 (
@@ -210,6 +229,7 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                         "sync_state_set": controller.sync_state_set,
                         "alive": controller.alive(mq_common::now_ms(), 10_000),
                         "quorum": controller.quorum(),
+                        "fenced": controller.fenced,
                     })
                     .to_string(),
                 )

@@ -164,33 +164,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         args.commitlog_segment_bytes,
     )?);
     store.set_sync_flush(args.flush_disk_type.eq_ignore_ascii_case("sync"));
-    if let Some(controller) = args.controller_url.clone() {
-        let advertise = args
-            .advertise
-            .clone()
-            .unwrap_or_else(|| args.advertise_addr.clone());
-        std::thread::spawn(move || {
-            use std::io::{Read, Write};
-            let addr = controller
-                .trim_start_matches("http://")
-                .trim_start_matches("https://")
-                .trim_end_matches('/')
-                .to_string();
-            loop {
-                if let Ok(mut stream) = std::net::TcpStream::connect(&addr) {
-                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(1500)));
-                    let req = format!(
-                        "POST /controller/heartbeat?addr={advertise} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    );
-                    if stream.write_all(req.as_bytes()).is_ok() {
-                        let mut buf = [0u8; 256];
-                        let _ = stream.read(&mut buf);
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_secs(5));
-            }
-        });
-    }
     let audit = Arc::new(AuditLog::open(&args.audit_path)?);
     let trace = Arc::new(if !args.trace_enabled {
         mq_broker::trace::TraceLog::disabled()
@@ -209,6 +182,42 @@ async fn main() -> Result<(), Box<dyn Error>> {
         trace.attach_store(Arc::clone(&store));
     }
     let read_only = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if let Some(controller) = args.controller_url.clone() {
+        let advertise = args
+            .advertise
+            .clone()
+            .unwrap_or_else(|| args.advertise_addr.clone());
+        let read_only = Arc::clone(&read_only);
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let addr = controller
+                .trim_start_matches("http://")
+                .trim_start_matches("https://")
+                .trim_end_matches('/')
+                .to_string();
+            loop {
+                if let Ok(mut stream) = std::net::TcpStream::connect(&addr) {
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(1500)));
+                    let req = format!(
+                        "POST /controller/heartbeat?addr={advertise} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    if stream.write_all(req.as_bytes()).is_ok() {
+                        let mut buf = [0u8; 4096];
+                        if let Ok(n) = stream.read(&mut buf) {
+                            let text = String::from_utf8_lossy(&buf[..n]);
+                            if text.contains("\"fenced\":") {
+                                read_only.store(
+                                    text.contains("\"fenced\":true"),
+                                    std::sync::atomic::Ordering::Relaxed,
+                                );
+                            }
+                        }
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(5));
+            }
+        });
+    }
     let acl_secrets = Arc::new(
         args.acl_secrets
             .as_deref()

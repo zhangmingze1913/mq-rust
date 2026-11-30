@@ -14,6 +14,8 @@ pub struct ControllerState {
     pub sync_state_set: Vec<String>,
     #[serde(default)]
     pub heartbeats: HashMap<String, i64>,
+    #[serde(default)]
+    pub fenced: bool,
 }
 
 impl ControllerState {
@@ -89,5 +91,7 @@ mod tests {
         assert_eq!(state.master, "b");
         assert_eq!(state.quorum(), 2);
         assert!(state.elect(10_000, 1_000).is_none());
+        state.fenced = true;
+        assert!(state.fenced);
     }
 }
