@@ -866,11 +866,10 @@ async fn handle_command(
             let max = req.max_num.clamp(1, 1024) as usize;
             let mut msgs = if !req.key.is_empty() {
                 config.store.query_by_key(&req.topic, &req.key, max)?
-            } else if req.begin_timestamp > 0 || req.end_timestamp > 0 {
-                config
-                    .store
-                    .query_by_time(req.begin_timestamp, req.end_timestamp, max)?
             } else {
+                // Time-only queries use the bounded queue scan below: an
+                // IndexFile time scan walks every entry and can exceed the
+                // client's 3s timeout on a cold index.
                 Vec::new()
             };
             msgs.retain(|m| {
