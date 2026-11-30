@@ -913,6 +913,7 @@ dependencies = [
  "mq-observability",
  "mq-protocol",
  "rustls-pemfile",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-rustls",

@@ -1,0 +1,93 @@
+//! File-backed Controller state used by the NameServer admin API.
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ControllerState {
+    #[serde(default)]
+    pub epoch: u64,
+    #[serde(default)]
+    pub master: String,
+    #[serde(default)]
+    pub sync_state_set: Vec<String>,
+    #[serde(default)]
+    pub heartbeats: HashMap<String, i64>,
+}
+
+impl ControllerState {
+    pub fn load(path: &Path) -> Self {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let temp = PathBuf::from(format!("{}.tmp", path.display()));
+        std::fs::write(&temp, serde_json::to_vec_pretty(self)?)?;
+        std::fs::rename(temp, path)
+    }
+
+    pub fn heartbeat(&mut self, addr: &str, now_ms: i64) {
+        if !self.sync_state_set.iter().any(|item| item == addr) {
+            self.sync_state_set.push(addr.to_string());
+        }
+        self.heartbeats.insert(addr.to_string(), now_ms);
+    }
+
+    pub fn alive(&self, now_ms: i64, ttl_ms: i64) -> Vec<String> {
+        self.sync_state_set
+            .iter()
+            .filter(|addr| {
+                self.heartbeats
+                    .get(*addr)
+                    .is_some_and(|seen| now_ms.saturating_sub(*seen) <= ttl_ms)
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn elect(&mut self, now_ms: i64, ttl_ms: i64) -> Option<String> {
+        let alive = self.alive(now_ms, ttl_ms);
+        if alive.is_empty() {
+            return None;
+        }
+        let chosen = if alive.iter().any(|addr| addr == &self.master) {
+            self.master.clone()
+        } else {
+            alive[0].clone()
+        };
+        if self.master != chosen {
+            self.master = chosen.clone();
+            self.epoch = self.epoch.saturating_add(1);
+        }
+        Some(chosen)
+    }
+
+    pub fn quorum(&self) -> usize {
+        (self.sync_state_set.len() / 2) + 1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heartbeat_elect_and_failover() {
+        let mut state = ControllerState::default();
+        state.heartbeat("a", 1_000);
+        state.heartbeat("b", 1_000);
+        assert_eq!(state.elect(1_500, 1_000).as_deref(), Some("a"));
+        state.heartbeat("b", 3_000);
+        assert_eq!(state.elect(3_500, 1_000).as_deref(), Some("b"));
+        assert_eq!(state.master, "b");
+        assert_eq!(state.quorum(), 2);
+        assert!(state.elect(10_000, 1_000).is_none());
+    }
+}

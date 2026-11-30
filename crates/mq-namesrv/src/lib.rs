@@ -8,6 +8,7 @@ use mq_common::{MqError, Result};
 use std::collections::HashMap;
 use std::sync::RwLock;
 
+pub mod controller;
 pub mod server;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

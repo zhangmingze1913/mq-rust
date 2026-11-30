@@ -29,6 +29,8 @@ struct Args {
     admin_token: Option<String>,
     #[arg(long)]
     route_file: Option<String>,
+    #[arg(long, default_value = "./controller.json")]
+    controller_file: String,
     #[arg(long)]
     tls_cert: Option<String>,
     #[arg(long)]
@@ -78,6 +80,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         fence_token: args.fence_token,
         admin_token: args.admin_token,
         route_file: args.route_file.map(Into::into),
+        controller_file: args.controller_file.into(),
         tls_cert: args.tls_cert,
         tls_key: args.tls_key,
         tls_client_ca: args.tls_client_ca,

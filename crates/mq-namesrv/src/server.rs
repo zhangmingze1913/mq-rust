@@ -30,6 +30,7 @@ pub struct NameServerConfig {
     pub fence_token: Option<String>,
     pub admin_token: Option<String>,
     pub route_file: Option<std::path::PathBuf>,
+    pub controller_file: std::path::PathBuf,
     pub tls_cert: Option<String>,
     pub tls_key: Option<String>,
     pub tls_client_ca: Option<String>,
@@ -147,6 +148,67 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                 (
                     "401 Unauthorized",
                     "{\"error\":\"invalid admin token\"}".to_string(),
+                )
+            } else if path.starts_with("/controller/heartbeat") && method == "POST" {
+                let addr = path
+                    .split_once('?')
+                    .and_then(|(_, query)| {
+                        query.split('&').find_map(|pair| pair.strip_prefix("addr="))
+                    })
+                    .unwrap_or("");
+                if addr.is_empty() {
+                    (
+                        "400 Bad Request",
+                        "{\"error\":\"addr required\"}".to_string(),
+                    )
+                } else {
+                    let mut controller =
+                        crate::controller::ControllerState::load(&state.controller_file);
+                    controller.heartbeat(addr, mq_common::now_ms());
+                    let _ = controller.save(&state.controller_file);
+                    (
+                        "200 OK",
+                        serde_json::json!({
+                            "addr": addr,
+                            "alive": controller.alive(mq_common::now_ms(), 10_000),
+                        })
+                        .to_string(),
+                    )
+                }
+            } else if path.starts_with("/controller/elect") && method == "POST" {
+                let mut controller =
+                    crate::controller::ControllerState::load(&state.controller_file);
+                match controller.elect(mq_common::now_ms(), 10_000) {
+                    Some(addr) => {
+                        let _ = controller.save(&state.controller_file);
+                        (
+                            "200 OK",
+                            serde_json::json!({
+                                "epoch": controller.epoch,
+                                "master": controller.master,
+                                "sync_state_set": controller.sync_state_set,
+                                "addr": addr,
+                            })
+                            .to_string(),
+                        )
+                    }
+                    None => (
+                        "409 Conflict",
+                        "{\"error\":\"no alive broker\"}".to_string(),
+                    ),
+                }
+            } else if path == "/controller/status" {
+                let controller = crate::controller::ControllerState::load(&state.controller_file);
+                (
+                    "200 OK",
+                    serde_json::json!({
+                        "epoch": controller.epoch,
+                        "master": controller.master,
+                        "sync_state_set": controller.sync_state_set,
+                        "alive": controller.alive(mq_common::now_ms(), 10_000),
+                        "quorum": controller.quorum(),
+                    })
+                    .to_string(),
                 )
             } else if method == "POST" {
                 if let Some(addr) = path.strip_prefix("/broker/") {
@@ -331,6 +393,7 @@ mod tests {
             fence_token: None,
             admin_token: None,
             route_file: None,
+            controller_file: std::env::temp_dir().join("mq-namesrv-controller-test.json"),
             tls_cert: None,
             tls_key: None,
             tls_client_ca: None,
