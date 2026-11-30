@@ -271,14 +271,16 @@ pub fn spawn_raft_route(raft: Arc<mq_raft::MessageRaft>, admin: String, advertis
         let mut was_leader = false;
         loop {
             let leader = raft.is_leader();
-            if leader && !was_leader {
+            if leader {
                 if let Ok(mut stream) = std::net::TcpStream::connect(&addr) {
                     let _ = stream.set_write_timeout(Some(Duration::from_millis(1500)));
                     let req = format!(
                         "POST /broker/{advertise} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     );
                     let _ = stream.write_all(req.as_bytes());
-                    tracing::info!(%advertise, "published raft leader route");
+                    if !was_leader {
+                        tracing::info!(%advertise, "published raft leader route");
+                    }
                 }
             }
             was_leader = leader;

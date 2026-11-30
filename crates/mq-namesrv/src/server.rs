@@ -150,10 +150,20 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                 )
             } else if method == "POST" {
                 if let Some(addr) = path.strip_prefix("/broker/") {
-                    *state.broker_addr.write().unwrap() = addr.to_string();
+                    let changed = {
+                        let mut current = state.broker_addr.write().unwrap();
+                        if current.as_str() == addr {
+                            false
+                        } else {
+                            *current = addr.to_string();
+                            true
+                        }
+                    };
                     let epoch = {
                         let mut epoch = state.broker_epoch.write().unwrap();
-                        *epoch += 1;
+                        if changed {
+                            *epoch += 1;
+                        }
                         *epoch
                     };
                     for target in state.fence_notify.iter() {
