@@ -195,6 +195,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let read_only = Arc::clone(&read_only);
         let raft_leader = Arc::clone(&raft_leader);
         let broker_id = args.raft_id.saturating_sub(1);
+        let identity = mq_broker::controller::BrokerIdentity::load_or_create(
+            &std::path::Path::new(&args.store_root).join(".broker.meta"),
+            broker_id,
+        );
+        let broker_id = identity.broker_id;
+        let register_code = identity.register_code;
         let heartbeat_ms = args.controller_heartbeat_ms.max(500);
         std::thread::spawn(move || {
             use std::io::{Read, Write};
@@ -206,7 +212,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             if let Ok(mut stream) = std::net::TcpStream::connect(&addr) {
                 let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(1500)));
                 let req = format!(
-                    "POST /controller/applyBrokerId?brokerId={broker_id}&addr={advertise} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    "POST /controller/applyBrokerId?brokerId={broker_id}&addr={advertise}&registerCode={register_code} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 );
                 if stream.write_all(req.as_bytes()).is_ok() {
                     let mut buf = [0u8; 1024];

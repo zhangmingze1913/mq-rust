@@ -7,6 +7,43 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BrokerIdentity {
+    pub broker_id: u64,
+    pub register_code: String,
+}
+
+impl BrokerIdentity {
+    /// Load `<store>/.broker.meta`, or create it once with the fallback id.
+    pub fn load_or_create(path: &Path, fallback_id: u64) -> Self {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Ok(identity) = serde_json::from_str::<Self>(&text) {
+                if !identity.register_code.is_empty() {
+                    return identity;
+                }
+            }
+        }
+        let identity = Self {
+            broker_id: fallback_id,
+            register_code: format!(
+                "{:x}{:x}",
+                mq_common::now_ms().unsigned_abs(),
+                std::process::id()
+            ),
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let temp = path.with_extension("tmp");
+        if let Ok(bytes) = serde_json::to_vec_pretty(&identity) {
+            if std::fs::write(&temp, bytes).is_ok() {
+                let _ = std::fs::rename(&temp, path);
+            }
+        }
+        identity
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ControllerState {
     #[serde(default)]
@@ -154,5 +191,17 @@ mod tests {
         assert_eq!(state.elect(3_500, 1_000).as_deref(), Some("b:10911"));
         assert_eq!(state.master, "b:10911");
         assert_eq!(state.elect(10_000, 1_000), None);
+    }
+
+    #[test]
+    fn broker_identity_persists_id_and_code() {
+        let path = temp_path("identity").with_extension("meta");
+        let _ = std::fs::remove_file(&path);
+        let first = BrokerIdentity::load_or_create(&path, 7);
+        assert_eq!(first.broker_id, 7);
+        assert!(!first.register_code.is_empty());
+        let second = BrokerIdentity::load_or_create(&path, 99);
+        assert_eq!(second, first);
+        let _ = std::fs::remove_file(path);
     }
 }
