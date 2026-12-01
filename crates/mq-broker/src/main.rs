@@ -194,18 +194,32 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .unwrap_or_else(|| args.advertise_addr.clone());
         let read_only = Arc::clone(&read_only);
         let raft_leader = Arc::clone(&raft_leader);
-        let broker_id = args.raft_id.saturating_sub(1);
-        let identity = mq_broker::controller::BrokerIdentity::load(
-            &std::path::Path::new(&args.store_root).join(".broker.meta"),
-        )
-        .unwrap_or_else(|| {
-            let id = fetch_next_broker_id(&controller).unwrap_or(broker_id);
-            let identity = mq_broker::controller::BrokerIdentity::new(id);
-            identity.save(&std::path::Path::new(&args.store_root).join(".broker.meta"));
-            identity
-        });
-        let broker_id = identity.broker_id;
-        let register_code = identity.register_code;
+        let fallback_broker_id = args.raft_id.saturating_sub(1);
+        let meta_path = std::path::Path::new(&args.store_root).join(".broker.meta");
+        let mut identity =
+            mq_broker::controller::BrokerIdentity::load(&meta_path).unwrap_or_else(|| {
+                let id = fetch_next_broker_id(&controller).unwrap_or(fallback_broker_id);
+                let identity = mq_broker::controller::BrokerIdentity::new(id);
+                identity.save(&meta_path);
+                identity
+            });
+        for attempt in 0..5 {
+            if apply_broker_id(
+                &controller,
+                &advertise,
+                identity.broker_id,
+                &identity.register_code,
+            ) {
+                break;
+            }
+            if attempt == 4 {
+                break;
+            }
+            let next = fetch_next_broker_id(&controller)
+                .unwrap_or_else(|| identity.broker_id.saturating_add(1));
+            identity = mq_broker::controller::BrokerIdentity::new(next);
+            identity.save(&meta_path);
+        }
         let heartbeat_ms = args.controller_heartbeat_ms.max(500);
         std::thread::spawn(move || {
             use std::io::{Read, Write};
@@ -214,16 +228,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .trim_start_matches("https://")
                 .trim_end_matches('/')
                 .to_string();
-            if let Ok(mut stream) = std::net::TcpStream::connect(&addr) {
-                let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(1500)));
-                let req = format!(
-                    "POST /controller/applyBrokerId?brokerId={broker_id}&addr={advertise}&registerCode={register_code} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                );
-                if stream.write_all(req.as_bytes()).is_ok() {
-                    let mut buf = [0u8; 1024];
-                    let _ = stream.read(&mut buf);
-                }
-            }
             loop {
                 if let Ok(mut stream) = std::net::TcpStream::connect(&addr) {
                     let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(1500)));
@@ -777,6 +781,29 @@ fn namesrv_route(admin: &str, token: Option<&str>) -> Option<(String, u64)> {
         })
         .unwrap_or(0);
     Some((route, epoch))
+}
+
+fn apply_broker_id(controller: &str, advertise: &str, broker_id: u64, code: &str) -> bool {
+    use std::io::{Read, Write};
+    let addr = controller
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .trim_end_matches('/');
+    let Ok(mut stream) = std::net::TcpStream::connect(addr) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(1500)));
+    let req = format!(
+        "POST /controller/applyBrokerId?brokerId={broker_id}&addr={advertise}&registerCode={code} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 1024];
+    let Ok(n) = stream.read(&mut buf) else {
+        return false;
+    };
+    String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 200")
 }
 
 fn fetch_next_broker_id(controller: &str) -> Option<u64> {
