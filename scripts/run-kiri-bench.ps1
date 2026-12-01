@@ -16,7 +16,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$dockerHost = "unix:///var/lib/kiri-daemon/.kiri/run/docker.sock"
+$dockerHost = "unix:///run/kiri/docker.sock"
 
 function Invoke-Kiri([string]$Command) {
     wsl -d kiri -- sh -c "export DOCKER_HOST=$dockerHost; $Command"
