@@ -31,7 +31,7 @@ struct Args {
     route_file: Option<String>,
     #[arg(long, default_value = "./controller.json")]
     controller_file: String,
-    #[arg(long, default_value_t = 90_000)]
+    #[arg(long, default_value_t = 45_000)]
     controller_ttl_ms: i64,
     #[arg(long)]
     tls_cert: Option<String>,
