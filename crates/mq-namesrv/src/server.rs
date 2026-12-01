@@ -197,6 +197,9 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                             "master": controller.master,
                             "elected": elected,
                             "fenced": controller.fenced,
+                            "epoch": controller.epoch,
+                            "syncStateSet": controller.sync_state_set,
+                            "leaders": controller.leaders,
                         })
                         .to_string(),
                     )
