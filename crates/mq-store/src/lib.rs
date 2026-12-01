@@ -367,6 +367,36 @@ impl CommitLog {
             drop_count += 1;
         }
         if drop_count == 0 {
+            // With a single segment, retention can still reclaim the expired
+            // byte range at the front instead of waiting for a full segment.
+            if self.segments.len() == 1 {
+                let segment = &self.segments[0];
+                let end = segment.base + segment.len;
+                if cutoff > segment.base && cutoff < end {
+                    let relative = (cutoff - segment.base) as usize;
+                    let path = self.segment_path(0);
+                    let mut file = File::open(&path)?;
+                    file.seek(SeekFrom::Start(relative as u64))?;
+                    let mut tail = Vec::new();
+                    file.read_to_end(&mut tail)?;
+                    self.segments.clear();
+                    let temp = path.with_extension("trim");
+                    {
+                        let mut out = OpenOptions::new()
+                            .create(true)
+                            .truncate(true)
+                            .write(true)
+                            .open(&temp)?;
+                        out.write_all(&tail)?;
+                        out.sync_data()?;
+                    }
+                    std::fs::rename(&temp, &path)?;
+                    self.base = cutoff;
+                    self.persist_base();
+                    self.reopen_segments()?;
+                    return Ok(relative as u64);
+                }
+            }
             return Ok(0);
         }
         let freed: u64 = self.segments[..drop_count].iter().map(|s| s.len).sum();
@@ -1073,6 +1103,28 @@ mod tests {
         let mut reopened = CommitLog::open_with_segment(&path, 64).unwrap();
         assert_eq!(reopened.scan().unwrap().len(), 5);
         assert_eq!(reopened.read_at(new_offset).unwrap(), vec![99u8; 20]);
+    }
+
+    #[test]
+    fn commitlog_partial_trim_single_segment() {
+        let dir = temp_dir("commitlog-partial-trim");
+        let path = dir.join("commitlog");
+        let mut log = CommitLog::open_with_segment(&path, 4096).unwrap();
+        let mut offsets = Vec::new();
+        for i in 0..10 {
+            offsets.push(log.append(&[i as u8; 20]).unwrap().physical_offset);
+        }
+        let before_len = log.len();
+        let freed = log.trim_prefix(offsets[6]).unwrap();
+        assert_eq!(freed, offsets[6]);
+        assert_eq!(log.len(), before_len);
+        assert!(log.read_at(offsets[0]).is_err());
+        assert_eq!(log.read_at(offsets[6]).unwrap(), vec![6u8; 20]);
+        assert_eq!(log.scan().unwrap().len(), 4);
+        drop(log);
+        let mut reopened = CommitLog::open_with_segment(&path, 4096).unwrap();
+        assert_eq!(reopened.scan().unwrap().len(), 4);
+        assert_eq!(reopened.read_at(offsets[6]).unwrap(), vec![6u8; 20]);
     }
 
     #[test]
