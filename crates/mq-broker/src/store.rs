@@ -38,16 +38,10 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
-const MAX_MEMORY_MESSAGES: usize = 20_000;
-
 #[derive(Clone, Debug)]
 pub struct QueueState {
     pub messages: Vec<StoredMessage>,
     pub base_offset: i64,
-    /// Logical next queue offset, independent of the in-memory window.
-    pub next_offset: i64,
-    /// Queue offset of `messages[0]`.
-    pub memory_base: i64,
 }
 
 #[derive(Debug)]
@@ -685,7 +679,7 @@ impl BrokerStore {
             let topic = topic.read().unwrap();
             for (queue_id, queue) in topic.queues.iter().enumerate() {
                 let mut queue = queue.write().unwrap();
-                let len = (queue.next_offset - queue.base_offset).max(0) as usize;
+                let len = queue.messages.len();
                 let mut drop = 0usize;
                 if max_messages > 0 && len > max_messages {
                     drop = len - max_messages;
@@ -708,10 +702,8 @@ impl BrokerStore {
                     drop = drop.max(by_age);
                 }
                 if drop > 0 {
-                    let in_memory = queue.messages.len().min(drop);
-                    queue.messages.drain(0..in_memory);
+                    queue.messages.drain(0..drop);
                     queue.base_offset += drop as i64;
-                    queue.memory_base = queue.base_offset.max(queue.memory_base);
                     dropped += drop;
                     match self.drop_cq_prefix(&name, queue_id as i32, len, drop) {
                         Ok(true) => {}
@@ -1138,8 +1130,6 @@ impl BrokerStore {
                                     RwLock::new(QueueState {
                                         messages: Vec::new(),
                                         base_offset: 0,
-                                        next_offset: 0,
-                                        memory_base: 0,
                                     })
                                 })
                                 .collect(),
@@ -1156,22 +1146,13 @@ impl BrokerStore {
             )));
         }
         let mut queue = topic.queues[msg.queue_id as usize].write().unwrap();
-        msg.queue_offset = queue.next_offset;
-        queue.next_offset += 1;
-        if queue.messages.is_empty() {
-            queue.memory_base = msg.queue_offset;
-        }
+        msg.queue_offset = queue.base_offset + queue.messages.len() as i64;
         if let Some(offset) = persisted_offset {
             msg.physical_offset = offset;
         } else if persist {
             msg.physical_offset = self.next_physical.fetch_add(1, Ordering::Relaxed);
         }
         queue.messages.push(msg.clone());
-        if queue.messages.len() > MAX_MEMORY_MESSAGES {
-            let excess = queue.messages.len() - MAX_MEMORY_MESSAGES;
-            queue.messages.drain(0..excess);
-            queue.memory_base += excess as i64;
-        }
         if !defer_cq {
             self.append_cq(&msg, encoded_len);
         }
@@ -2042,13 +2023,10 @@ impl BrokerStore {
             )));
         }
         let queue = t.queues[queue_id as usize].read().unwrap();
-        let base = queue.memory_base;
-        let len = queue.next_offset;
+        let base = queue.base_offset;
+        let len = base + queue.messages.len() as i64;
         let start = offset.max(base).min(len);
         let start_rel = (start - base) as usize;
-        if start_rel >= queue.messages.len() {
-            return Ok((Vec::new(), start, len));
-        }
         let end = (start_rel + max).min(queue.messages.len());
         Ok((queue.messages[start_rel..end].to_vec(), start, len))
     }
@@ -2059,7 +2037,7 @@ impl BrokerStore {
             .and_then(|t| {
                 t.read().unwrap().queues.get(queue_id as usize).map(|q| {
                     let q = q.read().unwrap();
-                    q.next_offset
+                    q.base_offset + q.messages.len() as i64
                 })
             })
             .unwrap_or(0)
@@ -2274,8 +2252,6 @@ impl BrokerStore {
                                 RwLock::new(QueueState {
                                     messages: Vec::new(),
                                     base_offset: 0,
-                                    next_offset: 0,
-                                    memory_base: 0,
                                 })
                             })
                             .collect(),
@@ -2304,8 +2280,6 @@ impl BrokerStore {
                         RwLock::new(QueueState {
                             messages: Vec::new(),
                             base_offset: 0,
-                            next_offset: 0,
-                            memory_base: 0,
                         })
                     })
                     .collect(),
