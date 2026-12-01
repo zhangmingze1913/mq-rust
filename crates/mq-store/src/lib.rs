@@ -367,10 +367,10 @@ impl CommitLog {
             drop_count += 1;
         }
         if drop_count == 0 {
-            // With a single segment, retention can still reclaim the expired
-            // byte range at the front instead of waiting for a full segment.
-            if self.segments.len() == 1 {
-                let segment = &self.segments[0];
+            // Retention can reclaim the expired range at the front of the
+            // first segment even when later segments exist: subsequent
+            // segments keep their absolute names/bases.
+            if let Some(segment) = self.segments.first() {
                 let end = segment.base + segment.len;
                 if cutoff > segment.base && cutoff < end {
                     let relative = (cutoff - segment.base) as usize;
@@ -1103,6 +1103,28 @@ mod tests {
         let mut reopened = CommitLog::open_with_segment(&path, 64).unwrap();
         assert_eq!(reopened.scan().unwrap().len(), 5);
         assert_eq!(reopened.read_at(new_offset).unwrap(), vec![99u8; 20]);
+    }
+
+    #[test]
+    fn commitlog_partial_trim_first_of_many_segments() {
+        let dir = temp_dir("commitlog-partial-multi");
+        let path = dir.join("commitlog");
+        let mut log = CommitLog::open_with_segment(&path, 64).unwrap();
+        let mut offsets = Vec::new();
+        for i in 0..10 {
+            offsets.push(log.append(&[i as u8; 20]).unwrap().physical_offset);
+        }
+        let before_len = log.len();
+        let freed = log.trim_prefix(offsets[1]).unwrap();
+        assert_eq!(freed, offsets[1]);
+        assert_eq!(log.len(), before_len);
+        assert!(log.read_at(offsets[0]).is_err());
+        assert_eq!(log.read_at(offsets[1]).unwrap(), vec![1u8; 20]);
+        assert_eq!(log.scan().unwrap().len(), 9);
+        drop(log);
+        let mut reopened = CommitLog::open_with_segment(&path, 64).unwrap();
+        assert_eq!(reopened.scan().unwrap().len(), 9);
+        assert_eq!(reopened.read_at(offsets[1]).unwrap(), vec![1u8; 20]);
     }
 
     #[test]
