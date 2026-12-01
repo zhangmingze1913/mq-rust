@@ -22,6 +22,8 @@ pub struct ControllerState {
     pub broker_ids: HashMap<String, u64>,
     #[serde(default)]
     pub leaders: HashMap<String, bool>,
+    #[serde(default)]
+    pub register_codes: HashMap<String, String>,
 }
 
 impl ControllerState {
@@ -99,11 +101,30 @@ impl ControllerState {
 
     /// Apply a broker id; the id is idempotent for the same address.
     pub fn apply_broker_id(&mut self, broker_id: u64, addr: &str) -> Result<(), String> {
+        self.apply_broker_id_with_code(broker_id, addr, "")
+    }
+
+    /// Apply a broker id with the DLedger register code used to prove ownership.
+    pub fn apply_broker_id_with_code(
+        &mut self,
+        broker_id: u64,
+        addr: &str,
+        register_code: &str,
+    ) -> Result<(), String> {
         if let Some(existing) = self.broker_ids.get(addr) {
             if *existing != broker_id {
                 return Err(format!(
                     "broker {addr} already has id {existing}, cannot apply {broker_id}"
                 ));
+            }
+            if let Some(code) = self.register_codes.get(addr) {
+                if !register_code.is_empty() && !code.is_empty() && code != register_code {
+                    return Err(format!("register code mismatch for {addr}"));
+                }
+            }
+            if !register_code.is_empty() {
+                self.register_codes
+                    .insert(addr.to_string(), register_code.to_string());
             }
             return Ok(());
         }
@@ -115,6 +136,10 @@ impl ControllerState {
             return Err(format!("broker id {broker_id} already in use"));
         }
         self.broker_ids.insert(addr.to_string(), broker_id);
+        if !register_code.is_empty() {
+            self.register_codes
+                .insert(addr.to_string(), register_code.to_string());
+        }
         self.heartbeat(addr, mq_common::now_ms());
         self.next_broker_id = self.next_broker_id.max(broker_id.saturating_add(1));
         Ok(())
@@ -151,6 +176,18 @@ mod tests {
         assert_eq!(state.next_broker_id(), 2);
         assert!(state.apply_broker_id(1, "c").is_err());
         assert!(state.apply_broker_id(9, "a").is_err());
+    }
+
+    #[test]
+    fn register_code_must_match() {
+        let mut state = ControllerState::default();
+        state.apply_broker_id_with_code(1, "a", "code-1").unwrap();
+        state.apply_broker_id_with_code(1, "a", "code-1").unwrap();
+        assert!(state.apply_broker_id_with_code(1, "a", "code-2").is_err());
+        assert_eq!(
+            state.register_codes.get("a").map(String::as_str),
+            Some("code-1")
+        );
     }
 
     #[test]

@@ -233,11 +233,13 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                 let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
                 let mut broker_id = None;
                 let mut addr = None;
+                let mut register_code = String::new();
                 for pair in query.split('&') {
                     let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
                     match key {
                         "brokerId" => broker_id = value.parse::<u64>().ok(),
                         "addr" => addr = Some(value.to_string()),
+                        "registerCode" => register_code = value.to_string(),
                         _ => {}
                     }
                 }
@@ -245,7 +247,8 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                     (Some(broker_id), Some(addr)) if !addr.is_empty() => {
                         let mut controller =
                             crate::controller::ControllerState::load(&state.controller_file);
-                        match controller.apply_broker_id(broker_id, &addr) {
+                        match controller.apply_broker_id_with_code(broker_id, &addr, &register_code)
+                        {
                             Ok(()) => {
                                 let _ = controller.save(&state.controller_file);
                                 (
