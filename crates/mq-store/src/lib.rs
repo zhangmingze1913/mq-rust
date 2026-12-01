@@ -1237,6 +1237,28 @@ mod tests {
     }
 
     #[test]
+    fn commitlog_partial_trim_legacy_third_segment() {
+        let dir = temp_dir("commitlog-partial-legacy-third");
+        let path = dir.join("commitlog");
+        let mut log = CommitLog::open_with_segment(&path, 64).unwrap();
+        let mut offsets = Vec::new();
+        for i in 0..10 {
+            offsets.push(log.append(&[i as u8; 20]).unwrap().physical_offset);
+        }
+        let before_len = log.len();
+        let freed = log.trim_prefix(offsets[5]).unwrap();
+        assert_eq!(freed, offsets[5]);
+        assert_eq!(log.len(), before_len);
+        assert!(log.read_at(offsets[4]).is_err());
+        assert_eq!(log.read_at(offsets[5]).unwrap(), vec![5u8; 20]);
+        assert_eq!(log.scan().unwrap().len(), 5);
+        drop(log);
+        let mut reopened = CommitLog::open_with_segment(&path, 64).unwrap();
+        assert_eq!(reopened.scan().unwrap().len(), 5);
+        assert_eq!(reopened.read_at(offsets[5]).unwrap(), vec![5u8; 20]);
+    }
+
+    #[test]
     fn commitlog_partial_trim_third_segment() {
         let dir = temp_dir("commitlog-partial-third");
         let mut log = CommitLog::open_dir(&dir, 64).unwrap();
