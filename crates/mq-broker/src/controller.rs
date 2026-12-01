@@ -14,32 +14,43 @@ pub struct BrokerIdentity {
 }
 
 impl BrokerIdentity {
-    /// Load `<store>/.broker.meta`, or create it once with the fallback id.
-    pub fn load_or_create(path: &Path, fallback_id: u64) -> Self {
-        if let Ok(text) = std::fs::read_to_string(path) {
-            if let Ok(identity) = serde_json::from_str::<Self>(&text) {
-                if !identity.register_code.is_empty() {
-                    return identity;
-                }
-            }
-        }
-        let identity = Self {
-            broker_id: fallback_id,
+    pub fn load(path: &Path) -> Option<Self> {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Self>(&text).ok())
+            .filter(|identity| !identity.register_code.is_empty())
+    }
+
+    pub fn new(broker_id: u64) -> Self {
+        Self {
+            broker_id,
             register_code: format!(
                 "{:x}{:x}",
                 mq_common::now_ms().unsigned_abs(),
                 std::process::id()
             ),
-        };
+        }
+    }
+
+    pub fn save(&self, path: &Path) {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         let temp = path.with_extension("tmp");
-        if let Ok(bytes) = serde_json::to_vec_pretty(&identity) {
+        if let Ok(bytes) = serde_json::to_vec_pretty(self) {
             if std::fs::write(&temp, bytes).is_ok() {
                 let _ = std::fs::rename(&temp, path);
             }
         }
+    }
+
+    /// Load `<store>/.broker.meta`, or create it once with the fallback id.
+    pub fn load_or_create(path: &Path, fallback_id: u64) -> Self {
+        if let Some(identity) = Self::load(path) {
+            return identity;
+        }
+        let identity = Self::new(fallback_id);
+        identity.save(path);
         identity
     }
 }

@@ -195,10 +195,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let read_only = Arc::clone(&read_only);
         let raft_leader = Arc::clone(&raft_leader);
         let broker_id = args.raft_id.saturating_sub(1);
-        let identity = mq_broker::controller::BrokerIdentity::load_or_create(
+        let identity = mq_broker::controller::BrokerIdentity::load(
             &std::path::Path::new(&args.store_root).join(".broker.meta"),
-            broker_id,
-        );
+        )
+        .unwrap_or_else(|| {
+            let id = fetch_next_broker_id(&controller).unwrap_or(broker_id);
+            let identity = mq_broker::controller::BrokerIdentity::new(id);
+            identity.save(&std::path::Path::new(&args.store_root).join(".broker.meta"));
+            identity
+        });
         let broker_id = identity.broker_id;
         let register_code = identity.register_code;
         let heartbeat_ms = args.controller_heartbeat_ms.max(500);
@@ -772,6 +777,32 @@ fn namesrv_route(admin: &str, token: Option<&str>) -> Option<(String, u64)> {
         })
         .unwrap_or(0);
     Some((route, epoch))
+}
+
+fn fetch_next_broker_id(controller: &str) -> Option<u64> {
+    use std::io::{Read, Write};
+    let addr = controller
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .trim_end_matches('/');
+    let mut stream = std::net::TcpStream::connect(addr).ok()?;
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_millis(1500)))
+        .ok()?;
+    let req = format!(
+        "POST /controller/getNextBrokerId HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut buf = [0u8; 1024];
+    let n = stream.read(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf[..n]);
+    let start = text.find("\"brokerId\":")? + "\"brokerId\":".len();
+    let digits: String = text[start..]
+        .chars()
+        .skip_while(|c| c.is_whitespace())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse().ok()
 }
 
 fn promote(admin: &str, advertise: &str) {
