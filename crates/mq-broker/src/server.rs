@@ -1085,6 +1085,22 @@ async fn handle_command(
                 opaque,
             )))
         }
+        request_code::GET_BROKER_CLUSTER_INFO => {
+            let addr = format!("{}:{}", config.listen.ip(), config.store_port);
+            let body = serde_json::json!({
+                "brokerAddrTable": {
+                    "broker-a": {
+                        "brokerName": "broker-a",
+                        "brokerAddrs": { "0": addr }
+                    }
+                },
+                "clusterAddrTable": { "DefaultCluster": ["broker-a"] }
+            });
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_body(bytes::Bytes::from(body.to_string())),
+            ))
+        }
         request_code::GET_BROKER_RUNTIME_INFO => {
             let body = serde_json::json!({
                 "table": {
