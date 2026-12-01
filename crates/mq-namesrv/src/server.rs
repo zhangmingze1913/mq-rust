@@ -520,4 +520,43 @@ mod tests {
         let route: TopicRouteData = serde_json::from_slice(&resp.body).unwrap();
         assert_eq!(route.queue_datas[0].read_queue_nums, 8);
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn heartbeat_response_includes_epoch_and_sync_set() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let admin_port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let mut cfg = config();
+        cfg.controller_file = std::env::temp_dir().join(format!(
+            "mq-namesrv-heartbeat-{}-{}.json",
+            std::process::id(),
+            mq_common::now_ms()
+        ));
+        cfg.admin_listen = Some(format!("127.0.0.1:{admin_port}").parse().unwrap());
+        let admin_addr: std::net::SocketAddr = format!("127.0.0.1:{admin_port}").parse().unwrap();
+        let state = Arc::new(cfg);
+        tokio::spawn(run_admin(state, admin_addr));
+        for _ in 0..50 {
+            if std::net::TcpStream::connect(("127.0.0.1", admin_port)).is_ok() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", admin_port)).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+            .unwrap();
+        write!(
+            stream,
+            "POST /controller/heartbeat?addr=127.0.0.1:10921&leader=true HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut response = [0u8; 2048];
+        let n = stream.read(&mut response).unwrap();
+        let response = String::from_utf8_lossy(&response[..n]);
+        assert!(response.contains("\"epoch\":"));
+        assert!(response.contains("\"syncStateSet\":"));
+        assert!(response.contains("\"leaders\":"));
+    }
 }
