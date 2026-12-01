@@ -150,7 +150,10 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                     "401 Unauthorized",
                     "{\"error\":\"invalid admin token\"}".to_string(),
                 )
-            } else if path.starts_with("/controller/heartbeat") && method == "POST" {
+            } else if (path.starts_with("/controller/heartbeat")
+                || path.starts_with("/controller/registerBroker"))
+                && method == "POST"
+            {
                 let addr = path
                     .split_once('?')
                     .and_then(|(_, query)| {
@@ -256,6 +259,18 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                         "{\"error\":\"brokerId and addr required\"}".to_string(),
                     ),
                 }
+            } else if path == "/controller/getSyncStateSet" {
+                let controller = crate::controller::ControllerState::load(&state.controller_file);
+                (
+                    "200 OK",
+                    serde_json::json!({
+                        "epoch": controller.epoch,
+                        "master": controller.master,
+                        "syncStateSet": controller.sync_state_set,
+                        "quorum": controller.quorum(),
+                    })
+                    .to_string(),
+                )
             } else if path.starts_with("/controller/fence") && method == "POST" {
                 let fenced = path
                     .split_once('?')
