@@ -1087,6 +1087,19 @@ async fn handle_command(
                 opaque,
             )))
         }
+        request_code::GET_BROKER_CONFIG => {
+            let body = format!(
+                "brokerName={}\nbrokerId=0\nclusterName={}\nbrokerIP1={}\nlistenPort={}\n",
+                config.broker_name,
+                config.cluster,
+                config.listen.ip(),
+                config.store_port
+            );
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_body(bytes::Bytes::from(body)),
+            ))
+        }
         request_code::GET_BROKER_CLUSTER_INFO => {
             let addr = format!("{}:{}", config.listen.ip(), config.store_port);
             let mut table = serde_json::Map::new();
