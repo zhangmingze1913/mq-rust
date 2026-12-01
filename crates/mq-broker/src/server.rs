@@ -35,6 +35,8 @@ pub struct BrokerConfig {
     pub listen: SocketAddr,
     pub store: Arc<BrokerStore>,
     pub store_port: u16,
+    pub broker_name: String,
+    pub cluster: String,
     pub metrics: Arc<Metrics>,
     pub producers: Arc<ProducerConnections>,
     pub audit: Arc<AuditLog>,
@@ -1087,14 +1089,22 @@ async fn handle_command(
         }
         request_code::GET_BROKER_CLUSTER_INFO => {
             let addr = format!("{}:{}", config.listen.ip(), config.store_port);
+            let mut table = serde_json::Map::new();
+            table.insert(
+                config.broker_name.clone(),
+                serde_json::json!({
+                    "brokerName": config.broker_name,
+                    "brokerAddrs": { "0": addr }
+                }),
+            );
+            let mut clusters = serde_json::Map::new();
+            clusters.insert(
+                config.cluster.clone(),
+                serde_json::json!([config.broker_name]),
+            );
             let body = serde_json::json!({
-                "brokerAddrTable": {
-                    "broker-a": {
-                        "brokerName": "broker-a",
-                        "brokerAddrs": { "0": addr }
-                    }
-                },
-                "clusterAddrTable": { "DefaultCluster": ["broker-a"] }
+                "brokerAddrTable": table,
+                "clusterAddrTable": clusters
             });
             Ok(Some(
                 RemotingCommand::response(response_code::SUCCESS, opaque)
@@ -1188,7 +1198,7 @@ async fn handle_command(
                 }
                 let mq = serde_json::json!({
                     "topic": topic,
-                    "brokerName": "broker-a",
+                    "brokerName": config.broker_name,
                     "queueId": queue_id,
                 })
                 .to_string();
@@ -1328,7 +1338,8 @@ async fn handle_command(
             let mut offset_table = serde_json::Map::new();
             for queue_id in 0..config.store.queue_nums() {
                 let key = format!(
-                    "{{\"topic\":\"{topic}\",\"brokerName\":\"broker-a\",\"queueId\":{queue_id}}}"
+                    "{{\"topic\":\"{topic}\",\"brokerName\":\"{}\",\"queueId\":{queue_id}}}",
+                    config.broker_name
                 );
                 offset_table.insert(
                     key,

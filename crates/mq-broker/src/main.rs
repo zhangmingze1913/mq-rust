@@ -129,6 +129,8 @@ struct Args {
     leader_lease: bool,
     #[arg(long, default_value = "broker-a")]
     broker_id: String,
+    #[arg(long, default_value = "DefaultCluster")]
+    cluster: String,
     #[arg(long, default_value_t = 5000)]
     lease_ttl_ms: u64,
     #[arg(long)]
@@ -645,6 +647,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         listen,
         store,
         store_port: listen.port(),
+        broker_name: args.broker_id.clone(),
+        cluster: args.cluster.clone(),
         metrics,
         producers,
         audit,
