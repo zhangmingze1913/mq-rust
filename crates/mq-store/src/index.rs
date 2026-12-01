@@ -143,6 +143,11 @@ impl IndexFile {
         self.index_count == 0
     }
 
+    /// Last indexed physical offset and store timestamp.
+    pub fn last_update(&self) -> (i64, i64) {
+        (self.end_phy_offset, self.end_timestamp_ms)
+    }
+
     pub fn capacity(&self) -> (u32, u32) {
         (self.slot_count, self.entry_capacity)
     }
@@ -374,6 +379,7 @@ mod tests {
         assert_eq!(hits[0].phy_offset, 200);
         assert_eq!(index.query_by_time(2_500, 3_500, 10).unwrap().len(), 1);
         assert!(index.query_by_time(4_000, 5_000, 10).unwrap().is_empty());
+        assert_eq!(index.last_update(), (300, 3_000));
         let _ = std::fs::remove_file(path);
     }
 

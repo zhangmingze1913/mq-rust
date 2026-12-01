@@ -922,10 +922,15 @@ async fn handle_command(
                 to = req.end_timestamp,
                 "query message result"
             );
+            let (index_phy, index_ts) = config.store.index_last_update();
             let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
             QueryMessageResponse {
-                index_last_update_phy_offset: 0,
-                index_last_update_timestamp: mq_common::now_ms(),
+                index_last_update_phy_offset: index_phy,
+                index_last_update_timestamp: if index_ts > 0 {
+                    index_ts
+                } else {
+                    mq_common::now_ms()
+                },
             }
             .apply(&mut resp);
             resp.body = bytes::Bytes::from(body);

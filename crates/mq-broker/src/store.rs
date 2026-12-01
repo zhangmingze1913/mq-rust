@@ -1253,6 +1253,13 @@ impl BrokerStore {
         })
     }
 
+    pub fn index_last_update(&self) -> (i64, i64) {
+        self.index_file
+            .as_ref()
+            .map(|index| index.lock().unwrap().last_update())
+            .unwrap_or((0, 0))
+    }
+
     pub fn query_by_key(&self, topic: &str, key: &str, max: usize) -> Result<Vec<StoredMessage>> {
         let Some(index) = &self.index_file else {
             return Ok(Vec::new());
