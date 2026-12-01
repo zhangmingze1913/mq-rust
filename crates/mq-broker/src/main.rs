@@ -147,7 +147,7 @@ struct Args {
     raft_id: u64,
     #[arg(long)]
     raft_peers: Option<String>,
-    #[arg(long, default_value_t = 30)]
+    #[arg(long, default_value_t = 60)]
     raft_snapshot_interval_secs: u64,
     #[arg(long, default_value_t = 2000)]
     tc_reconcile_ms: u64,
