@@ -196,11 +196,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let raft_leader = Arc::clone(&raft_leader);
         let fallback_broker_id = args.raft_id.saturating_sub(1);
         let meta_path = std::path::Path::new(&args.store_root).join(".broker.meta");
-        let mut identity =
-            mq_broker::controller::BrokerIdentity::load(&meta_path).unwrap_or_else(|| {
+        let temp_meta = mq_broker::controller::BrokerIdentity::temp_path(&meta_path);
+        let mut identity = mq_broker::controller::BrokerIdentity::load(&meta_path)
+            .or_else(|| mq_broker::controller::BrokerIdentity::load(&temp_meta))
+            .unwrap_or_else(|| {
                 let id = fetch_next_broker_id(&controller).unwrap_or(fallback_broker_id);
                 let identity = mq_broker::controller::BrokerIdentity::new(id);
-                identity.save(&meta_path);
+                identity.save(&temp_meta);
                 identity
             });
         for attempt in 0..5 {
@@ -210,15 +212,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 identity.broker_id,
                 &identity.register_code,
             ) {
+                if temp_meta.exists() {
+                    let _ = mq_broker::controller::BrokerIdentity::promote(&temp_meta, &meta_path);
+                }
                 break;
             }
             if attempt == 4 {
                 break;
             }
+            let _ = std::fs::remove_file(&temp_meta);
             let next = fetch_next_broker_id(&controller)
                 .unwrap_or_else(|| identity.broker_id.saturating_add(1));
             identity = mq_broker::controller::BrokerIdentity::new(next);
-            identity.save(&meta_path);
+            identity.save(&temp_meta);
         }
         let heartbeat_ms = args.controller_heartbeat_ms.max(500);
         std::thread::spawn(move || {

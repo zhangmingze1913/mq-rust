@@ -44,6 +44,15 @@ impl BrokerIdentity {
         }
     }
 
+    pub fn temp_path(path: &Path) -> PathBuf {
+        path.with_extension("temp")
+    }
+
+    /// Atomically promote `.broker.meta.temp` to `.broker.meta`.
+    pub fn promote(temp: &Path, meta: &Path) -> bool {
+        std::fs::rename(temp, meta).is_ok()
+    }
+
     /// Load `<store>/.broker.meta`, or create it once with the fallback id.
     pub fn load_or_create(path: &Path, fallback_id: u64) -> Self {
         if let Some(identity) = Self::load(path) {
@@ -213,6 +222,11 @@ mod tests {
         assert!(!first.register_code.is_empty());
         let second = BrokerIdentity::load_or_create(&path, 99);
         assert_eq!(second, first);
+        let temp = BrokerIdentity::temp_path(&path);
+        second.save(&temp);
+        assert!(BrokerIdentity::promote(&temp, &path));
+        assert!(!temp.exists());
+        assert_eq!(BrokerIdentity::load(&path), Some(second));
         let _ = std::fs::remove_file(path);
     }
 }
