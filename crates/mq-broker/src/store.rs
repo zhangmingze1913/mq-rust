@@ -249,22 +249,6 @@ pub enum ReplicaCmd {
     Frame(Vec<u8>),
 }
 
-const MAX_INDEX_ENTRIES: usize = 1_000_000;
-
-/// Keep the hot in-memory indexes bounded on long runs; evicting an
-/// arbitrary old entry is preferable to unbounded growth.
-fn bounded_insert<K, V>(map: &mut HashMap<K, V>, key: K, value: V)
-where
-    K: Eq + std::hash::Hash + Clone,
-{
-    if map.len() >= MAX_INDEX_ENTRIES {
-        if let Some(old) = map.keys().next().cloned() {
-            map.remove(&old);
-        }
-    }
-    map.insert(key, value);
-}
-
 pub struct BrokerStore {
     topics: RwLock<HashMap<String, Arc<RwLock<TopicState>>>>,
     offsets: RwLock<HashMap<OffsetKey, i64>>,
@@ -1178,13 +1162,11 @@ impl BrokerStore {
             (msg.topic.clone(), msg.msg_id.clone()),
             (msg.queue_id, msg.queue_offset),
         );
-        bounded_insert(
-            &mut self.msg_index.write().unwrap(),
+        self.msg_index.write().unwrap().insert(
             msg.msg_id.clone(),
             (msg.topic.clone(), msg.queue_id, msg.queue_offset),
         );
-        bounded_insert(
-            &mut self.physical_index.write().unwrap(),
+        self.physical_index.write().unwrap().insert(
             msg.physical_offset,
             (msg.topic.clone(), msg.queue_id, msg.queue_offset),
         );
