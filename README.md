@@ -3,7 +3,7 @@
 > Rust 实现的分布式事务消息中间件，兼容 Apache RocketMQ 4.9.x Remoting 协议与 Java SDK。
 > 面向电商/金融等对“低延迟、高可靠、可审计、最终一致”有要求的场景。
 
-- **当前阶段**：R1–R398；WSL 重启恢复
+- **当前阶段**：R1–R399；300s 873k/600s 895k
 - **测试**：130 项 Rust 测试通过；RocketMQ 4.9.8 Java SDK 全量回归通过
 - **性能**：单条 100k 长跑 **9,347 TPS**；1M 长跑 **8,438 TPS/0 失败**；批量 64 条 **24,982 msg/s**；消费 20 线程 **11,130 TPS**
 - **目标**：兼容 RocketMQ 协议/SDK 的单机事务消息中间件 + TC Raft 集群
@@ -469,9 +469,10 @@ Producer/Consumer (RocketMQ Java SDK)
 | [R396-压测异常](docs/rounds/R396-broker-meta-bench-negative.md) | 11k/60s |
 | [R397-环境退化](docs/rounds/R397-no-controller-regression.md) | 41k/60s |
 | [R398-WSL 重启](docs/rounds/R398-wsl-restart.md) | 209–230k |
+| [R399-恢复后基准](docs/rounds/R399-restored-300-600s.md) | 873k/895k |
 | [图表索引](docs/图表索引.md) | PNG/PlantUML |
 
-分阶段报告：`docs/rounds/R01.md` … `R398`（R174/R185/R189/R200/R203/R206/R214/R215/R219/R221/R230/R231/R234/R248/R271/R288/R295/R316/R349/R361/R367/R375/R378/R396/R397 为负结果）；剩余规划见 [28-剩余规划-排除5万](docs/28-剩余规划-排除5万.md)；1.0 剩余计划见 [22-1.0剩余工作计划](docs/22-1.0剩余工作计划.md)，接手见 [23-交付交接](docs/23-交付交接.md)；最终验收见 [16-最终验收报告](docs/16-最终验收报告.md)，交付说明见 [21-最终交付说明](docs/21-最终交付说明.md)，交付索引见 [20-交付索引](docs/20-交付索引.md)。
+分阶段报告：`docs/rounds/R01.md` … `R399`（R174/R185/R189/R200/R203/R206/R214/R215/R219/R221/R230/R231/R234/R248/R271/R288/R295/R316/R349/R361/R367/R375/R378/R396/R397 为负结果）；剩余规划见 [28-剩余规划-排除5万](docs/28-剩余规划-排除5万.md)；1.0 剩余计划见 [22-1.0剩余工作计划](docs/22-1.0剩余工作计划.md)，接手见 [23-交付交接](docs/23-交付交接.md)；最终验收见 [16-最终验收报告](docs/16-最终验收报告.md)，交付说明见 [21-最终交付说明](docs/21-最终交付说明.md)，交付索引见 [20-交付索引](docs/20-交付索引.md)。
 
 Windows 分发包：[mq-rust-0.9.0-rc.1-win64.zip](dist/mq-rust-0.9.0-rc.1-win64.zip)。
 
