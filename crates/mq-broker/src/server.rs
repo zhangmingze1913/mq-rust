@@ -1087,6 +1087,23 @@ async fn handle_command(
                 opaque,
             )))
         }
+        request_code::GET_SYSTEM_TOPIC_LIST_FROM_BROKER => {
+            let addr = format!("{}:{}", config.listen.ip(), config.store_port);
+            let body = serde_json::json!({
+                "brokerAddr": addr,
+                "topicList": [
+                    "TBW102",
+                    "%RETRY%full_link_consumer",
+                    "RMQ_SYS_TRACE_TOPIC",
+                    "RMQ_SYS_TRANS_HALF_TOPIC",
+                    "RMQ_SYS_TRANS_OP_HALF_TOPIC"
+                ]
+            });
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_body(bytes::Bytes::from(body.to_string())),
+            ))
+        }
         request_code::GET_BROKER_CONFIG => {
             let body = format!(
                 "brokerName={}\nbrokerId=0\nclusterName={}\nbrokerIP1={}\nlistenPort={}\n",
