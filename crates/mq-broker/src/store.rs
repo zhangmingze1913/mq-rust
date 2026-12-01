@@ -3140,6 +3140,31 @@ mod tests {
     }
 
     #[test]
+    fn committed_half_survives_reopen_without_duplicate() {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-half-commit-reopen-{}-{}",
+            std::process::id(),
+            mq_common::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        {
+            let store = BrokerStore::open(&dir, 8).unwrap();
+            let mut msg = sample("orders", 0);
+            msg.msg_id = "HALF-REOPEN-1".into();
+            let tx = msg.msg_id.clone();
+            store.prepare_half(msg).unwrap();
+            store.commit_half(&tx, &tx).unwrap();
+        }
+        let store = BrokerStore::open(&dir, 8).unwrap();
+        let (visible, _, _) = store.read("orders", 0, 0, 10).unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].msg_id, "HALF-REOPEN-1");
+        assert!(store.is_op_done("HALF-REOPEN-1"));
+        assert_eq!(store.pending_half_count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn op_log_records_commit_and_rollback() {
         let dir = std::env::temp_dir().join(format!(
             "mq-rust-op-{}-{}",
