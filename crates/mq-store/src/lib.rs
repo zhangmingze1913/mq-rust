@@ -366,6 +366,54 @@ impl CommitLog {
         {
             drop_count += 1;
         }
+        let old_base = self.base;
+        let old_lens: Vec<u64> = self.segments.iter().map(|s| s.len).collect();
+        let old_paths: Vec<PathBuf> = (0..self.segments.len())
+            .map(|i| self.segment_path(i))
+            .collect();
+        if let Some(target) = (drop_count..self.segments.len()).find(|&index| {
+            let segment = &self.segments[index];
+            cutoff > segment.base && cutoff < segment.base + segment.len
+        }) {
+            let segment = &self.segments[target];
+            let relative = (cutoff - segment.base) as usize;
+            let mut file = File::open(&old_paths[target])?;
+            file.seek(SeekFrom::Start(relative as u64))?;
+            let mut tail = Vec::new();
+            file.read_to_end(&mut tail)?;
+            for path in &old_paths[..target] {
+                let _ = std::fs::remove_file(path);
+            }
+            self.segments.clear();
+            let temp = self.path.with_extension("trim");
+            {
+                let mut out = OpenOptions::new()
+                    .create(true)
+                    .truncate(true)
+                    .write(true)
+                    .open(&temp)?;
+                out.write_all(&tail)?;
+                out.sync_data()?;
+            }
+            std::fs::rename(&temp, &self.path)?;
+            let mut new_base = cutoff + (old_lens[target] - relative as u64);
+            for index in target + 1..old_paths.len() {
+                let new_path = if self.modern_names {
+                    self.path
+                        .parent()
+                        .unwrap_or_else(|| Path::new("."))
+                        .join(format!("{:020}", new_base))
+                } else {
+                    PathBuf::from(format!("{}.{}", self.path.display(), index - target))
+                };
+                std::fs::rename(&old_paths[index], new_path)?;
+                new_base += old_lens[index];
+            }
+            self.base = cutoff;
+            self.persist_base();
+            self.reopen_segments()?;
+            return Ok(cutoff - old_base);
+        }
         if drop_count == 0 {
             // Retention can reclaim the expired range at the front of the
             // first segment even when later segments exist: subsequent
@@ -1186,6 +1234,28 @@ mod tests {
         let mut reopened = CommitLog::open_with_segment(&path, 64).unwrap();
         assert_eq!(reopened.scan().unwrap().len(), 5);
         assert_eq!(reopened.read_at(new_offset).unwrap(), vec![99u8; 20]);
+    }
+
+    #[test]
+    fn commitlog_partial_trim_third_segment() {
+        let dir = temp_dir("commitlog-partial-third");
+        let mut log = CommitLog::open_dir(&dir, 64).unwrap();
+        let mut offsets = Vec::new();
+        for i in 0..10 {
+            offsets.push(log.append(&[i as u8; 20]).unwrap().physical_offset);
+        }
+        let before_len = log.len();
+        // offsets[5]=160 is inside the third 64B segment (128..192).
+        let freed = log.trim_prefix(offsets[5]).unwrap();
+        assert_eq!(freed, offsets[5]);
+        assert_eq!(log.len(), before_len);
+        assert!(log.read_at(offsets[4]).is_err());
+        assert_eq!(log.read_at(offsets[5]).unwrap(), vec![5u8; 20]);
+        assert_eq!(log.scan().unwrap().len(), 5);
+        drop(log);
+        let mut reopened = CommitLog::open_dir(&dir, 64).unwrap();
+        assert_eq!(reopened.scan().unwrap().len(), 5);
+        assert_eq!(reopened.read_at(offsets[5]).unwrap(), vec![5u8; 20]);
     }
 
     #[test]
