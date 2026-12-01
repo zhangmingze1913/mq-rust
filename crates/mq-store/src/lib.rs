@@ -415,84 +415,10 @@ impl CommitLog {
             return Ok(cutoff - old_base);
         }
         if drop_count == 0 {
-            // Retention can reclaim the expired range at the front of the
-            // first segment even when later segments exist: subsequent
-            // segments keep their absolute names/bases.
-            if let Some(segment) = self.segments.first() {
-                let end = segment.base + segment.len;
-                if cutoff > segment.base && cutoff < end {
-                    let relative = (cutoff - segment.base) as usize;
-                    let path = self.segment_path(0);
-                    let mut file = File::open(&path)?;
-                    file.seek(SeekFrom::Start(relative as u64))?;
-                    let mut tail = Vec::new();
-                    file.read_to_end(&mut tail)?;
-                    self.segments.clear();
-                    let temp = path.with_extension("trim");
-                    {
-                        let mut out = OpenOptions::new()
-                            .create(true)
-                            .truncate(true)
-                            .write(true)
-                            .open(&temp)?;
-                        out.write_all(&tail)?;
-                        out.sync_data()?;
-                    }
-                    std::fs::rename(&temp, &path)?;
-                    self.base = cutoff;
-                    self.persist_base();
-                    self.reopen_segments()?;
-                    return Ok(relative as u64);
-                }
-            }
             return Ok(0);
         }
         let freed: u64 = self.segments[..drop_count].iter().map(|s| s.len).sum();
         if self.modern_names {
-            let old_paths: Vec<PathBuf> = (0..self.segments.len())
-                .map(|i| self.segment_path(i))
-                .collect();
-            let old_lens: Vec<u64> = self.segments.iter().map(|s| s.len).collect();
-            let old_base = self.base;
-            let first_base = old_base + freed;
-            let first_len = old_lens[drop_count];
-            if cutoff > first_base && cutoff < first_base + first_len {
-                let relative = (cutoff - first_base) as usize;
-                let first_path = &old_paths[drop_count];
-                let mut file = File::open(first_path)?;
-                file.seek(SeekFrom::Start(relative as u64))?;
-                let mut tail = Vec::new();
-                file.read_to_end(&mut tail)?;
-                for path in &old_paths[..drop_count] {
-                    let _ = std::fs::remove_file(path);
-                }
-                self.segments.clear();
-                let temp = self.path.with_extension("trim");
-                {
-                    let mut out = OpenOptions::new()
-                        .create(true)
-                        .truncate(true)
-                        .write(true)
-                        .open(&temp)?;
-                    out.write_all(&tail)?;
-                    out.sync_data()?;
-                }
-                std::fs::rename(&temp, &self.path)?;
-                let mut len = cutoff + (first_len - relative as u64);
-                for (offset, old_path) in old_paths[drop_count + 1..].iter().enumerate() {
-                    let target = self
-                        .path
-                        .parent()
-                        .unwrap_or_else(|| Path::new("."))
-                        .join(format!("{:020}", len));
-                    std::fs::rename(old_path, target)?;
-                    len += old_lens[drop_count + 1 + offset];
-                }
-                self.base = cutoff;
-                self.persist_base();
-                self.reopen_segments()?;
-                return Ok(cutoff - old_base);
-            }
             for path in &old_paths[..drop_count] {
                 let _ = std::fs::remove_file(path);
             }
@@ -517,49 +443,6 @@ impl CommitLog {
             return Ok(freed);
         }
         let old_count = self.segments.len();
-        let first_base = self.base + freed;
-        let first_len = self.segments[drop_count].len;
-        if cutoff > first_base && cutoff < first_base + first_len {
-            let relative = (cutoff - first_base) as usize;
-            let first_path = if drop_count == 0 {
-                self.path.clone()
-            } else {
-                PathBuf::from(format!("{}.{}", self.path.display(), drop_count))
-            };
-            let mut file = File::open(&first_path)?;
-            file.seek(SeekFrom::Start(relative as u64))?;
-            let mut tail = Vec::new();
-            file.read_to_end(&mut tail)?;
-            for index in 0..drop_count {
-                let path = if index == 0 {
-                    self.path.clone()
-                } else {
-                    PathBuf::from(format!("{}.{}", self.path.display(), index))
-                };
-                let _ = std::fs::remove_file(path);
-            }
-            self.segments.clear();
-            let temp = self.path.with_extension("trim");
-            {
-                let mut out = OpenOptions::new()
-                    .create(true)
-                    .truncate(true)
-                    .write(true)
-                    .open(&temp)?;
-                out.write_all(&tail)?;
-                out.sync_data()?;
-            }
-            std::fs::rename(&temp, &self.path)?;
-            for index in drop_count + 1..old_count {
-                let from = PathBuf::from(format!("{}.{}", self.path.display(), index));
-                let to = PathBuf::from(format!("{}.{}", self.path.display(), index - drop_count));
-                std::fs::rename(from, to)?;
-            }
-            self.base = cutoff;
-            self.persist_base();
-            self.reopen_segments()?;
-            return Ok(cutoff - (first_base - freed));
-        }
         self.segments.clear();
         for index in 0..drop_count {
             let path = if index == 0 {
