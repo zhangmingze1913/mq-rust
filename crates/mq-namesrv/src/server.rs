@@ -176,9 +176,19 @@ async fn run_admin(state: Arc<NameServerConfig>, addr: SocketAddr) -> std::io::R
                 } else {
                     let mut controller =
                         crate::controller::ControllerState::load(&state.controller_file);
+                    let old_master = controller.master.clone();
+                    let old_epoch = controller.epoch;
+                    let old_sync = controller.sync_state_set.clone();
+                    let old_leaders = controller.leaders.clone();
                     controller.heartbeat_with_leader(addr, mq_common::now_ms(), leader);
                     let elected = controller.elect(mq_common::now_ms(), state.controller_ttl_ms);
-                    let _ = controller.save(&state.controller_file);
+                    let changed = controller.master != old_master
+                        || controller.epoch != old_epoch
+                        || controller.sync_state_set != old_sync
+                        || controller.leaders != old_leaders;
+                    if changed {
+                        let _ = controller.save(&state.controller_file);
+                    }
                     (
                         "200 OK",
                         serde_json::json!({
