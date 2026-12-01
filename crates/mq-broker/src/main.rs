@@ -139,7 +139,7 @@ struct Args {
     namesrv_admin: Option<String>,
     #[arg(long)]
     controller_url: Option<String>,
-    #[arg(long, default_value_t = 5000)]
+    #[arg(long, default_value_t = 30000)]
     controller_heartbeat_ms: u64,
     #[arg(long)]
     raft_listen: Option<String>,
