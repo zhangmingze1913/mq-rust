@@ -448,6 +448,18 @@ fn handle_command(
             .to_string();
             resp = resp.with_body(body);
         }
+        request_code::GET_SYSTEM_TOPIC_LIST_FROM_NS => {
+            let body = serde_json::json!({
+                "topicList": [
+                    "TBW102",
+                    "%RETRY%full_link_consumer",
+                    "RMQ_SYS_TRACE_TOPIC",
+                    "RMQ_SYS_TRANS_HALF_TOPIC",
+                    "RMQ_SYS_TRANS_OP_HALF_TOPIC"
+                ]
+            });
+            resp = resp.with_body(body.to_string());
+        }
         request_code::GET_BROKER_CLUSTER_INFO => {
             let body = serde_json::json!({
                 "brokerAddrTable": {
@@ -519,6 +531,15 @@ mod tests {
         assert!(!resp.body.is_empty());
         let route: TopicRouteData = serde_json::from_slice(&resp.body).unwrap();
         assert_eq!(route.queue_datas[0].read_queue_nums, 8);
+    }
+
+    #[test]
+    fn system_topic_list_returns_topic_list() {
+        let cmd = RemotingCommand::request(request_code::GET_SYSTEM_TOPIC_LIST_FROM_NS, 1);
+        let resp = handle_command(cmd, &config()).unwrap().unwrap();
+        assert_eq!(resp.code, response_code::SUCCESS);
+        let body: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
+        assert!(body["topicList"].as_array().is_some());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
