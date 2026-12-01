@@ -469,6 +469,49 @@ impl CommitLog {
             return Ok(freed);
         }
         let old_count = self.segments.len();
+        let first_base = self.base + freed;
+        let first_len = self.segments[drop_count].len;
+        if cutoff > first_base && cutoff < first_base + first_len {
+            let relative = (cutoff - first_base) as usize;
+            let first_path = if drop_count == 0 {
+                self.path.clone()
+            } else {
+                PathBuf::from(format!("{}.{}", self.path.display(), drop_count))
+            };
+            let mut file = File::open(&first_path)?;
+            file.seek(SeekFrom::Start(relative as u64))?;
+            let mut tail = Vec::new();
+            file.read_to_end(&mut tail)?;
+            for index in 0..drop_count {
+                let path = if index == 0 {
+                    self.path.clone()
+                } else {
+                    PathBuf::from(format!("{}.{}", self.path.display(), index))
+                };
+                let _ = std::fs::remove_file(path);
+            }
+            self.segments.clear();
+            let temp = self.path.with_extension("trim");
+            {
+                let mut out = OpenOptions::new()
+                    .create(true)
+                    .truncate(true)
+                    .write(true)
+                    .open(&temp)?;
+                out.write_all(&tail)?;
+                out.sync_data()?;
+            }
+            std::fs::rename(&temp, &self.path)?;
+            for index in drop_count + 1..old_count {
+                let from = PathBuf::from(format!("{}.{}", self.path.display(), index));
+                let to = PathBuf::from(format!("{}.{}", self.path.display(), index - drop_count));
+                std::fs::rename(from, to)?;
+            }
+            self.base = cutoff;
+            self.persist_base();
+            self.reopen_segments()?;
+            return Ok(cutoff - (first_base - freed));
+        }
         self.segments.clear();
         for index in 0..drop_count {
             let path = if index == 0 {
@@ -1143,6 +1186,29 @@ mod tests {
         let mut reopened = CommitLog::open_with_segment(&path, 64).unwrap();
         assert_eq!(reopened.scan().unwrap().len(), 5);
         assert_eq!(reopened.read_at(new_offset).unwrap(), vec![99u8; 20]);
+    }
+
+    #[test]
+    fn commitlog_partial_trim_legacy_second_segment() {
+        let dir = temp_dir("commitlog-partial-legacy");
+        let path = dir.join("commitlog");
+        let mut log = CommitLog::open_with_segment(&path, 64).unwrap();
+        let mut offsets = Vec::new();
+        for i in 0..10 {
+            offsets.push(log.append(&[i as u8; 20]).unwrap().physical_offset);
+        }
+        let before_len = log.len();
+        let freed = log.trim_prefix(offsets[3]).unwrap();
+        assert_eq!(freed, offsets[3]);
+        assert_eq!(log.len(), before_len);
+        assert!(log.read_at(offsets[0]).is_err());
+        assert!(log.read_at(offsets[2]).is_err());
+        assert_eq!(log.read_at(offsets[3]).unwrap(), vec![3u8; 20]);
+        assert_eq!(log.scan().unwrap().len(), 7);
+        drop(log);
+        let mut reopened = CommitLog::open_with_segment(&path, 64).unwrap();
+        assert_eq!(reopened.scan().unwrap().len(), 7);
+        assert_eq!(reopened.read_at(offsets[3]).unwrap(), vec![3u8; 20]);
     }
 
     #[test]
