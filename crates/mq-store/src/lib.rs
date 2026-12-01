@@ -405,6 +405,46 @@ impl CommitLog {
                 .map(|i| self.segment_path(i))
                 .collect();
             let old_lens: Vec<u64> = self.segments.iter().map(|s| s.len).collect();
+            let old_base = self.base;
+            let first_base = old_base + freed;
+            let first_len = old_lens[drop_count];
+            if cutoff > first_base && cutoff < first_base + first_len {
+                let relative = (cutoff - first_base) as usize;
+                let first_path = &old_paths[drop_count];
+                let mut file = File::open(first_path)?;
+                file.seek(SeekFrom::Start(relative as u64))?;
+                let mut tail = Vec::new();
+                file.read_to_end(&mut tail)?;
+                for path in &old_paths[..drop_count] {
+                    let _ = std::fs::remove_file(path);
+                }
+                self.segments.clear();
+                let temp = self.path.with_extension("trim");
+                {
+                    let mut out = OpenOptions::new()
+                        .create(true)
+                        .truncate(true)
+                        .write(true)
+                        .open(&temp)?;
+                    out.write_all(&tail)?;
+                    out.sync_data()?;
+                }
+                std::fs::rename(&temp, &self.path)?;
+                let mut len = cutoff + (first_len - relative as u64);
+                for (offset, old_path) in old_paths[drop_count + 1..].iter().enumerate() {
+                    let target = self
+                        .path
+                        .parent()
+                        .unwrap_or_else(|| Path::new("."))
+                        .join(format!("{:020}", len));
+                    std::fs::rename(old_path, target)?;
+                    len += old_lens[drop_count + 1 + offset];
+                }
+                self.base = cutoff;
+                self.persist_base();
+                self.reopen_segments()?;
+                return Ok(cutoff - old_base);
+            }
             for path in &old_paths[..drop_count] {
                 let _ = std::fs::remove_file(path);
             }
@@ -1103,6 +1143,29 @@ mod tests {
         let mut reopened = CommitLog::open_with_segment(&path, 64).unwrap();
         assert_eq!(reopened.scan().unwrap().len(), 5);
         assert_eq!(reopened.read_at(new_offset).unwrap(), vec![99u8; 20]);
+    }
+
+    #[test]
+    fn commitlog_partial_trim_second_segment() {
+        let dir = temp_dir("commitlog-partial-second");
+        let mut log = CommitLog::open_dir(&dir, 64).unwrap();
+        let mut offsets = Vec::new();
+        for i in 0..10 {
+            offsets.push(log.append(&[i as u8; 20]).unwrap().physical_offset);
+        }
+        let before_len = log.len();
+        // offsets[3] = 96 is inside the second 64B segment (64..128).
+        let freed = log.trim_prefix(offsets[3]).unwrap();
+        assert_eq!(freed, offsets[3]);
+        assert_eq!(log.len(), before_len);
+        assert!(log.read_at(offsets[0]).is_err());
+        assert!(log.read_at(offsets[2]).is_err());
+        assert_eq!(log.read_at(offsets[3]).unwrap(), vec![3u8; 20]);
+        assert_eq!(log.scan().unwrap().len(), 7);
+        drop(log);
+        let mut reopened = CommitLog::open_dir(&dir, 64).unwrap();
+        assert_eq!(reopened.scan().unwrap().len(), 7);
+        assert_eq!(reopened.read_at(offsets[3]).unwrap(), vec![3u8; 20]);
     }
 
     #[test]
