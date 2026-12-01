@@ -75,6 +75,16 @@ async fn controller_fence_and_status() {
     assert!(status.contains("\"epoch\":0"));
     assert!(status.contains("\"fenced\":false"));
     assert!(status.contains("\"controller_epoch\":0"));
+    let missing = request(port, "GET", "/controller/view");
+    assert!(missing.contains("404"));
+    std::fs::write(
+        dir.join("controller-view.json"),
+        "{\"master\":\"mq-broker-1:10921\",\"epoch\":2}",
+    )
+    .unwrap();
+    let view = request(port, "GET", "/controller/view");
+    assert!(view.contains("\"master\":\"mq-broker-1:10921\""));
+    assert!(view.contains("\"epoch\":2"));
     let raft = request(port, "GET", "/raft/state");
     assert!(raft.contains("\"initialized\":false"));
 

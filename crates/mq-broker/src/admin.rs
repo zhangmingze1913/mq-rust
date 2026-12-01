@@ -273,6 +273,15 @@ async fn handle(
                 "{\"error\":\"bad trace request\"}".into(),
             )
         }
+    } else if path == "/controller/view" {
+        let view_path = std::path::Path::new(store_root.as_str()).join("controller-view.json");
+        match std::fs::read_to_string(view_path) {
+            Ok(body) => ("200 OK", body),
+            Err(_) => (
+                "404 Not Found",
+                "{\"error\":\"no controller view yet\"}".to_string(),
+            ),
+        }
     } else if path == "/controller/status" {
         let epoch_path = std::path::Path::new(store_root.as_str()).join("fence_epoch");
         let epoch = std::fs::read_to_string(epoch_path)

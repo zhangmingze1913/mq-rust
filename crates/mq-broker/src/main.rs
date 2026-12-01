@@ -227,6 +227,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             identity.save(&temp_meta);
         }
         let heartbeat_ms = args.controller_heartbeat_ms.max(500);
+        let view_path = std::path::Path::new(&args.store_root).join("controller-view.json");
         std::thread::spawn(move || {
             use std::io::{Read, Write};
             let addr = controller
@@ -250,6 +251,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                     text.contains("\"fenced\":true"),
                                     std::sync::atomic::Ordering::Relaxed,
                                 );
+                            }
+                            if let Some(body) = text.split_once("\r\n\r\n").map(|(_, b)| b) {
+                                let tmp = view_path.with_extension("tmp");
+                                if std::fs::write(&tmp, body).is_ok() {
+                                    let _ = std::fs::rename(&tmp, &view_path);
+                                }
                             }
                         }
                     }
