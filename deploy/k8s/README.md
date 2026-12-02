@@ -1,47 +1,57 @@
-# Kubernetes 部署资产
+# Kubernetes manifests
 
-本目录提供 MQ-rust 的 K8s 清单（**未在真实集群验证**；宿主无 Docker/K8s）。
-
-## 文件
-
-- `mq-rust.yaml`：Namespace + NameServer + Broker + TC StatefulSet（3 副本）
-
-## 组件
-
-| 资源 | 说明 |
+| File | Purpose |
 |---|---|
-| `mq-rust-namesrv` | Deployment + Service，9877 |
-| `mq-rust-broker` | Deployment + Service，10921/9090/9091 |
-| `mq-rust-tc` | Headless Service + StatefulSet 3 副本，19301/9191 |
-| 存储 | Broker `emptyDir`（示例）；TC `volumeClaimTemplates` 1Gi |
+| `mq-rust.yaml` | Namesrv + broker Deployment + TC example |
+| `raft3.yaml` | 3-broker raft StatefulSet |
+| `raft4.yaml` / `raft4-multi.yaml` | 4-broker raft variants |
+| `raft3-dynamic.yaml` | 3 replicas whose peers already list node 4 (scale target) |
+| `kind-2node.yaml` / `kind-3node.yaml` / `kind-4node.yaml` | kind cluster definitions |
+| `kind-pv.yaml` | local PV example |
+| `scale-raft.sh` | scale the raft StatefulSet and add/remove the voter |
+| `DYNAMIC-SCALE.md` | 3 -> 4 -> 3 walkthrough |
 
-## 部署
+## Build and load the image
 
-```bash
-# 先构建镜像
+```sh
 docker build -f deploy/Dockerfile -t mq-rust:latest .
+# kind:
+kind load docker-image mq-rust:latest --name <cluster>
+```
 
-kubectl apply -f deploy/k8s/mq-rust.yaml
+## Apply
+
+```sh
+kubectl apply -f deploy/k8s/raft3-dynamic.yaml
 kubectl -n mq-rust get pods,svc
 ```
 
-Broker 通过：
+Brokers listen on:
 
 ```text
---tc-url http://mq-rust-tc-0.mq-rust-tc:9191,...
---tc-reconcile-ms 2000
+10921 remoting, 19301 raft, 9090 metrics, 9091 admin
 ```
 
-访问 TC。
+## Dynamic scale
 
-## 验证
+```sh
+sh deploy/k8s/scale-raft.sh add 4
+sh deploy/k8s/scale-raft.sh remove 3
+```
 
-- YAML 解析：7 个文档，kind/name 正确；
-- 未在真实 K8s 运行（环境限制）。
+Only `mq-rust-broker-0` bootstraps the raft group; the other pods start idle
+and are added with `/raft/add`. Removal uses `ReplaceAllVoters`.
 
-## 后续
+See `DYNAMIC-SCALE.md` for prerequisites and caveats.
 
-- 镜像推送到私有 registry；
-- Broker 使用 Local PV/CSI；
-- 增加 HPA、PDB、NetworkPolicy、Prometheus ServiceMonitor；
-- TC 滚动升级/故障切换演练。
+## Validation
+
+- YAML parses: `python -c "import yaml; list(yaml.safe_load_all(open('...')))"`
+- Scale script logic: `sh scripts/test-k8s-scale.sh` (mocked kubectl)
+- No live cluster is used in this repository's CI.
+
+## Known gaps
+
+- PVC cleanup after scale-down is manual.
+- Namesrv route refresh after scale is not automated.
+- No NetworkPolicy/HPA/PDB examples yet.
