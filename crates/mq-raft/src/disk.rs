@@ -322,6 +322,31 @@ impl RaftLogStorage<TypeConfig> for DiskLogStore {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn second_open_of_same_log_is_rejected() {
+        let path = std::env::temp_dir().join(format!(
+            "mq-rust-disk-lock-{}-{}.log",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let first = DiskLogStore::open(&path).await.unwrap();
+        assert!(
+            DiskLogStore::open(&path).await.is_err(),
+            "second open must fail while the first holds the lock"
+        );
+        drop(first);
+        assert!(
+            DiskLogStore::open(&path).await.is_ok(),
+            "lock must be released after drop"
+        );
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("log.lock"));
+    }
+
     #[test]
     fn legacy_membership_record_parses() {
         let line = r#"{"op":"a","entry":{"log_id":{"leader_id":{"term":0,"node_id":4},"index":0},"payload":{"Membership":{"configs":[[1,2,3,4]],"nodes":{"1":null,"2":null,"3":null,"4":null}}}}}"#;
