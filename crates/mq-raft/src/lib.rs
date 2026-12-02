@@ -568,12 +568,23 @@ enum RpcResponse {
 }
 
 const RPC_MAGIC: &[u8; 4] = b"MQB1";
+const RPC_MAGIC_LZ4: &[u8; 4] = b"MQB2";
+const RPC_COMPRESS_MIN: usize = 4096;
 
 fn encode_rpc<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
     if std::env::var("MQ_RAFT_RPC_JSON").as_deref() == Ok("1") {
         return serde_json::to_vec(value).map_err(|e| e.to_string());
     }
     let body = bincode::serialize(value).map_err(|e| e.to_string())?;
+    if body.len() >= RPC_COMPRESS_MIN {
+        let compressed = lz4_flex::compress_prepend_size(&body);
+        if compressed.len() < body.len() {
+            let mut out = Vec::with_capacity(compressed.len() + 4);
+            out.extend_from_slice(RPC_MAGIC_LZ4);
+            out.extend_from_slice(&compressed);
+            return Ok(out);
+        }
+    }
     let mut out = Vec::with_capacity(body.len() + 4);
     out.extend_from_slice(RPC_MAGIC);
     out.extend_from_slice(&body);
@@ -581,11 +592,14 @@ fn encode_rpc<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
 }
 
 fn decode_rpc<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
-    if bytes.starts_with(RPC_MAGIC) {
-        bincode::deserialize(&bytes[4..]).map_err(|e| e.to_string())
-    } else {
-        serde_json::from_slice(bytes).map_err(|e| e.to_string())
+    if let Some(rest) = bytes.strip_prefix(RPC_MAGIC_LZ4) {
+        let body = lz4_flex::decompress_size_prepended(rest).map_err(|e| e.to_string())?;
+        return bincode::deserialize(&body).map_err(|e| e.to_string());
     }
+    if let Some(rest) = bytes.strip_prefix(RPC_MAGIC) {
+        return bincode::deserialize(rest).map_err(|e| e.to_string());
+    }
+    serde_json::from_slice(bytes).map_err(|e| e.to_string())
 }
 
 #[derive(Clone)]
@@ -1070,6 +1084,16 @@ mod tests {
     use super::*;
 
     static SNAPSHOT_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn rpc_compression_roundtrip() {
+        let value = vec![7u8; 20_000];
+        let bytes = encode_rpc(&value).unwrap();
+        assert!(bytes.starts_with(RPC_MAGIC_LZ4));
+        assert!(bytes.len() < 20_000);
+        let decoded: Vec<u8> = decode_rpc(&bytes).unwrap();
+        assert_eq!(decoded, value);
+    }
 
     async fn free_port() -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
