@@ -30,6 +30,26 @@ use crate::tc_outbox::{TcOp, TcOutbox};
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::UnboundedSender;
 
+static RAFT_APPLY_BATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RAFT_APPLY_MESSAGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RAFT_APPLY_MICROS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn record_raft_apply(messages: usize, micros: u64) {
+    use std::sync::atomic::Ordering;
+    RAFT_APPLY_BATCHES.fetch_add(1, Ordering::Relaxed);
+    RAFT_APPLY_MESSAGES.fetch_add(messages as u64, Ordering::Relaxed);
+    RAFT_APPLY_MICROS.fetch_add(micros, Ordering::Relaxed);
+}
+
+pub fn raft_apply_stats() -> (u64, u64, u64) {
+    use std::sync::atomic::Ordering;
+    (
+        RAFT_APPLY_BATCHES.load(Ordering::Relaxed),
+        RAFT_APPLY_MESSAGES.load(Ordering::Relaxed),
+        RAFT_APPLY_MICROS.load(Ordering::Relaxed),
+    )
+}
+
 #[derive(Clone)]
 pub struct BrokerConfig {
     pub listen: SocketAddr,

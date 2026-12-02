@@ -595,6 +595,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let marker = std::path::Path::new(&args.store_root).join(".raft-initialized");
             let initialize = !marker.exists() && args.raft_id == 1;
             let batch_applier: mq_raft::BatchApplier = std::sync::Arc::new(move |cmds| {
+                let started = std::time::Instant::now();
+                let count = cmds.len();
                 let msgs: Vec<_> = cmds
                     .into_iter()
                     .map(|cmd| stored_from_command(cmd, store_port))
@@ -602,6 +604,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 if let Err(err) = batch_target.append_batch(msgs) {
                     tracing::warn!(%err, "raft batch apply failed");
                 }
+                mq_broker::server::record_raft_apply(count, started.elapsed().as_micros() as u64);
             });
             let applier: mq_raft::Applier = std::sync::Arc::new(move |cmd| {
                 let deliver_at = cmd.deliver_at_ms;
