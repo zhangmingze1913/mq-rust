@@ -35,8 +35,16 @@ struct DiskState {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(tag = "op")]
 enum DiskRecord {
+    Vote { vote: VoteOf<TypeConfig> },
+    Append { entry: EntryOf<TypeConfig> },
+    Truncate { last: Option<LogIdOf<TypeConfig>> },
+    Purge { id: LogIdOf<TypeConfig> },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op")]
+enum LegacyDiskRecord {
     #[serde(rename = "v")]
     Vote { vote: VoteOf<TypeConfig> },
     #[serde(rename = "a")]
@@ -47,10 +55,21 @@ enum DiskRecord {
     Purge { id: LogIdOf<TypeConfig> },
 }
 
+impl From<LegacyDiskRecord> for DiskRecord {
+    fn from(record: LegacyDiskRecord) -> Self {
+        match record {
+            LegacyDiskRecord::Vote { vote } => DiskRecord::Vote { vote },
+            LegacyDiskRecord::Append { entry } => DiskRecord::Append { entry },
+            LegacyDiskRecord::Truncate { last } => DiskRecord::Truncate { last },
+            LegacyDiskRecord::Purge { id } => DiskRecord::Purge { id },
+        }
+    }
+}
+
 fn legacy_record(line: &str) -> Option<DiskRecord> {
     let value: serde_json::Value = serde_json::from_str(line).ok()?;
-    if let Ok(record) = serde_json::from_value::<DiskRecord>(value.clone()) {
-        return Some(record);
+    if let Ok(record) = serde_json::from_value::<LegacyDiskRecord>(value.clone()) {
+        return Some(record.into());
     }
     let entry = value.get("entry")?;
     let log_id: LogIdOf<TypeConfig> = serde_json::from_value(entry.get("log_id")?.clone()).ok()?;
@@ -129,18 +148,29 @@ impl DiskLogStore {
                 }
             } else {
                 let mut pos = 0usize;
+                let mut corrupt_at = None;
                 while pos + 4 <= bytes.len() {
+                    let record_start = pos;
                     let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
                     pos += 4;
                     if pos + len > bytes.len() {
+                        corrupt_at = Some(record_start);
                         break;
                     }
                     if let Ok(record) = bincode::deserialize::<DiskRecord>(&bytes[pos..pos + len]) {
                         apply_record(&mut state, record);
                     } else {
-                        eprintln!("disk skip record at {pos}");
+                        eprintln!("disk truncate corrupt record at {record_start}");
+                        corrupt_at = Some(record_start);
+                        break;
                     }
                     pos += len;
+                }
+                if let Some(offset) = corrupt_at {
+                    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&path) {
+                        let _ = file.set_len(offset as u64);
+                        let _ = file.sync_all();
+                    }
                 }
             }
         }
@@ -321,6 +351,30 @@ impl RaftLogStorage<TypeConfig> for DiskLogStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn corrupt_tail_is_truncated_on_open() {
+        let path = std::env::temp_dir().join(format!(
+            "mq-rust-disk-corrupt-{}-{}.log",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let record = bincode::serialize(&DiskRecord::Truncate { last: None }).unwrap();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&(record.len() as u32).to_be_bytes());
+        bytes.extend_from_slice(&record);
+        bytes.extend_from_slice(&[0, 0, 0, 255, 1, 2, 3]);
+        std::fs::write(&path, &bytes).unwrap();
+        let store = DiskLogStore::open(&path).await.unwrap();
+        drop(store);
+        let truncated = std::fs::metadata(&path).unwrap().len() as usize;
+        assert_eq!(truncated, 4 + record.len());
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("log.lock"));
+    }
 
     #[tokio::test]
     async fn second_open_of_same_log_is_rejected() {
