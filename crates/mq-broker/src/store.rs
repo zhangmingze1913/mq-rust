@@ -508,6 +508,25 @@ impl BrokerStore {
         group_commit: bool,
         segment_bytes: u64,
     ) -> Result<Self> {
+        Self::open_sharded_with_group_segment_opts(
+            root,
+            queue_nums,
+            shards,
+            group_commit,
+            segment_bytes,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_sharded_with_group_segment_opts(
+        root: impl AsRef<Path>,
+        queue_nums: i32,
+        shards: usize,
+        group_commit: bool,
+        segment_bytes: u64,
+        index_enabled: bool,
+    ) -> Result<Self> {
         let root = root.as_ref();
         std::fs::create_dir_all(root)?;
         let cq_root = Some(root.to_path_buf());
@@ -569,11 +588,15 @@ impl BrokerStore {
             retry_counts: RwLock::new(HashMap::new()),
             msg_index: RwLock::new(HashMap::new()),
             index_log: Some(Mutex::new(index_log)),
-            index_file: Some(Mutex::new(IndexFile::open_with_capacity(
-                root.join("indexfile"),
-                index_slots,
-                index_entries,
-            )?)),
+            index_file: if index_enabled {
+                Some(Mutex::new(IndexFile::open_with_capacity(
+                    root.join("indexfile"),
+                    index_slots,
+                    index_entries,
+                )?))
+            } else {
+                None
+            },
             physical_index: RwLock::new(HashMap::new()),
             subscriptions: RwLock::new(HashMap::new()),
             delayed: RwLock::new(HashMap::new()),

@@ -71,6 +71,9 @@ struct Args {
     retain_max_age_ms: i64,
     #[arg(long, default_value_t = 60000)]
     retain_interval_ms: u64,
+    /// Disable the RocketMQ IndexFile (key/time query) for throughput testing.
+    #[arg(long, default_value_t = false)]
+    no_index_file: bool,
     #[arg(long)]
     fence_url: Option<String>,
     #[arg(long)]
@@ -160,12 +163,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     mq_observability::init_tracing(false);
     let args = Args::parse();
     let listen: std::net::SocketAddr = args.listen.parse()?;
-    let store = Arc::new(BrokerStore::open_sharded_with_group_segment(
+    let store = Arc::new(BrokerStore::open_sharded_with_group_segment_opts(
         &args.store_root,
         args.queues,
         args.commitlog_shards,
         args.group_commit,
         args.commitlog_segment_bytes,
+        !args.no_index_file,
     )?);
     store.set_sync_flush(args.flush_disk_type.eq_ignore_ascii_case("sync"));
     let audit = Arc::new(AuditLog::open(&args.audit_path)?);
