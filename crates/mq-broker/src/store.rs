@@ -136,7 +136,7 @@ enum WriteCmd {
     Job(WriteJob),
     Batch {
         msgs: Vec<StoredMessage>,
-        reply: SyncSender<Vec<Result<StoredMessage>>>,
+        reply: SyncSender<Vec<Result<(StoredMessage, usize)>>>,
     },
     Sync(SyncSender<Result<()>>),
     Rebuild {
@@ -177,7 +177,7 @@ impl CommitWriter {
             .map_err(|_| MqError::Store("commit writer rebuild reply lost".into()))?
     }
 
-    fn submit_batch(&self, msgs: Vec<StoredMessage>) -> Result<Vec<StoredMessage>> {
+    fn submit_batch(&self, msgs: Vec<StoredMessage>) -> Result<(Vec<StoredMessage>, Vec<usize>)> {
         let (reply, rx) = mpsc::sync_channel(0);
         self.tx
             .send(WriteCmd::Batch { msgs, reply })
@@ -186,10 +186,13 @@ impl CommitWriter {
             .recv()
             .map_err(|_| MqError::Store("commit writer batch reply lost".into()))?;
         let mut out = Vec::with_capacity(results.len());
+        let mut lens = Vec::with_capacity(results.len());
         for result in results {
-            out.push(result?);
+            let (msg, len) = result?;
+            out.push(msg);
+            lens.push(len);
         }
-        Ok(out)
+        Ok((out, lens))
     }
 }
 
@@ -301,10 +304,13 @@ fn handle_write_cmd(log: &mut CommitLog, cmd: WriteCmd) {
 #[allow(clippy::type_complexity)]
 fn append_batches(
     log: &mut CommitLog,
-    batches: Vec<(Vec<StoredMessage>, SyncSender<Vec<Result<StoredMessage>>>)>,
+    batches: Vec<(
+        Vec<StoredMessage>,
+        SyncSender<Vec<Result<(StoredMessage, usize)>>>,
+    )>,
 ) {
     let lengths: Vec<usize> = batches.iter().map(|(msgs, _)| msgs.len()).collect();
-    let replies: Vec<SyncSender<Vec<Result<StoredMessage>>>> =
+    let replies: Vec<SyncSender<Vec<Result<(StoredMessage, usize)>>>> =
         batches.iter().map(|(_, reply)| reply.clone()).collect();
     let mut all = Vec::with_capacity(lengths.iter().sum());
     for (msgs, _) in batches {
@@ -312,20 +318,25 @@ fn append_batches(
     }
     let mut results = append_msgs_batch(log, all).into_iter();
     for (reply, len) in replies.into_iter().zip(lengths) {
-        let chunk: Vec<Result<StoredMessage>> = results.by_ref().take(len).collect();
+        let chunk: Vec<Result<(StoredMessage, usize)>> = results.by_ref().take(len).collect();
         let _ = reply.send(chunk);
     }
 }
 
-fn append_msgs_batch(log: &mut CommitLog, msgs: Vec<StoredMessage>) -> Vec<Result<StoredMessage>> {
+fn append_msgs_batch(
+    log: &mut CommitLog,
+    msgs: Vec<StoredMessage>,
+) -> Vec<Result<(StoredMessage, usize)>> {
     let payloads: Vec<Vec<u8>> = msgs.iter().map(|msg| msg.encode()).collect();
+    let lens: Vec<usize> = payloads.iter().map(|payload| payload.len()).collect();
     match log.append_batch(&payloads) {
         Ok(offsets) => msgs
             .into_iter()
             .zip(offsets)
-            .map(|(mut msg, offset)| {
+            .zip(lens)
+            .map(|((mut msg, offset), len)| {
                 msg.physical_offset = offset.physical_offset as i64;
-                Ok(msg)
+                Ok((msg, len))
             })
             .collect(),
         Err(err) => msgs
@@ -1124,11 +1135,11 @@ impl BrokerStore {
         }
         let started = Instant::now();
         let (persisted, encoded_lens) = if let Some(writer) = &self.writer {
-            let result = writer.submit_batch(msgs)?;
+            let (result, lens) = writer.submit_batch(msgs)?;
             if self.sync_flush() {
                 writer.sync()?;
             }
-            (result, None)
+            (result, Some(lens))
         } else {
             let shard = msgs[0].queue_id.rem_euclid(self.shards as i32) as usize;
             let mut out = Vec::with_capacity(msgs.len());
@@ -3349,11 +3360,12 @@ mod tests {
         assert_eq!(first.len(), 2);
         assert_eq!(second.len(), 1);
         assert!(
-            first[0].as_ref().unwrap().physical_offset < first[1].as_ref().unwrap().physical_offset
+            first[0].as_ref().unwrap().0.physical_offset
+                < first[1].as_ref().unwrap().0.physical_offset
         );
         assert!(
-            first[1].as_ref().unwrap().physical_offset
-                < second[0].as_ref().unwrap().physical_offset
+            first[1].as_ref().unwrap().0.physical_offset
+                < second[0].as_ref().unwrap().0.physical_offset
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
