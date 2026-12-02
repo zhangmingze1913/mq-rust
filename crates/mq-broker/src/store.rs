@@ -75,6 +75,16 @@ static MSG_INDEX_QUERY_US: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 static WRITER_ENCODE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static WRITER_WRITE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static INDEX_LOG_PENDING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WRITER_SEND_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WRITER_RECV_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn writer_wait_stats() -> (u64, u64) {
+    use std::sync::atomic::Ordering;
+    (
+        WRITER_SEND_US.load(Ordering::Relaxed),
+        WRITER_RECV_US.load(Ordering::Relaxed),
+    )
+}
 
 pub fn index_log_pending() -> u64 {
     INDEX_LOG_PENDING.load(std::sync::atomic::Ordering::Relaxed)
@@ -251,12 +261,22 @@ impl CommitWriter {
 
     fn submit_batch(&self, msgs: Vec<StoredMessage>) -> Result<(Vec<StoredMessage>, Vec<usize>)> {
         let (reply, rx) = mpsc::sync_channel(0);
+        let send_started = Instant::now();
         self.tx
             .send(WriteCmd::Batch { msgs, reply })
             .map_err(|_| MqError::Store("commit writer stopped".into()))?;
+        WRITER_SEND_US.fetch_add(
+            send_started.elapsed().as_micros() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        let recv_started = Instant::now();
         let results = rx
             .recv()
             .map_err(|_| MqError::Store("commit writer batch reply lost".into()))?;
+        WRITER_RECV_US.fetch_add(
+            recv_started.elapsed().as_micros() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let mut out = Vec::with_capacity(results.len());
         let mut lens = Vec::with_capacity(results.len());
         for result in results {
