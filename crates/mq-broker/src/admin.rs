@@ -438,6 +438,7 @@ async fn handle(
         let leader = raft.get().and_then(|raft| raft.leader());
         let initialized = members.as_ref().is_some_and(|members| !members.is_empty());
         let (apply_batches, apply_messages, apply_micros) = crate::server::raft_apply_stats();
+        let (persist_us, register_us, dedup_us, cq_us) = crate::store::apply_phase_stats();
         (
             "200 OK",
             serde_json::json!({
@@ -448,6 +449,10 @@ async fn handle(
                 "apply_batches": apply_batches,
                 "apply_messages": apply_messages,
                 "apply_micros": apply_micros,
+                "persist_us": persist_us,
+                "register_us": register_us,
+                "dedup_us": dedup_us,
+                "cq_us": cq_us,
             })
             .to_string(),
         )

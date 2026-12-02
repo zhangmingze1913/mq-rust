@@ -59,6 +59,29 @@ struct OffsetKey {
 type DedupMap = HashMap<(String, String), (i32, i64)>;
 type DedupGroups = HashMap<usize, Vec<((String, String), (i32, i64))>>;
 
+static APPLY_PERSIST_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static APPLY_REGISTER_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static APPLY_DEDUP_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static APPLY_CQ_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn apply_phase_stats() -> (u64, u64, u64, u64) {
+    use std::sync::atomic::Ordering;
+    (
+        APPLY_PERSIST_US.load(Ordering::Relaxed),
+        APPLY_REGISTER_US.load(Ordering::Relaxed),
+        APPLY_DEDUP_US.load(Ordering::Relaxed),
+        APPLY_CQ_US.load(Ordering::Relaxed),
+    )
+}
+
+fn record_apply_phases(persist: u64, register: u64, dedup: u64, cq: u64) {
+    use std::sync::atomic::Ordering;
+    APPLY_PERSIST_US.fetch_add(persist, Ordering::Relaxed);
+    APPLY_REGISTER_US.fetch_add(register, Ordering::Relaxed);
+    APPLY_DEDUP_US.fetch_add(dedup, Ordering::Relaxed);
+    APPLY_CQ_US.fetch_add(cq, Ordering::Relaxed);
+}
+
 #[derive(Clone, Debug)]
 struct HalfEntry {
     msg: StoredMessage,
@@ -1093,6 +1116,7 @@ impl BrokerStore {
         if msgs.is_empty() {
             return Ok(Vec::new());
         }
+        let started = Instant::now();
         let (persisted, encoded_lens) = if let Some(writer) = &self.writer {
             let result = writer.submit_batch(msgs)?;
             if self.sync_flush() {
@@ -1118,6 +1142,8 @@ impl BrokerStore {
             }
             (out, Some(lens))
         };
+        let persist_us = started.elapsed().as_micros() as u64;
+        let register_started = Instant::now();
         let mut out = Vec::with_capacity(persisted.len());
         let mut topic_cache: HashMap<String, Arc<RwLock<TopicState>>> = HashMap::new();
         for (index, msg) in persisted.into_iter().enumerate() {
@@ -1161,6 +1187,8 @@ impl BrokerStore {
                 false,
             )?);
         }
+        let register_us = register_started.elapsed().as_micros() as u64;
+        let dedup_started = Instant::now();
         let mut dedup_groups: DedupGroups = HashMap::new();
         for msg in &out {
             dedup_groups
@@ -1177,7 +1205,11 @@ impl BrokerStore {
                 dedup.insert(key, value);
             }
         }
+        let dedup_us = dedup_started.elapsed().as_micros() as u64;
+        let cq_started = Instant::now();
         self.append_cq_batch(&out, encoded_lens.as_ref());
+        let cq_us = cq_started.elapsed().as_micros() as u64;
+        record_apply_phases(persist_us, register_us, dedup_us, cq_us);
         Ok(out)
     }
 
