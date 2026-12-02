@@ -62,3 +62,5 @@ See `DYNAMIC-SCALE.md` for prerequisites and caveats.
 - PVC cleanup after scale-down is manual.
 - Namesrv route refresh after scale is not automated.
 - No NetworkPolicy/HPA/PDB examples yet.
+- Deleting `mq-rust-broker-0` in kind left it at 1000 messages while the
+  other replicas had 1280 (R498, raft catch-up/term issue, unresolved).
