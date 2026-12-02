@@ -47,6 +47,8 @@ See `DYNAMIC-SCALE.md` for prerequisites and caveats.
 ## Validation
 
 - YAML parses: `python -c "import yaml; list(yaml.safe_load_all(open('...')))"`
+- Schema validation: `scripts/check-k8s-manifests.ps1` (or `.sh`) with
+  [kubeconform](https://github.com/yannh/kubeconform); 33 resources valid.
 - Scale script logic: `sh scripts/test-k8s-scale.sh` (mocked kubectl)
 - No live cluster is used in this repository's CI.
 
