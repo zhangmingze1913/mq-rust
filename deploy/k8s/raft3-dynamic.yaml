@@ -126,7 +126,7 @@ spec:
             - -c
             - |
               ID=$(( ${HOSTNAME##*-} + 1 ))
-              PEERS="1@mq-rust-broker-0.mq-rust-broker:19301,2@mq-rust-broker-1.mq-rust-broker:19301,3@mq-rust-broker-2.mq-rust-broker:19301,4@mq-rust-broker-3.mq-rust-broker:19301"
+              PEERS="1@mq-rust-broker-0.mq-rust-broker:19301,2@mq-rust-broker-1.mq-rust-broker:19301,3@mq-rust-broker-2.mq-rust-broker:19301"
               exec /usr/local/bin/mq-broker \
                 --listen 0.0.0.0:10921 \
                 --namesrv mq-rust-namesrv:9877 \
