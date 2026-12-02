@@ -72,6 +72,22 @@ static INDEX_LOG_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 static INDEX_FILE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static MSG_INDEX_QUERIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static MSG_INDEX_QUERY_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WRITER_ENCODE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WRITER_WRITE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn writer_phase_stats() -> (u64, u64) {
+    use std::sync::atomic::Ordering;
+    (
+        WRITER_ENCODE_US.load(Ordering::Relaxed),
+        WRITER_WRITE_US.load(Ordering::Relaxed),
+    )
+}
+
+fn record_writer_phases(encode: u64, write: u64) {
+    use std::sync::atomic::Ordering;
+    WRITER_ENCODE_US.fetch_add(encode, Ordering::Relaxed);
+    WRITER_WRITE_US.fetch_add(write, Ordering::Relaxed);
+}
 
 pub fn msg_index_query_stats() -> (u64, u64) {
     use std::sync::atomic::Ordering;
@@ -378,9 +394,14 @@ fn append_msgs_batch(
     log: &mut CommitLog,
     msgs: Vec<StoredMessage>,
 ) -> Vec<Result<(StoredMessage, usize)>> {
+    let encode_started = Instant::now();
     let payloads: Vec<Vec<u8>> = msgs.iter().map(|msg| msg.encode()).collect();
+    let encode_us = encode_started.elapsed().as_micros() as u64;
     let lens: Vec<usize> = payloads.iter().map(|payload| payload.len()).collect();
-    match log.append_batch(&payloads) {
+    let write_started = Instant::now();
+    let appended = log.append_batch(&payloads);
+    record_writer_phases(encode_us, write_started.elapsed().as_micros() as u64);
+    match appended {
         Ok(offsets) => msgs
             .into_iter()
             .zip(offsets)
