@@ -576,7 +576,8 @@ fn encode_rpc<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
         return serde_json::to_vec(value).map_err(|e| e.to_string());
     }
     let body = bincode::serialize(value).map_err(|e| e.to_string())?;
-    if body.len() >= RPC_COMPRESS_MIN {
+    let compression_enabled = std::env::var("MQ_RAFT_RPC_LZ4").as_deref() == Ok("1");
+    if compression_enabled && body.len() >= RPC_COMPRESS_MIN {
         let compressed = lz4_flex::compress_prepend_size(&body);
         if compressed.len() < body.len() {
             let mut out = Vec::with_capacity(compressed.len() + 4);
@@ -1087,8 +1088,10 @@ mod tests {
 
     #[test]
     fn rpc_compression_roundtrip() {
+        std::env::set_var("MQ_RAFT_RPC_LZ4", "1");
         let value = vec![7u8; 20_000];
         let bytes = encode_rpc(&value).unwrap();
+        std::env::remove_var("MQ_RAFT_RPC_LZ4");
         assert!(bytes.starts_with(RPC_MAGIC_LZ4));
         assert!(bytes.len() < 20_000);
         let decoded: Vec<u8> = decode_rpc(&bytes).unwrap();
