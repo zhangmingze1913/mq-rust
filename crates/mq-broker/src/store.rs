@@ -1524,11 +1524,11 @@ impl BrokerStore {
                 .or_default()
                 .push((index, entry));
         }
+        let mut map = self.cq.write().unwrap();
         for ((topic, queue_id), entries) in groups {
             let Some(path) = self.cq_path(&topic, queue_id) else {
                 continue;
             };
-            let mut map = self.cq.write().unwrap();
             if let std::collections::hash_map::Entry::Vacant(entry) =
                 map.entry((topic.clone(), queue_id))
             {
