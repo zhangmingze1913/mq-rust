@@ -70,6 +70,22 @@ static INDEX_QUERY_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 static INDEX_MAPS_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static INDEX_LOG_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static INDEX_FILE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static MSG_INDEX_QUERIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static MSG_INDEX_QUERY_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn msg_index_query_stats() -> (u64, u64) {
+    use std::sync::atomic::Ordering;
+    (
+        MSG_INDEX_QUERIES.load(Ordering::Relaxed),
+        MSG_INDEX_QUERY_US.load(Ordering::Relaxed),
+    )
+}
+
+fn record_msg_index_query(micros: u64) {
+    use std::sync::atomic::Ordering;
+    MSG_INDEX_QUERIES.fetch_add(1, Ordering::Relaxed);
+    MSG_INDEX_QUERY_US.fetch_add(micros, Ordering::Relaxed);
+}
 
 pub fn index_breakdown_stats() -> (u64, u64, u64) {
     use std::sync::atomic::Ordering;
@@ -1547,8 +1563,10 @@ impl BrokerStore {
     }
 
     pub fn message_by_id(&self, msg_id: &str) -> Option<StoredMessage> {
+        let started = Instant::now();
         let (topic, queue_id, queue_offset) =
             self.msg_index.read().unwrap().get(msg_id).cloned()?;
+        record_msg_index_query(started.elapsed().as_micros() as u64);
         let topic = self.topics.read().unwrap().get(&topic).cloned()?;
         let topic = topic.read().unwrap();
         let queue = topic.queues.get(queue_id as usize)?;
