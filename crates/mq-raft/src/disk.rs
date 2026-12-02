@@ -88,6 +88,7 @@ pub struct DiskLogStore {
     state: Arc<Mutex<DiskState>>,
     path: Arc<PathBuf>,
     write_lock: Arc<Mutex<()>>,
+    _lock: Arc<std::fs::File>,
 }
 
 impl DiskLogStore {
@@ -96,6 +97,24 @@ impl DiskLogStore {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        let lock_path = path.with_file_name(format!(
+            "{}.lock",
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("raft.log")
+        ));
+        let lock_file = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)?;
+        fs2::FileExt::try_lock_exclusive(&lock_file).map_err(|err| {
+            std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                format!("raft log is already open: {} ({err})", lock_path.display()),
+            )
+        })?;
         let mut state = DiskState::default();
         if let Ok(bytes) = std::fs::read(&path) {
             if bytes.first() == Some(&b'{') {
@@ -143,6 +162,7 @@ impl DiskLogStore {
             state: Arc::new(Mutex::new(state)),
             path: Arc::new(path),
             write_lock: Arc::new(Mutex::new(())),
+            _lock: Arc::new(lock_file),
         })
     }
 
