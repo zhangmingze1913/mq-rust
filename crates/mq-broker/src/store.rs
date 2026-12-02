@@ -202,6 +202,10 @@ fn run_commit_writer(mut log: CommitLog, rx: Receiver<WriteCmd>) {
                 }
             }
             Ok(WriteCmd::Batch { msgs, reply }) => {
+                if !commit_coalesce_enabled() {
+                    let _ = reply.send(append_msgs_batch(&mut log, msgs));
+                    continue;
+                }
                 let mut batches = vec![(msgs, reply)];
                 let mut pending = None;
                 while batches.len() < 64 {
@@ -228,6 +232,11 @@ fn run_commit_writer(mut log: CommitLog, rx: Receiver<WriteCmd>) {
             Err(_) => break,
         }
     }
+}
+
+fn commit_coalesce_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("MQ_COMMIT_COALESCE").as_deref() != Ok("0"))
 }
 
 fn handle_write_cmd(log: &mut CommitLog, cmd: WriteCmd) {
