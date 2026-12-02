@@ -22,11 +22,17 @@ export NS=mq-rust
 
 out=$(sh "$ROOT/deploy/k8s/scale-raft.sh" add 4 2>&1)
 echo "$out" | grep -q '"added":4' || { echo "add failed: $out" >&2; exit 1; }
+grep -q 'scale statefulset mq-rust-broker --replicas=4' "$MOCK_LOG" || {
+    echo "scale up request missing" >&2; exit 1;
+}
 grep -q '/raft/add?node=4' "$MOCK_LOG" || { echo "add request missing" >&2; exit 1; }
 
 : > "$MOCK_LOG"
 out=$(sh "$ROOT/deploy/k8s/scale-raft.sh" remove 3 2>&1)
 echo "$out" | grep -q '"removed":4' || { echo "remove failed: $out" >&2; exit 1; }
+grep -q 'scale statefulset mq-rust-broker --replicas=3' "$MOCK_LOG" || {
+    echo "scale down request missing" >&2; exit 1;
+}
 grep -q '/raft/remove?node=4' "$MOCK_LOG" || { echo "remove request missing" >&2; exit 1; }
 
 echo "scale-raft mock: OK"
