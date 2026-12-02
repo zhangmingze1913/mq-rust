@@ -1320,6 +1320,73 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn fourth_node_is_added_and_removed() {
+        let mut ports = Vec::new();
+        for _ in 0..4 {
+            ports.push(free_port().await);
+        }
+        let peers: Vec<(u64, String)> = ports
+            .iter()
+            .enumerate()
+            .map(|(i, p)| ((i + 1) as u64, format!("127.0.0.1:{p}")))
+            .collect();
+        let base = std::env::temp_dir().join(format!(
+            "mq-rust-raft-add-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut nodes = Vec::new();
+        for (i, port) in ports.iter().enumerate() {
+            let id = (i + 1) as u64;
+            let applier: Applier = std::sync::Arc::new(|_| {});
+            let log = base.join(format!("{id}.log"));
+            nodes.push(
+                MessageRaft::start_persistent(
+                    id,
+                    &format!("127.0.0.1:{port}"),
+                    peers.clone(),
+                    applier,
+                    id == 1,
+                    log,
+                )
+                .await
+                .unwrap(),
+            );
+        }
+        let mut leader = None;
+        for _ in 0..100 {
+            for node in &nodes {
+                if let Some(id) = node.wait_leader(Duration::from_millis(50)).await {
+                    leader = Some(id);
+                    break;
+                }
+            }
+            if leader.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let leader_id = leader.expect("leader elected");
+        let leader = nodes.iter().find(|node| node.is_leader()).unwrap();
+        let addr4 = peers[3].1.clone();
+        leader.add_node(4, addr4).await.unwrap();
+        assert!(
+            leader.members().contains(&4),
+            "fourth node is a voter, leader={leader_id}"
+        );
+        leader.remove_node(4).await.unwrap();
+        assert!(
+            !leader.members().contains(&4),
+            "fourth node removed after shrink"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn three_nodes_replicate_message_log() {
         let mut ports = Vec::new();
         for _ in 0..3 {
