@@ -588,6 +588,38 @@ async fn handle(
                 ),
             }
         }
+    } else if path.starts_with("/raft/remove") {
+        if method != "POST" {
+            (
+                "405 Method Not Allowed",
+                "{\"error\":\"POST required\"}".to_string(),
+            )
+        } else {
+            let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+            let node = query
+                .split('&')
+                .find_map(|part| part.strip_prefix("node="))
+                .and_then(|value| value.parse::<u64>().ok());
+            match (node, raft.get()) {
+                (Some(node), Some(raft)) => {
+                    if !raft.is_leader() {
+                        ("409 Conflict", "{\"error\":\"not leader\"}".to_string())
+                    } else {
+                        match raft.remove_node(node).await {
+                            Ok(()) => ("200 OK", serde_json::json!({"removed": node}).to_string()),
+                            Err(err) => (
+                                "500 Internal Server Error",
+                                serde_json::json!({"error": err}).to_string(),
+                            ),
+                        }
+                    }
+                }
+                _ => (
+                    "400 Bad Request",
+                    "{\"error\":\"node required\"}".to_string(),
+                ),
+            }
+        }
     } else if path == "/snapshot" {
         if method != "POST" {
             (

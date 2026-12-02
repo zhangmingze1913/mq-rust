@@ -1000,6 +1000,17 @@ impl MessageRaft {
         Ok(())
     }
 
+    pub async fn remove_node(&self, node_id: u64) -> Result<(), String> {
+        let mut remove = std::collections::BTreeSet::new();
+        remove.insert(node_id);
+        self.raft
+            .change_membership(openraft::ChangeMembers::RemoveNodes(remove), false)
+            .await
+            .map_err(|e| e.to_string())?;
+        self.peers.write().unwrap().remove(&node_id);
+        Ok(())
+    }
+
     pub async fn wait_leader(&self, timeout: Duration) -> Option<u64> {
         let deadline = tokio::time::Instant::now() + timeout;
         while tokio::time::Instant::now() < deadline {
