@@ -440,6 +440,7 @@ async fn handle(
         let (apply_batches, apply_messages, apply_micros) = crate::server::raft_apply_stats();
         let (persist_us, register_us, dedup_us, index_us, cq_us, phase_batches) =
             crate::store::apply_phase_stats();
+        let (index_queries, index_query_us) = crate::store::index_query_stats();
         (
             "200 OK",
             serde_json::json!({
@@ -456,6 +457,8 @@ async fn handle(
                 "index_us": index_us,
                 "cq_us": cq_us,
                 "phase_batches": phase_batches,
+                "index_queries": index_queries,
+                "index_query_us": index_query_us,
             })
             .to_string(),
         )

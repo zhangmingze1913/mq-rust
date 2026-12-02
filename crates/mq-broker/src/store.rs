@@ -65,6 +65,22 @@ static APPLY_DEDUP_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 static APPLY_INDEX_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static APPLY_CQ_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static APPLY_PHASE_BATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static INDEX_QUERIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static INDEX_QUERY_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn index_query_stats() -> (u64, u64) {
+    use std::sync::atomic::Ordering;
+    (
+        INDEX_QUERIES.load(Ordering::Relaxed),
+        INDEX_QUERY_US.load(Ordering::Relaxed),
+    )
+}
+
+fn record_index_query(micros: u64) {
+    use std::sync::atomic::Ordering;
+    INDEX_QUERIES.fetch_add(1, Ordering::Relaxed);
+    INDEX_QUERY_US.fetch_add(micros, Ordering::Relaxed);
+}
 
 pub fn apply_phase_stats() -> (u64, u64, u64, u64, u64, u64) {
     use std::sync::atomic::Ordering;
@@ -1519,7 +1535,12 @@ impl BrokerStore {
         let Some(index) = &self.index_file else {
             return Ok(Vec::new());
         };
-        let hits = index.lock().unwrap().get(&format!("{topic}#{key}"), max)?;
+        let hits = {
+            let started = Instant::now();
+            let hits = index.lock().unwrap().get(&format!("{topic}#{key}"), max)?;
+            record_index_query(started.elapsed().as_micros() as u64);
+            hits
+        };
         let mut out = Vec::new();
         for hit in hits {
             let Some(msg) = self.message_by_physical(hit.phy_offset) else {
@@ -1541,7 +1562,12 @@ impl BrokerStore {
         let Some(index) = &self.index_file else {
             return Ok(Vec::new());
         };
-        let hits = index.lock().unwrap().query_by_time(from_ms, to_ms, max)?;
+        let hits = {
+            let started = Instant::now();
+            let hits = index.lock().unwrap().query_by_time(from_ms, to_ms, max)?;
+            record_index_query(started.elapsed().as_micros() as u64);
+            hits
+        };
         Ok(hits
             .into_iter()
             .filter_map(|hit| self.message_by_physical(hit.phy_offset))
