@@ -977,6 +977,10 @@ impl MessageRaft {
         self.raft.is_leader()
     }
 
+    pub fn leader(&self) -> Option<u64> {
+        self.raft.metrics().borrow_watched().current_leader
+    }
+
     pub fn members(&self) -> Vec<u64> {
         let metrics = self.raft.metrics().borrow_watched().clone();
         let mut members: Vec<u64> = metrics.membership_config.membership().voter_ids().collect();

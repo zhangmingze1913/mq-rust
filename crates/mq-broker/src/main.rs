@@ -593,7 +593,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let batch_target = std::sync::Arc::clone(&store);
             let store_port = listen.port();
             let marker = std::path::Path::new(&args.store_root).join(".raft-initialized");
-            let initialize = !marker.exists();
+            let initialize = !marker.exists() && args.raft_id == 1;
             let batch_applier: mq_raft::BatchApplier = std::sync::Arc::new(move |cmds| {
                 let msgs: Vec<_> = cmds
                     .into_iter()
