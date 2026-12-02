@@ -981,6 +981,18 @@ impl MessageRaft {
         self.raft.metrics().borrow_watched().current_leader
     }
 
+    pub fn last_applied(&self) -> Option<u64> {
+        self.raft
+            .metrics()
+            .borrow_watched()
+            .last_applied
+            .map(|id| id.index())
+    }
+
+    pub fn last_log_index(&self) -> Option<u64> {
+        self.raft.metrics().borrow_watched().last_log_index
+    }
+
     pub fn members(&self) -> Vec<u64> {
         let metrics = self.raft.metrics().borrow_watched().clone();
         let mut members: Vec<u64> = metrics.membership_config.membership().voter_ids().collect();
@@ -1005,11 +1017,18 @@ impl MessageRaft {
         let mut voters: std::collections::BTreeSet<u64> =
             self.peers.read().unwrap().keys().copied().collect();
         voters.insert(node_id);
-        self.raft
-            .change_membership(voters, false)
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(())
+        let mut last = None;
+        for _ in 0..100 {
+            match self.raft.change_membership(voters.clone(), false).await {
+                Ok(_) => return Ok(()),
+                Err(err) if err.to_string().contains("membership change is blocked") => {
+                    last = Some(err.to_string());
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                Err(err) => return Err(err.to_string()),
+            }
+        }
+        Err(last.unwrap_or_else(|| "membership change timed out".into()))
     }
 
     pub async fn remove_node(&self, node_id: u64) -> Result<(), String> {
@@ -1019,12 +1038,28 @@ impl MessageRaft {
                 voters.insert(id);
             }
         }
-        self.raft
-            .change_membership(openraft::ChangeMembers::ReplaceAllVoters(voters), false)
-            .await
-            .map_err(|e| e.to_string())?;
-        self.peers.write().unwrap().remove(&node_id);
-        Ok(())
+        let mut last = None;
+        for _ in 0..100 {
+            match self
+                .raft
+                .change_membership(
+                    openraft::ChangeMembers::ReplaceAllVoters(voters.clone()),
+                    false,
+                )
+                .await
+            {
+                Ok(_) => {
+                    self.peers.write().unwrap().remove(&node_id);
+                    return Ok(());
+                }
+                Err(err) if err.to_string().contains("membership change is blocked") => {
+                    last = Some(err.to_string());
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                Err(err) => return Err(err.to_string()),
+            }
+        }
+        Err(last.unwrap_or_else(|| "membership change timed out".into()))
     }
 
     pub async fn wait_leader(&self, timeout: Duration) -> Option<u64> {

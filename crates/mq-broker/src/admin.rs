@@ -436,6 +436,8 @@ async fn handle(
         };
         let members = raft.get().map(|raft| raft.members());
         let leader = raft.get().and_then(|raft| raft.leader());
+        let last_applied = raft.get().and_then(|raft| raft.last_applied());
+        let last_log_index = raft.get().and_then(|raft| raft.last_log_index());
         let initialized = members.as_ref().is_some_and(|members| !members.is_empty());
         let (apply_batches, apply_messages, apply_micros) = crate::server::raft_apply_stats();
         let (apply_max_us, apply_slow, leader_changes) = crate::server::raft_health_stats();
@@ -454,6 +456,8 @@ async fn handle(
                 "messages": messages,
                 "members": members,
                 "leader": leader,
+                "last_applied": last_applied,
+                "last_log_index": last_log_index,
                 "apply_batches": apply_batches,
                 "apply_messages": apply_messages,
                 "apply_micros": apply_micros,
