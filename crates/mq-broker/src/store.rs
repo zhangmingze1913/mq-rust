@@ -1185,6 +1185,7 @@ impl BrokerStore {
                 true,
                 topic_lock,
                 false,
+                false,
             )?);
         }
         let register_us = register_started.elapsed().as_micros() as u64;
@@ -1206,6 +1207,38 @@ impl BrokerStore {
             }
         }
         let dedup_us = dedup_started.elapsed().as_micros() as u64;
+        {
+            let mut msg_index = self.msg_index.write().unwrap();
+            let mut physical_index = self.physical_index.write().unwrap();
+            for msg in &out {
+                msg_index.insert(
+                    msg.msg_id.clone(),
+                    (msg.topic.clone(), msg.queue_id, msg.queue_offset),
+                );
+                physical_index.insert(
+                    msg.physical_offset,
+                    (msg.topic.clone(), msg.queue_id, msg.queue_offset),
+                );
+            }
+        }
+        if let Some(log) = &self.index_log {
+            let payloads: Vec<Vec<u8>> = out
+                .iter()
+                .filter_map(|msg| {
+                    serde_json::to_vec(&(
+                        msg.msg_id.clone(),
+                        msg.topic.clone(),
+                        msg.queue_id,
+                        msg.queue_offset,
+                    ))
+                    .ok()
+                })
+                .collect();
+            if !payloads.is_empty() {
+                let mut log = log.lock().unwrap();
+                let _ = log.append_batch(&payloads);
+            }
+        }
         let cq_started = Instant::now();
         self.append_cq_batch(&out, encoded_lens.as_ref());
         let cq_us = cq_started.elapsed().as_micros() as u64;
@@ -1269,6 +1302,7 @@ impl BrokerStore {
             false,
             None,
             true,
+            true,
         )
     }
 
@@ -1282,6 +1316,7 @@ impl BrokerStore {
         defer_cq: bool,
         cached_topic: Option<Arc<RwLock<TopicState>>>,
         record_dedup: bool,
+        record_indexes: bool,
     ) -> Result<StoredMessage> {
         let shard = dedup_shard(&msg.topic, &msg.msg_id);
         let topic_lock = cached_topic.unwrap_or_else(|| {
@@ -1331,14 +1366,16 @@ impl BrokerStore {
                 (msg.queue_id, msg.queue_offset),
             );
         }
-        self.msg_index.write().unwrap().insert(
-            msg.msg_id.clone(),
-            (msg.topic.clone(), msg.queue_id, msg.queue_offset),
-        );
-        self.physical_index.write().unwrap().insert(
-            msg.physical_offset,
-            (msg.topic.clone(), msg.queue_id, msg.queue_offset),
-        );
+        if record_indexes {
+            self.msg_index.write().unwrap().insert(
+                msg.msg_id.clone(),
+                (msg.topic.clone(), msg.queue_id, msg.queue_offset),
+            );
+            self.physical_index.write().unwrap().insert(
+                msg.physical_offset,
+                (msg.topic.clone(), msg.queue_id, msg.queue_offset),
+            );
+        }
         if persist && !msg.topic.starts_with('%') && !msg.topic.starts_with("RMQ_SYS_") {
             if let Some(index) = &self.index_file {
                 let timestamp = if msg.born_timestamp > 0 {
@@ -1359,15 +1396,17 @@ impl BrokerStore {
                 }
             }
         }
-        if let Some(log) = &self.index_log {
-            if let Ok(payload) = serde_json::to_vec(&(
-                msg.msg_id.clone(),
-                msg.topic.clone(),
-                msg.queue_id,
-                msg.queue_offset,
-            )) {
-                let mut log = log.lock().unwrap();
-                let _ = log.append(&payload);
+        if record_indexes {
+            if let Some(log) = &self.index_log {
+                if let Ok(payload) = serde_json::to_vec(&(
+                    msg.msg_id.clone(),
+                    msg.topic.clone(),
+                    msg.queue_id,
+                    msg.queue_offset,
+                )) {
+                    let mut log = log.lock().unwrap();
+                    let _ = log.append(&payload);
+                }
             }
         }
         let ack_events_before = self.replica_ack_events.load(Ordering::Relaxed);
