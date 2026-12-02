@@ -51,6 +51,9 @@ See `DYNAMIC-SCALE.md` for prerequisites and caveats.
   [kubeconform](https://github.com/yannh/kubeconform); 33 resources valid.
 - Real scale test: kind v1.30.0 single node, 3→4→3 via `scale-raft.sh`
   (anti-affinity removed for the single-node test).
+- In-cluster smoke: `kubectl run full-link --image=mq-rust-test:latest ...`
+  produced `sent=512 failed=832 received=1280` in 20s (single node, not a
+  performance result).
 - Scale script logic: `sh scripts/test-k8s-scale.sh` (mocked kubectl)
 - No live cluster is used in this repository's CI.
 
