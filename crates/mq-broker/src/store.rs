@@ -57,6 +57,7 @@ struct OffsetKey {
 }
 
 type DedupMap = HashMap<(String, String), (i32, i64)>;
+type DedupGroups = HashMap<usize, Vec<((String, String), (i32, i64))>>;
 
 #[derive(Clone, Debug)]
 struct HalfEntry {
@@ -1141,7 +1142,31 @@ impl BrokerStore {
                 topic_cache.insert(msg.topic.clone(), Arc::clone(&topic));
                 Some(topic)
             };
-            out.push(self.register_message(msg, Some(physical), true, len, true, topic_lock)?);
+            out.push(self.register_message(
+                msg,
+                Some(physical),
+                true,
+                len,
+                true,
+                topic_lock,
+                false,
+            )?);
+        }
+        let mut dedup_groups: DedupGroups = HashMap::new();
+        for msg in &out {
+            dedup_groups
+                .entry(dedup_shard(&msg.topic, &msg.msg_id))
+                .or_default()
+                .push((
+                    (msg.topic.clone(), msg.msg_id.clone()),
+                    (msg.queue_id, msg.queue_offset),
+                ));
+        }
+        for (shard, entries) in dedup_groups {
+            let mut dedup = self.dedup[shard].lock().unwrap();
+            for (key, value) in entries {
+                dedup.insert(key, value);
+            }
         }
         self.append_cq_batch(&out, encoded_lens.as_ref());
         Ok(out)
@@ -1195,9 +1220,18 @@ impl BrokerStore {
                 }
             }
         }
-        self.register_message(msg, persisted_offset, persist, encoded_len, false, None)
+        self.register_message(
+            msg,
+            persisted_offset,
+            persist,
+            encoded_len,
+            false,
+            None,
+            true,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn register_message(
         &self,
         mut msg: StoredMessage,
@@ -1206,6 +1240,7 @@ impl BrokerStore {
         encoded_len: usize,
         defer_cq: bool,
         cached_topic: Option<Arc<RwLock<TopicState>>>,
+        record_dedup: bool,
     ) -> Result<StoredMessage> {
         let shard = dedup_shard(&msg.topic, &msg.msg_id);
         let topic_lock = cached_topic.unwrap_or_else(|| {
@@ -1249,10 +1284,12 @@ impl BrokerStore {
         }
         drop(queue);
         drop(topic);
-        self.dedup[shard].lock().unwrap().insert(
-            (msg.topic.clone(), msg.msg_id.clone()),
-            (msg.queue_id, msg.queue_offset),
-        );
+        if record_dedup {
+            self.dedup[shard].lock().unwrap().insert(
+                (msg.topic.clone(), msg.msg_id.clone()),
+                (msg.queue_id, msg.queue_offset),
+            );
+        }
         self.msg_index.write().unwrap().insert(
             msg.msg_id.clone(),
             (msg.topic.clone(), msg.queue_id, msg.queue_offset),
