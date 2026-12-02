@@ -201,7 +201,22 @@ fn run_commit_writer(mut log: CommitLog, rx: Receiver<WriteCmd>) {
                 }
             }
             Ok(WriteCmd::Batch { msgs, reply }) => {
-                let _ = reply.send(append_msgs_batch(&mut log, msgs));
+                let mut batches = vec![(msgs, reply)];
+                let mut pending = None;
+                while batches.len() < 64 {
+                    match rx.try_recv() {
+                        Ok(WriteCmd::Batch { msgs, reply }) => batches.push((msgs, reply)),
+                        Ok(other) => {
+                            pending = Some(other);
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                append_batches(&mut log, batches);
+                if let Some(cmd) = pending {
+                    handle_write_cmd(&mut log, cmd);
+                }
             }
             Ok(WriteCmd::Sync(reply)) => {
                 let _ = reply.send(log.sync());
@@ -211,6 +226,55 @@ fn run_commit_writer(mut log: CommitLog, rx: Receiver<WriteCmd>) {
             }
             Err(_) => break,
         }
+    }
+}
+
+fn handle_write_cmd(log: &mut CommitLog, cmd: WriteCmd) {
+    match cmd {
+        WriteCmd::Job(job) => {
+            let mut msg = job.msg;
+            msg.physical_offset = log.len() as i64;
+            let payload = msg.encode();
+            match log.append(&payload) {
+                Ok(offset) => {
+                    msg.physical_offset = offset.physical_offset as i64;
+                    let _ = job.reply.send(Ok(msg));
+                }
+                Err(err) => {
+                    let _ = job
+                        .reply
+                        .send(Err(MqError::Store(format!("append batch: {err}"))));
+                }
+            }
+        }
+        WriteCmd::Batch { msgs, reply } => {
+            let _ = reply.send(append_msgs_batch(log, msgs));
+        }
+        WriteCmd::Sync(reply) => {
+            let _ = reply.send(log.sync());
+        }
+        WriteCmd::Rebuild { msgs, reply } => {
+            let _ = reply.send(rebuild_log(log, msgs));
+        }
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn append_batches(
+    log: &mut CommitLog,
+    batches: Vec<(Vec<StoredMessage>, SyncSender<Vec<Result<StoredMessage>>>)>,
+) {
+    let lengths: Vec<usize> = batches.iter().map(|(msgs, _)| msgs.len()).collect();
+    let replies: Vec<SyncSender<Vec<Result<StoredMessage>>>> =
+        batches.iter().map(|(_, reply)| reply.clone()).collect();
+    let mut all = Vec::with_capacity(lengths.iter().sum());
+    for (msgs, _) in batches {
+        all.extend(msgs);
+    }
+    let mut results = append_msgs_batch(log, all).into_iter();
+    for (reply, len) in replies.into_iter().zip(lengths) {
+        let chunk: Vec<Result<StoredMessage>> = results.by_ref().take(len).collect();
+        let _ = reply.send(chunk);
     }
 }
 
@@ -3134,6 +3198,38 @@ mod tests {
         assert_eq!(expired, vec![tx_id]);
         let (msgs, _, _) = store.read("orders", 0, 0, 10).unwrap();
         assert!(msgs.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn coalesced_batches_return_per_batch_results() {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-coalesce-{}-{}",
+            std::process::id(),
+            mq_common::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("commitlog");
+        let mut log = CommitLog::open_with_segment(&path, 64 * 1024).unwrap();
+        let (tx1, rx1) = std::sync::mpsc::sync_channel(1);
+        let (tx2, rx2) = std::sync::mpsc::sync_channel(1);
+        let mut first = vec![sample("coalesce", 0), sample("coalesce", 0)];
+        first[0].msg_id = "C1".into();
+        first[1].msg_id = "C2".into();
+        let mut second = vec![sample("coalesce", 0)];
+        second[0].msg_id = "C3".into();
+        append_batches(&mut log, vec![(first, tx1), (second, tx2)]);
+        let first = rx1.recv().unwrap();
+        let second = rx2.recv().unwrap();
+        assert_eq!(first.len(), 2);
+        assert_eq!(second.len(), 1);
+        assert!(
+            first[0].as_ref().unwrap().physical_offset < first[1].as_ref().unwrap().physical_offset
+        );
+        assert!(
+            first[1].as_ref().unwrap().physical_offset
+                < second[0].as_ref().unwrap().physical_offset
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
