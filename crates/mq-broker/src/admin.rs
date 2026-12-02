@@ -438,6 +438,7 @@ async fn handle(
         let leader = raft.get().and_then(|raft| raft.leader());
         let initialized = members.as_ref().is_some_and(|members| !members.is_empty());
         let (apply_batches, apply_messages, apply_micros) = crate::server::raft_apply_stats();
+        let (apply_max_us, apply_slow, leader_changes) = crate::server::raft_health_stats();
         let (persist_us, register_us, dedup_us, index_us, cq_us, phase_batches) =
             crate::store::apply_phase_stats();
         let (index_queries, index_query_us) = crate::store::index_query_stats();
@@ -454,6 +455,9 @@ async fn handle(
                 "apply_batches": apply_batches,
                 "apply_messages": apply_messages,
                 "apply_micros": apply_micros,
+                "apply_max_us": apply_max_us,
+                "apply_slow": apply_slow,
+                "leader_changes": leader_changes,
                 "persist_us": persist_us,
                 "register_us": register_us,
                 "dedup_us": dedup_us,

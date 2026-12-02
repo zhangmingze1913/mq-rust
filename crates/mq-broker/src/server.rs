@@ -33,12 +33,39 @@ use tokio::sync::mpsc::UnboundedSender;
 static RAFT_APPLY_BATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static RAFT_APPLY_MESSAGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static RAFT_APPLY_MICROS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RAFT_APPLY_MAX_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RAFT_APPLY_SLOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RAFT_LEADER_CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RAFT_LEADER_CURRENT: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(u64::MAX);
 
 pub fn record_raft_apply(messages: usize, micros: u64) {
     use std::sync::atomic::Ordering;
     RAFT_APPLY_BATCHES.fetch_add(1, Ordering::Relaxed);
     RAFT_APPLY_MESSAGES.fetch_add(messages as u64, Ordering::Relaxed);
     RAFT_APPLY_MICROS.fetch_add(micros, Ordering::Relaxed);
+    RAFT_APPLY_MAX_US.fetch_max(micros, Ordering::Relaxed);
+    if micros >= 1_000_000 {
+        RAFT_APPLY_SLOW.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+pub fn record_raft_leader(leader: Option<u64>) {
+    use std::sync::atomic::Ordering;
+    let next = leader.unwrap_or(u64::MAX);
+    let previous = RAFT_LEADER_CURRENT.swap(next, Ordering::Relaxed);
+    if previous != next {
+        RAFT_LEADER_CHANGES.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+pub fn raft_health_stats() -> (u64, u64, u64) {
+    use std::sync::atomic::Ordering;
+    (
+        RAFT_APPLY_MAX_US.load(Ordering::Relaxed),
+        RAFT_APPLY_SLOW.load(Ordering::Relaxed),
+        RAFT_LEADER_CHANGES.load(Ordering::Relaxed),
+    )
 }
 
 pub fn raft_apply_stats() -> (u64, u64, u64) {

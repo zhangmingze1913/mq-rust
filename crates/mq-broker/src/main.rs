@@ -672,7 +672,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let raft = std::sync::Arc::clone(raft);
         let flag = std::sync::Arc::clone(&raft_leader);
         std::thread::spawn(move || loop {
+            let leader = raft.leader();
             flag.store(raft.is_leader(), std::sync::atomic::Ordering::Relaxed);
+            mq_broker::server::record_raft_leader(leader);
             std::thread::sleep(std::time::Duration::from_millis(200));
         });
     }
