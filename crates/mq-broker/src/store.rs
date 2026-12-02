@@ -796,6 +796,11 @@ impl BrokerStore {
                 let (tx, rx) = mpsc::sync_channel::<Vec<Vec<u8>>>(256);
                 std::thread::spawn(move || {
                     while let Ok(payloads) = rx.recv() {
+                        if let Ok(ms) = std::env::var("MQ_INDEX_LOG_DELAY_MS") {
+                            if let Ok(ms) = ms.parse::<u64>() {
+                                std::thread::sleep(std::time::Duration::from_millis(ms));
+                            }
+                        }
                         let mut log = log.lock().unwrap();
                         let _ = log.append_batch(&payloads);
                         INDEX_LOG_PENDING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
@@ -2805,6 +2810,48 @@ mod tests {
     use super::*;
     use bytes::Bytes;
 
+    static ASYNC_INDEX_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn async_index_log_queue_applies_backpressure() {
+        let _guard = ASYNC_INDEX_TEST_LOCK.lock().unwrap();
+        std::env::set_var("MQ_INDEX_LOG_DELAY_MS", "20");
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-async-bp-{}-{}",
+            std::process::id(),
+            mq_common::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = BrokerStore::open_sharded_with_group_segment_opts(
+            &dir,
+            8,
+            1,
+            false,
+            64 * 1024 * 1024,
+            true,
+            true,
+            true,
+        )
+        .unwrap();
+        for i in 0..300 {
+            let mut msg = sample("async-bp", 0);
+            msg.msg_id = format!("BP{i}");
+            store.append_batch(vec![msg]).unwrap();
+        }
+        let pending = index_log_pending();
+        assert!(pending > 0, "queue should hold entries, pending={pending}");
+        for _ in 0..200 {
+            if index_log_pending() == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(index_log_pending(), 0, "queue should drain");
+        drop(store);
+        std::env::remove_var("MQ_INDEX_LOG_DELAY_MS");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn sample(topic: &str, queue_id: i32) -> StoredMessage {
         StoredMessage {
             msg_id: "00112233445566778899AABBCCDDEEFF".into(),
@@ -3515,6 +3562,7 @@ mod tests {
 
     #[test]
     fn async_index_log_recovers_after_restart() {
+        let _guard = ASYNC_INDEX_TEST_LOCK.lock().unwrap();
         let dir = std::env::temp_dir().join(format!(
             "mq-rust-async-index-{}-{}",
             std::process::id(),
