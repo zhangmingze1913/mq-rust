@@ -461,7 +461,8 @@ pub struct BrokerStore {
     dedup: Vec<Mutex<DedupMap>>,
     retry_counts: RwLock<HashMap<String, i32>>,
     msg_index: RwLock<HashMap<String, (String, i32, i64)>>,
-    index_log: Option<Mutex<CommitLog>>,
+    index_log: Option<Arc<Mutex<CommitLog>>>,
+    index_log_tx: Option<Sender<Vec<Vec<u8>>>>,
     index_log_enabled: bool,
     index_file: Option<Mutex<IndexFile>>,
     physical_index: RwLock<HashMap<i64, (String, i32, i64)>>,
@@ -511,6 +512,7 @@ impl BrokerStore {
             retry_counts: RwLock::new(HashMap::new()),
             msg_index: RwLock::new(HashMap::new()),
             index_log: None,
+            index_log_tx: None,
             index_log_enabled: true,
             index_file: None,
             physical_index: RwLock::new(HashMap::new()),
@@ -574,6 +576,7 @@ impl BrokerStore {
             segment_bytes,
             true,
             true,
+            false,
         )
     }
 
@@ -586,6 +589,7 @@ impl BrokerStore {
         segment_bytes: u64,
         index_enabled: bool,
         index_log_enabled: bool,
+        index_log_async: bool,
     ) -> Result<Self> {
         let root = root.as_ref();
         std::fs::create_dir_all(root)?;
@@ -621,7 +625,7 @@ impl BrokerStore {
         let mut offset_log = CommitLog::open_dir(root.join("offsets"), segment_bytes)?;
         let offset_records = offset_log.scan()?;
         let (index_slots, index_entries) = index_capacity();
-        let store = Self {
+        let mut store = Self {
             topics: RwLock::new(HashMap::new()),
             offsets: RwLock::new(HashMap::new()),
             offset_log: Some(Mutex::new(offset_log)),
@@ -647,7 +651,8 @@ impl BrokerStore {
             dedup: (0..16).map(|_| Mutex::new(HashMap::new())).collect(),
             retry_counts: RwLock::new(HashMap::new()),
             msg_index: RwLock::new(HashMap::new()),
-            index_log: Some(Mutex::new(index_log)),
+            index_log: Some(Arc::new(Mutex::new(index_log))),
+            index_log_tx: None,
             index_log_enabled,
             index_file: if index_enabled {
                 Some(Mutex::new(IndexFile::open_with_capacity(
@@ -779,6 +784,18 @@ impl BrokerStore {
                 {
                     done.insert(id);
                 }
+            }
+        }
+        if index_log_async && index_log_enabled {
+            if let Some(log) = store.index_log.as_ref().map(Arc::clone) {
+                let (tx, rx) = mpsc::channel::<Vec<Vec<u8>>>();
+                std::thread::spawn(move || {
+                    while let Ok(payloads) = rx.recv() {
+                        let mut log = log.lock().unwrap();
+                        let _ = log.append_batch(&payloads);
+                    }
+                });
+                store.index_log_tx = Some(tx);
             }
         }
         Ok(store)
@@ -1342,9 +1359,8 @@ impl BrokerStore {
         }
         let maps_us = maps_started.elapsed().as_micros() as u64;
         let index_log_started = Instant::now();
-        if let Some(log) = self.index_log.as_ref().filter(|_| self.index_log_enabled) {
-            let payloads: Vec<Vec<u8>> = out
-                .iter()
+        let payloads: Vec<Vec<u8>> = if self.index_log_enabled {
+            out.iter()
                 .filter_map(|msg| {
                     serde_json::to_vec(&(
                         msg.msg_id.clone(),
@@ -1354,8 +1370,14 @@ impl BrokerStore {
                     ))
                     .ok()
                 })
-                .collect();
-            if !payloads.is_empty() {
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if !payloads.is_empty() {
+            if let Some(tx) = &self.index_log_tx {
+                let _ = tx.send(payloads);
+            } else if let Some(log) = self.index_log.as_ref() {
                 let mut log = log.lock().unwrap();
                 let _ = log.append_batch(&payloads);
             }

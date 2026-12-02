@@ -77,6 +77,9 @@ struct Args {
     /// Disable the metadata index log (message id recovery) for throughput testing.
     #[arg(long, default_value_t = false)]
     no_index_log: bool,
+    /// Write the metadata index log from a background thread.
+    #[arg(long, default_value_t = false)]
+    index_log_async: bool,
     #[arg(long)]
     fence_url: Option<String>,
     #[arg(long)]
@@ -174,6 +177,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         args.commitlog_segment_bytes,
         !args.no_index_file,
         !args.no_index_log,
+        args.index_log_async,
     )?);
     store.set_sync_flush(args.flush_disk_type.eq_ignore_ascii_case("sync"));
     let audit = Arc::new(AuditLog::open(&args.audit_path)?);
