@@ -425,6 +425,7 @@ pub struct BrokerStore {
     retry_counts: RwLock<HashMap<String, i32>>,
     msg_index: RwLock<HashMap<String, (String, i32, i64)>>,
     index_log: Option<Mutex<CommitLog>>,
+    index_log_enabled: bool,
     index_file: Option<Mutex<IndexFile>>,
     physical_index: RwLock<HashMap<i64, (String, i32, i64)>>,
     subscriptions: RwLock<HashMap<(String, String), (String, String)>>,
@@ -473,6 +474,7 @@ impl BrokerStore {
             retry_counts: RwLock::new(HashMap::new()),
             msg_index: RwLock::new(HashMap::new()),
             index_log: None,
+            index_log_enabled: true,
             index_file: None,
             physical_index: RwLock::new(HashMap::new()),
             subscriptions: RwLock::new(HashMap::new()),
@@ -534,6 +536,7 @@ impl BrokerStore {
             group_commit,
             segment_bytes,
             true,
+            true,
         )
     }
 
@@ -545,6 +548,7 @@ impl BrokerStore {
         group_commit: bool,
         segment_bytes: u64,
         index_enabled: bool,
+        index_log_enabled: bool,
     ) -> Result<Self> {
         let root = root.as_ref();
         std::fs::create_dir_all(root)?;
@@ -607,6 +611,7 @@ impl BrokerStore {
             retry_counts: RwLock::new(HashMap::new()),
             msg_index: RwLock::new(HashMap::new()),
             index_log: Some(Mutex::new(index_log)),
+            index_log_enabled,
             index_file: if index_enabled {
                 Some(Mutex::new(IndexFile::open_with_capacity(
                     root.join("indexfile"),
@@ -1300,7 +1305,7 @@ impl BrokerStore {
         }
         let maps_us = maps_started.elapsed().as_micros() as u64;
         let index_log_started = Instant::now();
-        if let Some(log) = &self.index_log {
+        if let Some(log) = self.index_log.as_ref().filter(|_| self.index_log_enabled) {
             let payloads: Vec<Vec<u8>> = out
                 .iter()
                 .filter_map(|msg| {
@@ -1509,7 +1514,7 @@ impl BrokerStore {
             }
         }
         if record_indexes {
-            if let Some(log) = &self.index_log {
+            if let Some(log) = self.index_log.as_ref().filter(|_| self.index_log_enabled) {
                 if let Ok(payload) = serde_json::to_vec(&(
                     msg.msg_id.clone(),
                     msg.topic.clone(),
