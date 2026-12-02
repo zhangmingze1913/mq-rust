@@ -1257,6 +1257,30 @@ impl BrokerStore {
                 let _ = log.append_batch(&payloads);
             }
         }
+        if let Some(index) = &self.index_file {
+            let mut entries = Vec::new();
+            for msg in &out {
+                if msg.topic.starts_with('%') || msg.topic.starts_with("RMQ_SYS_") {
+                    continue;
+                }
+                let timestamp = if msg.born_timestamp > 0 {
+                    msg.born_timestamp
+                } else {
+                    mq_common::now_ms()
+                };
+                for key in index_keys(msg) {
+                    entries.push((
+                        format!("{}#{}", msg.topic, key),
+                        msg.physical_offset,
+                        timestamp,
+                    ));
+                }
+            }
+            if !entries.is_empty() {
+                let mut index = index.lock().unwrap();
+                let _ = index.put_many(&entries);
+            }
+        }
         let index_us = index_started.elapsed().as_micros() as u64;
         let cq_started = Instant::now();
         self.append_cq_batch(&out, encoded_lens.as_ref());
@@ -1395,7 +1419,11 @@ impl BrokerStore {
                 (msg.topic.clone(), msg.queue_id, msg.queue_offset),
             );
         }
-        if persist && !msg.topic.starts_with('%') && !msg.topic.starts_with("RMQ_SYS_") {
+        if record_indexes
+            && persist
+            && !msg.topic.starts_with('%')
+            && !msg.topic.starts_with("RMQ_SYS_")
+        {
             if let Some(index) = &self.index_file {
                 let timestamp = if msg.born_timestamp > 0 {
                     msg.born_timestamp

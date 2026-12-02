@@ -153,6 +153,23 @@ impl IndexFile {
     }
 
     pub fn put(&mut self, key: &str, phy_offset: i64, timestamp_ms: i64) -> Result<()> {
+        self.put_entry(key, phy_offset, timestamp_ms)?;
+        self.write_index_header();
+        Ok(())
+    }
+
+    /// Insert many keys, writing the header once at the end.
+    pub fn put_many(&mut self, entries: &[(String, i64, i64)]) -> Result<()> {
+        for (key, phy_offset, timestamp_ms) in entries {
+            self.put_entry(key, *phy_offset, *timestamp_ms)?;
+        }
+        if !entries.is_empty() {
+            self.write_index_header();
+        }
+        Ok(())
+    }
+
+    fn put_entry(&mut self, key: &str, phy_offset: i64, timestamp_ms: i64) -> Result<()> {
         if self.index_count >= self.entry_capacity {
             return Err(MqError::Store("index file is full".into()));
         }
@@ -176,6 +193,10 @@ impl IndexFile {
         self.index_count += 1;
         self.end_timestamp_ms = self.end_timestamp_ms.max(timestamp_ms);
         self.end_phy_offset = phy_offset;
+        Ok(())
+    }
+
+    fn write_index_header(&mut self) {
         let (begin_timestamp_ms, begin_phy_offset) =
             (self.begin_timestamp_ms, self.begin_phy_offset);
         write_header(
@@ -187,7 +208,6 @@ impl IndexFile {
             self.slot_count,
             self.index_count,
         );
-        Ok(())
     }
 
     pub fn get(&mut self, key: &str, max: usize) -> Result<Vec<IndexHit>> {
@@ -345,6 +365,28 @@ mod tests {
         let hits = reopened.get("key-7", 8).unwrap();
         assert!(hits.iter().any(|hit| hit.phy_offset == 700));
         assert_eq!(reopened.query_by_time(1_000, 1_005, 100).unwrap().len(), 6);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn put_many_reads_back_every_key() {
+        let path = temp_path("put-many");
+        let mut index = IndexFile::open_with_capacity(&path, 4, 64).unwrap();
+        let entries = vec![
+            ("alpha".to_string(), 100, 1_000),
+            ("beta".to_string(), 200, 1_005),
+            ("gamma".to_string(), 300, 1_010),
+        ];
+        index.put_many(&entries).unwrap();
+        assert_eq!(index.len(), 3);
+        for (key, offset, _) in &entries {
+            let hits = index.get(key, 8).unwrap();
+            assert!(hits.iter().any(|hit| hit.phy_offset == *offset));
+        }
+        assert_eq!(index.last_update(), (300, 1_010));
+        drop(index);
+        let reopened = IndexFile::open_with_capacity(&path, 4, 64).unwrap();
+        assert_eq!(reopened.len(), 3);
         let _ = std::fs::remove_file(path);
     }
 
