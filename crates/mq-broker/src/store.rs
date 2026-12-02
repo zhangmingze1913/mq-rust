@@ -62,24 +62,30 @@ type DedupGroups = HashMap<usize, Vec<((String, String), (i32, i64))>>;
 static APPLY_PERSIST_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static APPLY_REGISTER_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static APPLY_DEDUP_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static APPLY_INDEX_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static APPLY_CQ_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static APPLY_PHASE_BATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-pub fn apply_phase_stats() -> (u64, u64, u64, u64) {
+pub fn apply_phase_stats() -> (u64, u64, u64, u64, u64, u64) {
     use std::sync::atomic::Ordering;
     (
         APPLY_PERSIST_US.load(Ordering::Relaxed),
         APPLY_REGISTER_US.load(Ordering::Relaxed),
         APPLY_DEDUP_US.load(Ordering::Relaxed),
+        APPLY_INDEX_US.load(Ordering::Relaxed),
         APPLY_CQ_US.load(Ordering::Relaxed),
+        APPLY_PHASE_BATCHES.load(Ordering::Relaxed),
     )
 }
 
-fn record_apply_phases(persist: u64, register: u64, dedup: u64, cq: u64) {
+fn record_apply_phases(persist: u64, register: u64, dedup: u64, index: u64, cq: u64) {
     use std::sync::atomic::Ordering;
     APPLY_PERSIST_US.fetch_add(persist, Ordering::Relaxed);
     APPLY_REGISTER_US.fetch_add(register, Ordering::Relaxed);
     APPLY_DEDUP_US.fetch_add(dedup, Ordering::Relaxed);
+    APPLY_INDEX_US.fetch_add(index, Ordering::Relaxed);
     APPLY_CQ_US.fetch_add(cq, Ordering::Relaxed);
+    APPLY_PHASE_BATCHES.fetch_add(1, Ordering::Relaxed);
 }
 
 #[derive(Clone, Debug)]
@@ -1207,6 +1213,7 @@ impl BrokerStore {
             }
         }
         let dedup_us = dedup_started.elapsed().as_micros() as u64;
+        let index_started = Instant::now();
         {
             let mut msg_index = self.msg_index.write().unwrap();
             let mut physical_index = self.physical_index.write().unwrap();
@@ -1239,10 +1246,11 @@ impl BrokerStore {
                 let _ = log.append_batch(&payloads);
             }
         }
+        let index_us = index_started.elapsed().as_micros() as u64;
         let cq_started = Instant::now();
         self.append_cq_batch(&out, encoded_lens.as_ref());
         let cq_us = cq_started.elapsed().as_micros() as u64;
-        record_apply_phases(persist_us, register_us, dedup_us, cq_us);
+        record_apply_phases(persist_us, register_us, dedup_us, index_us, cq_us);
         Ok(out)
     }
 
