@@ -3,8 +3,8 @@
 > Rust 实现的分布式事务消息中间件，兼容 Apache RocketMQ 4.9.x Remoting 协议与 Java SDK。
 > 面向电商/金融等对“低延迟、高可靠、可审计、最终一致”有要求的场景。
 
-- **当前阶段**：R1–R484；异步恢复分析
-- **测试**：136 项 Rust 测试通过；RocketMQ 4.9.8 Java SDK 全量回归通过
+- **当前阶段**：R1–R485；异步恢复测试
+- **测试**：137 项 Rust 测试通过；RocketMQ 4.9.8 Java SDK 全量回归通过
 - **性能**：单条 100k 长跑 **9,347 TPS**；1M 长跑 **8,438 TPS/0 失败**；批量 64 条 **24,982 msg/s**；消费 20 线程 **11,130 TPS**；三副本 Raft 批量 256：600s **1.0–1.14M**、1200s **1.43M**，无 Raft 600s **4.92M**
 - **目标**：兼容 RocketMQ 协议/SDK 的单机事务消息中间件 + TC Raft 集群
 
@@ -491,7 +491,7 @@ Producer/Consumer (RocketMQ Java SDK)
 | [R418-单副本](docs/rounds/R418-single-raft.md) | 635k，不干净 |
 | [R419-3×1 组](docs/rounds/R419-3x1-raft.md) | p50 26s，不可用 |
 | [R420-心跳字段](docs/rounds/R420-heartbeat-fields.md) | epoch/sync |
-| [R421-心跳测试](docs/rounds/R421-heartbeat-test.md) | 136 项 |
+| [R421-心跳测试](docs/rounds/R421-heartbeat-test.md) | 137 项 |
 | [R422-配置查询](docs/rounds/R422-get-broker-config.md) | code 26 |
 | [R423-验收增量](docs/rounds/R423-acceptance-update.md) | R208–R422 |
 | [R424-系统主题](docs/rounds/R424-system-topic-list.md) | code 305 |
@@ -513,9 +513,9 @@ Producer/Consumer (RocketMQ Java SDK)
 | [R440-4 节点复测](docs/rounds/R440-4node-verify.md) | idle=false |
 | [R441-topic 锁缓存](docs/rounds/R441-topic-lock-cache.md) | 待 A/B |
 | [R442-环境退化](docs/rounds/R442-env-degraded-again.md) | p50 3.1s |
-| [R443-组提交合并](docs/rounds/R443-commitlog-coalesce.md) | 136 项 |
-| [R444-CQ 锁](docs/rounds/R444-cq-lock-split.md) | 136 项 |
-| [R445-dedup 批量](docs/rounds/R445-dedup-batch.md) | 136 项 |
+| [R443-组提交合并](docs/rounds/R443-commitlog-coalesce.md) | 137 项 |
+| [R444-CQ 锁](docs/rounds/R444-cq-lock-split.md) | 137 项 |
+| [R445-dedup 批量](docs/rounds/R445-dedup-batch.md) | 137 项 |
 | [R446-K8s 扩容脚本](docs/rounds/R446-k8s-scale-script.md) | 未实测 |
 | [R447-脚本检查](docs/rounds/R447-k8s-script-check.md) | sh -n |
 | [R448-优化后 600s](docs/rounds/R448-600s-optimized.md) | 770k |
@@ -527,37 +527,38 @@ Producer/Consumer (RocketMQ Java SDK)
 | [R454-批量索引](docs/rounds/R454-bulk-index.md) | 218k/60s |
 | [R455-缺口计时](docs/rounds/R455-index-phase-gap.md) | index_us |
 | [R456-分段对账](docs/rounds/R456-phase-accounting.md) | persist 55% |
-| [R457-单次 encode](docs/rounds/R457-encode-once.md) | 136 项 |
+| [R457-单次 encode](docs/rounds/R457-encode-once.md) | 137 项 |
 | [R458-600s 退化](docs/rounds/R458-600s-degraded.md) | 194k |
-| [R459-IndexFile 批量](docs/rounds/R459-index-batch-put.md) | 136 项 |
+| [R459-IndexFile 批量](docs/rounds/R459-index-batch-put.md) | 137 项 |
 | [R460-冷启动缺页](docs/rounds/R460-cold-index-fault.md) | 8.7s |
 | [R461-索引预取](docs/rounds/R461-index-prefault.md) | 103k/20s |
 | [R462-索引偏慢](docs/rounds/R462-hot-index-skew.md) | 16.9M |
-| [R463-查询统计](docs/rounds/R463-index-query-stats.md) | 136 项 |
+| [R463-查询统计](docs/rounds/R463-index-query-stats.md) | 137 项 |
 | [R464-查询为 0](docs/rounds/R464-query-zero-dedup-spike.md) | 227k/60s |
 | [R465-no-index](docs/rounds/R465-no-index-flag.md) | 132k/60s |
-| [R466-index 分段](docs/rounds/R466-index-breakdown.md) | 136 项 |
+| [R466-index 分段](docs/rounds/R466-index-breakdown.md) | 137 项 |
 | [R467-index_log 瓶颈](docs/rounds/R467-index-log-bottleneck.md) | 92.7M |
-| [R468-no-index-log](docs/rounds/R468-no-index-log.md) | 136 项 |
+| [R468-no-index-log](docs/rounds/R468-no-index-log.md) | 137 项 |
 | [R469-关闭 index_log](docs/rounds/R469-no-index-log-60s.md) | 90k/60s |
 | [R470-index_log A/B](docs/rounds/R470-index-log-ab.md) | 无一致收益 |
 | [R471-K8s mock](docs/rounds/R471-k8s-script-mock.md) | 通过 |
-| [R472-add/remove 测试](docs/rounds/R472-raft-add-remove-test.md) | 136 项 |
+| [R472-add/remove 测试](docs/rounds/R472-raft-add-remove-test.md) | 137 项 |
 | [R473-K8s 3→4 清单](docs/rounds/R473-k8s-3to4-manifest.md) | 未实测 |
-| [R474-msg_index 统计](docs/rounds/R474-msg-index-stats.md) | 136 项 |
+| [R474-msg_index 统计](docs/rounds/R474-msg-index-stats.md) | 137 项 |
 | [R475-查询结果](docs/rounds/R475-msg-index-query-result.md) | 199k/60s |
-| [R476-writer 分段](docs/rounds/R476-writer-phases.md) | 136 项 |
+| [R476-writer 分段](docs/rounds/R476-writer-phases.md) | 137 项 |
 | [R477-group-commit](docs/rounds/R477-group-commit-enabled.md) | 221k/60s |
 | [R478-600s](docs/rounds/R478-group-commit-600s.md) | 129k/p99 322s |
-| [R479-选主/停顿](docs/rounds/R479-raft-health-stats.md) | 136 项 |
+| [R479-选主/停顿](docs/rounds/R479-raft-health-stats.md) | 137 项 |
 | [R480-600s 健康](docs/rounds/R480-600s-health.md) | 337k/p99 206s |
-| [R481-异步 index_log](docs/rounds/R481-async-index-log.md) | 136 项 |
+| [R481-异步 index_log](docs/rounds/R481-async-index-log.md) | 137 项 |
 | [R482-异步 A/B](docs/rounds/R482-async-index-log-ab.md) | 写入降 3–7x |
-| [R483-有界队列](docs/rounds/R483-bounded-index-log.md) | 136 项 |
+| [R483-有界队列](docs/rounds/R483-bounded-index-log.md) | 137 项 |
 | [R484-异步恢复](docs/rounds/R484-async-index-recovery.md) | 回放补齐 |
+| [R485-恢复测试](docs/rounds/R485-async-recovery-test.md) | 137 项 |
 | [图表索引](docs/图表索引.md) | PNG/PlantUML |
 
-分阶段报告：`docs/rounds/R01.md` … `R484`（R174/R185/R189/R200/R203/R206/R214/R215/R219/R221/R230/R231/R234/R248/R271/R288/R295/R316/R349/R361/R367/R375/R378/R396/R397/R402/R404/R408/R412/R418/R419/R431/R433/R442/R458/R478/R480 为负结果）；剩余规划见 [28-剩余规划-排除5万](docs/28-剩余规划-排除5万.md)；1.0 剩余计划见 [22-1.0剩余工作计划](docs/22-1.0剩余工作计划.md)，接手见 [23-交付交接](docs/23-交付交接.md)；最终验收见 [16-最终验收报告](docs/16-最终验收报告.md)，交付说明见 [21-最终交付说明](docs/21-最终交付说明.md)，交付索引见 [20-交付索引](docs/20-交付索引.md)。
+分阶段报告：`docs/rounds/R01.md` … `R485`（R174/R185/R189/R200/R203/R206/R214/R215/R219/R221/R230/R231/R234/R248/R271/R288/R295/R316/R349/R361/R367/R375/R378/R396/R397/R402/R404/R408/R412/R418/R419/R431/R433/R442/R458/R478/R480 为负结果）；剩余规划见 [28-剩余规划-排除5万](docs/28-剩余规划-排除5万.md)；1.0 剩余计划见 [22-1.0剩余工作计划](docs/22-1.0剩余工作计划.md)，接手见 [23-交付交接](docs/23-交付交接.md)；最终验收见 [16-最终验收报告](docs/16-最终验收报告.md)，交付说明见 [21-最终交付说明](docs/21-最终交付说明.md)，交付索引见 [20-交付索引](docs/20-交付索引.md)。
 
 Windows 分发包：[mq-rust-0.9.0-rc.1-win64.zip](dist/mq-rust-0.9.0-rc.1-win64.zip)。
 

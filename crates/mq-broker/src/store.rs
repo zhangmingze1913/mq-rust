@@ -3507,6 +3507,51 @@ mod tests {
     }
 
     #[test]
+    fn async_index_log_recovers_after_restart() {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-async-index-{}-{}",
+            std::process::id(),
+            mq_common::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = BrokerStore::open_sharded_with_group_segment_opts(
+            &dir,
+            8,
+            1,
+            false,
+            64 * 1024 * 1024,
+            true,
+            true,
+            true,
+        )
+        .unwrap();
+        let mut first = sample("async-recover", 0);
+        first.msg_id = "ASYNC1".into();
+        let mut second = sample("async-recover", 0);
+        second.msg_id = "ASYNC2".into();
+        let out = store.append_batch(vec![first, second]).unwrap();
+        assert_eq!(out.len(), 2);
+        drop(store);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let reopened = BrokerStore::open_sharded_with_group_segment_opts(
+            &dir,
+            8,
+            1,
+            false,
+            64 * 1024 * 1024,
+            true,
+            true,
+            false,
+        )
+        .unwrap();
+        for id in ["ASYNC1", "ASYNC2"] {
+            let msg = reopened.message_by_id(id).expect("message recovered");
+            assert_eq!(msg.msg_id, id);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn coalesced_batches_return_per_batch_results() {
         let dir = std::env::temp_dir().join(format!(
             "mq-rust-coalesce-{}-{}",
