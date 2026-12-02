@@ -1045,13 +1045,39 @@ impl BrokerStore {
             (out, Some(lens))
         };
         let mut out = Vec::with_capacity(persisted.len());
+        let mut topic_cache: HashMap<String, Arc<RwLock<TopicState>>> = HashMap::new();
         for (index, msg) in persisted.into_iter().enumerate() {
             let len = encoded_lens
                 .as_ref()
                 .and_then(|lens| lens.get(index).copied())
                 .unwrap_or_else(|| msg.encode().len());
             let physical = msg.physical_offset;
-            out.push(self.register_message(msg, Some(physical), true, len, true)?);
+            let topic_lock = if let Some(topic) = topic_cache.get(&msg.topic) {
+                Some(Arc::clone(topic))
+            } else {
+                let topic = self.topics.read().unwrap().get(&msg.topic).cloned();
+                let topic = match topic {
+                    Some(topic) => topic,
+                    None => {
+                        let mut topics = self.topics.write().unwrap();
+                        Arc::clone(topics.entry(msg.topic.clone()).or_insert_with(|| {
+                            Arc::new(RwLock::new(TopicState {
+                                queues: (0..self.queue_nums)
+                                    .map(|_| {
+                                        RwLock::new(QueueState {
+                                            messages: Vec::new(),
+                                            base_offset: 0,
+                                        })
+                                    })
+                                    .collect(),
+                            }))
+                        }))
+                    }
+                };
+                topic_cache.insert(msg.topic.clone(), Arc::clone(&topic));
+                Some(topic)
+            };
+            out.push(self.register_message(msg, Some(physical), true, len, true, topic_lock)?);
         }
         self.append_cq_batch(&out, encoded_lens.as_ref());
         Ok(out)
@@ -1105,7 +1131,7 @@ impl BrokerStore {
                 }
             }
         }
-        self.register_message(msg, persisted_offset, persist, encoded_len, false)
+        self.register_message(msg, persisted_offset, persist, encoded_len, false, None)
     }
 
     fn register_message(
@@ -1115,9 +1141,10 @@ impl BrokerStore {
         persist: bool,
         encoded_len: usize,
         defer_cq: bool,
+        cached_topic: Option<Arc<RwLock<TopicState>>>,
     ) -> Result<StoredMessage> {
         let shard = dedup_shard(&msg.topic, &msg.msg_id);
-        let topic_lock = {
+        let topic_lock = cached_topic.unwrap_or_else(|| {
             let existing = self.topics.read().unwrap().get(&msg.topic).cloned();
             match existing {
                 Some(topic) => topic,
@@ -1137,7 +1164,7 @@ impl BrokerStore {
                     }))
                 }
             }
-        };
+        });
         let topic = topic_lock.read().unwrap();
         if msg.queue_id < 0 || msg.queue_id >= topic.queues.len() as i32 {
             return Err(MqError::Invalid(format!(
