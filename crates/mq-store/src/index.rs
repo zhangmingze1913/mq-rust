@@ -117,6 +117,21 @@ impl IndexFile {
                 "index entry count exceeds capacity: {entries} > {index_count}"
             )));
         }
+        let slot_end = HEADER_LEN as usize + slot_count as usize * SLOT_LEN as usize;
+        #[cfg(unix)]
+        {
+            let _ = self_map_advise(&map, slot_end);
+        }
+        #[cfg(windows)]
+        {
+            let mut sum = 0u8;
+            let mut pos = 0usize;
+            while pos < slot_end {
+                sum ^= map[pos];
+                pos += 4096;
+            }
+            std::hint::black_box(sum);
+        }
         Ok(Self {
             path,
             _file: file,
@@ -329,6 +344,11 @@ fn read_header(map: &MmapMut) -> (i64, i64, i64, i64, u32, u32) {
         u32::from_be_bytes(buf[32..36].try_into().unwrap()),
         u32::from_be_bytes(buf[36..40].try_into().unwrap()),
     )
+}
+
+#[cfg(unix)]
+fn self_map_advise(map: &MmapMut, len: usize) -> std::io::Result<()> {
+    map.advise_range(memmap2::Advice::WillNeed, 0, len)
 }
 
 #[cfg(test)]
