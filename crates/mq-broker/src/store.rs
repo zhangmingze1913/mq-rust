@@ -74,6 +74,11 @@ static MSG_INDEX_QUERIES: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 static MSG_INDEX_QUERY_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static WRITER_ENCODE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static WRITER_WRITE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static INDEX_LOG_PENDING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn index_log_pending() -> u64 {
+    INDEX_LOG_PENDING.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 pub fn writer_phase_stats() -> (u64, u64) {
     use std::sync::atomic::Ordering;
@@ -793,6 +798,7 @@ impl BrokerStore {
                     while let Ok(payloads) = rx.recv() {
                         let mut log = log.lock().unwrap();
                         let _ = log.append_batch(&payloads);
+                        INDEX_LOG_PENDING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
                     }
                 });
                 store.index_log_tx = Some(tx);
@@ -1376,6 +1382,7 @@ impl BrokerStore {
         };
         if !payloads.is_empty() {
             if let Some(tx) = &self.index_log_tx {
+                INDEX_LOG_PENDING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let _ = tx.send(payloads);
             } else if let Some(log) = self.index_log.as_ref() {
                 let mut log = log.lock().unwrap();
