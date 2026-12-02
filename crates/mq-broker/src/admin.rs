@@ -436,10 +436,11 @@ async fn handle(
         };
         let members = raft.get().map(|raft| raft.members());
         let leader = raft.get().and_then(|raft| raft.leader());
+        let initialized = members.as_ref().is_some_and(|members| !members.is_empty());
         (
             "200 OK",
             serde_json::json!({
-                "initialized": messages.is_some(),
+                "initialized": initialized,
                 "messages": messages,
                 "members": members,
                 "leader": leader,
