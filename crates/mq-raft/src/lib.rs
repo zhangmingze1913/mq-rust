@@ -5,6 +5,7 @@
 //! in-memory log. Broker persistence integration is a later step.
 
 use futures::TryStreamExt;
+use openraft::async_runtime::watch::WatchReceiver;
 use openraft::entry::EntryPayload;
 use openraft::entry::RaftEntry;
 use openraft::errors::RPCError;
@@ -977,7 +978,8 @@ impl MessageRaft {
     }
 
     pub fn members(&self) -> Vec<u64> {
-        let mut members: Vec<u64> = self.peers.read().unwrap().keys().copied().collect();
+        let metrics = self.raft.metrics().borrow_watched().clone();
+        let mut members: Vec<u64> = metrics.membership_config.membership().voter_ids().collect();
         members.sort_unstable();
         members
     }
@@ -1007,10 +1009,14 @@ impl MessageRaft {
     }
 
     pub async fn remove_node(&self, node_id: u64) -> Result<(), String> {
-        let mut remove = std::collections::BTreeSet::new();
-        remove.insert(node_id);
+        let mut nodes = std::collections::BTreeMap::new();
+        for id in self.peers.read().unwrap().keys().copied() {
+            if id != node_id {
+                nodes.insert(id, ());
+            }
+        }
         self.raft
-            .change_membership(openraft::ChangeMembers::RemoveNodes(remove), false)
+            .change_membership(openraft::ChangeMembers::SetNodes(nodes), false)
             .await
             .map_err(|e| e.to_string())?;
         self.peers.write().unwrap().remove(&node_id);
