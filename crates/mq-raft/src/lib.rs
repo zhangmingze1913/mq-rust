@@ -129,6 +129,7 @@ pub struct MessageSM {
     snapshot_base_count: Arc<std::sync::atomic::AtomicUsize>,
     applied_path: Option<Arc<PathBuf>>,
     applied_persist_ms: Arc<std::sync::atomic::AtomicU64>,
+    total_hint: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -176,6 +177,7 @@ impl Default for MessageSM {
             snapshot_base_count: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             applied_path: None,
             applied_persist_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            total_hint: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 }
@@ -202,6 +204,10 @@ impl MessageSM {
             },
             messages,
         )
+    }
+
+    pub fn total_hint(&self) -> Arc<std::sync::atomic::AtomicUsize> {
+        Arc::clone(&self.total_hint)
     }
 
     pub fn new_with_applier_and_snapshot(
@@ -283,6 +289,7 @@ impl MessageSM {
                 snapshot_base_count: Arc::new(std::sync::atomic::AtomicUsize::new(base_count)),
                 applied_path: Some(Arc::new(applied_path)),
                 applied_persist_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                total_hint: Arc::new(std::sync::atomic::AtomicUsize::new(base_count)),
             },
             messages,
         )
@@ -437,6 +444,9 @@ impl RaftStateMachine<TypeConfig> for MessageSM {
                                         }
                                     }
                                 }
+                                let count = messages.len();
+                                self.total_hint
+                                    .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
                                 self.messages.write().await.extend(messages);
                                 trim_tracked_messages(&self.messages).await;
                             }
@@ -444,6 +454,8 @@ impl RaftStateMachine<TypeConfig> for MessageSM {
                                 if let Some(applier) = &self.applier {
                                     applier(message.clone());
                                 }
+                                self.total_hint
+                                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                 self.messages.write().await.push(message);
                                 trim_tracked_messages(&self.messages).await;
                             }
@@ -476,6 +488,8 @@ impl RaftStateMachine<TypeConfig> for MessageSM {
         let restored: Vec<MessageCommand> = serde_json::from_slice(&snapshot.into_inner())
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
         *self.messages.write().await = restored.clone();
+        self.total_hint
+            .store(restored.len(), std::sync::atomic::Ordering::Relaxed);
         *self.applied.write().await = meta.last_log_id;
         self.persist_applied(meta.last_log_id, true);
         *self.membership.write().await = meta.last_membership.clone();
@@ -784,6 +798,7 @@ pub struct MessageRaft {
     raft: Raft,
     messages: Messages,
     peers: Arc<std::sync::RwLock<HashMap<u64, String>>>,
+    total_messages: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl MessageRaft {
@@ -901,6 +916,7 @@ impl MessageRaft {
             }
             .validate()?,
         );
+        let total_messages = sm.total_hint();
         let raft = if let Some(path) = log_path {
             let log_store = DiskLogStore::open(path).await?;
             Arc::new(
@@ -970,6 +986,7 @@ impl MessageRaft {
             raft,
             messages,
             peers: peer_map,
+            total_messages,
         })
     }
 
@@ -991,6 +1008,11 @@ impl MessageRaft {
 
     pub fn last_log_index(&self) -> Option<u64> {
         self.raft.metrics().borrow_watched().last_log_index
+    }
+
+    pub fn total_messages(&self) -> usize {
+        self.total_messages
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn members(&self) -> Vec<u64> {
