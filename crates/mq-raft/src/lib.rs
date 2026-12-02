@@ -1013,14 +1013,14 @@ impl MessageRaft {
     }
 
     pub async fn remove_node(&self, node_id: u64) -> Result<(), String> {
-        let mut nodes = std::collections::BTreeMap::new();
+        let mut voters = std::collections::BTreeSet::new();
         for id in self.peers.read().unwrap().keys().copied() {
             if id != node_id {
-                nodes.insert(id, ());
+                voters.insert(id);
             }
         }
         self.raft
-            .change_membership(openraft::ChangeMembers::SetNodes(nodes), false)
+            .change_membership(openraft::ChangeMembers::ReplaceAllVoters(voters), false)
             .await
             .map_err(|e| e.to_string())?;
         self.peers.write().unwrap().remove(&node_id);
