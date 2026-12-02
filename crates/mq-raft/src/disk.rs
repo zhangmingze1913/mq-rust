@@ -87,6 +87,7 @@ pub struct DiskLogStore {
     inner: Arc<MemLogStore>,
     state: Arc<Mutex<DiskState>>,
     path: Arc<PathBuf>,
+    write_lock: Arc<Mutex<()>>,
 }
 
 impl DiskLogStore {
@@ -141,10 +142,12 @@ impl DiskLogStore {
             inner,
             state: Arc::new(Mutex::new(state)),
             path: Arc::new(path),
+            write_lock: Arc::new(Mutex::new(())),
         })
     }
 
     fn write_record(&self, record: &DiskRecord) {
+        let _guard = self.write_lock.lock().unwrap();
         let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
