@@ -976,6 +976,12 @@ impl MessageRaft {
         self.raft.is_leader()
     }
 
+    pub fn members(&self) -> Vec<u64> {
+        let mut members: Vec<u64> = self.peers.read().unwrap().keys().copied().collect();
+        members.sort_unstable();
+        members
+    }
+
     pub async fn snapshot_now(&self) -> Result<(), String> {
         self.raft
             .trigger()
