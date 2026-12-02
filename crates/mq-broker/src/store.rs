@@ -462,7 +462,7 @@ pub struct BrokerStore {
     retry_counts: RwLock<HashMap<String, i32>>,
     msg_index: RwLock<HashMap<String, (String, i32, i64)>>,
     index_log: Option<Arc<Mutex<CommitLog>>>,
-    index_log_tx: Option<Sender<Vec<Vec<u8>>>>,
+    index_log_tx: Option<SyncSender<Vec<Vec<u8>>>>,
     index_log_enabled: bool,
     index_file: Option<Mutex<IndexFile>>,
     physical_index: RwLock<HashMap<i64, (String, i32, i64)>>,
@@ -788,7 +788,7 @@ impl BrokerStore {
         }
         if index_log_async && index_log_enabled {
             if let Some(log) = store.index_log.as_ref().map(Arc::clone) {
-                let (tx, rx) = mpsc::channel::<Vec<Vec<u8>>>();
+                let (tx, rx) = mpsc::sync_channel::<Vec<Vec<u8>>>(256);
                 std::thread::spawn(move || {
                     while let Ok(payloads) = rx.recv() {
                         let mut log = log.lock().unwrap();
