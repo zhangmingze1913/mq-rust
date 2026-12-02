@@ -441,6 +441,7 @@ async fn handle(
         let (persist_us, register_us, dedup_us, index_us, cq_us, phase_batches) =
             crate::store::apply_phase_stats();
         let (index_queries, index_query_us) = crate::store::index_query_stats();
+        let (index_maps_us, index_log_us, index_file_us) = crate::store::index_breakdown_stats();
         (
             "200 OK",
             serde_json::json!({
@@ -459,6 +460,9 @@ async fn handle(
                 "phase_batches": phase_batches,
                 "index_queries": index_queries,
                 "index_query_us": index_query_us,
+                "index_maps_us": index_maps_us,
+                "index_log_us": index_log_us,
+                "index_file_us": index_file_us,
             })
             .to_string(),
         )

@@ -67,6 +67,25 @@ static APPLY_CQ_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 static APPLY_PHASE_BATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static INDEX_QUERIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static INDEX_QUERY_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static INDEX_MAPS_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static INDEX_LOG_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static INDEX_FILE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn index_breakdown_stats() -> (u64, u64, u64) {
+    use std::sync::atomic::Ordering;
+    (
+        INDEX_MAPS_US.load(Ordering::Relaxed),
+        INDEX_LOG_US.load(Ordering::Relaxed),
+        INDEX_FILE_US.load(Ordering::Relaxed),
+    )
+}
+
+fn record_index_breakdown(maps: u64, log: u64, file: u64) {
+    use std::sync::atomic::Ordering;
+    INDEX_MAPS_US.fetch_add(maps, Ordering::Relaxed);
+    INDEX_LOG_US.fetch_add(log, Ordering::Relaxed);
+    INDEX_FILE_US.fetch_add(file, Ordering::Relaxed);
+}
 
 pub fn index_query_stats() -> (u64, u64) {
     use std::sync::atomic::Ordering;
@@ -1264,6 +1283,7 @@ impl BrokerStore {
         }
         let dedup_us = dedup_started.elapsed().as_micros() as u64;
         let index_started = Instant::now();
+        let maps_started = Instant::now();
         {
             let mut msg_index = self.msg_index.write().unwrap();
             let mut physical_index = self.physical_index.write().unwrap();
@@ -1278,6 +1298,8 @@ impl BrokerStore {
                 );
             }
         }
+        let maps_us = maps_started.elapsed().as_micros() as u64;
+        let index_log_started = Instant::now();
         if let Some(log) = &self.index_log {
             let payloads: Vec<Vec<u8>> = out
                 .iter()
@@ -1296,6 +1318,8 @@ impl BrokerStore {
                 let _ = log.append_batch(&payloads);
             }
         }
+        let index_log_us = index_log_started.elapsed().as_micros() as u64;
+        let index_file_started = Instant::now();
         if let Some(index) = &self.index_file {
             let mut entries = Vec::new();
             for msg in &out {
@@ -1320,6 +1344,8 @@ impl BrokerStore {
                 let _ = index.put_many(&entries);
             }
         }
+        let index_file_us = index_file_started.elapsed().as_micros() as u64;
+        record_index_breakdown(maps_us, index_log_us, index_file_us);
         let index_us = index_started.elapsed().as_micros() as u64;
         let cq_started = Instant::now();
         self.append_cq_batch(&out, encoded_lens.as_ref());
