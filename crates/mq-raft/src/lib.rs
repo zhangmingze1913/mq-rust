@@ -761,10 +761,22 @@ impl NetworkClient {
 }
 
 async fn call_with_timeout(stream: &mut TcpStream, payload: &[u8]) -> Result<RpcResponse, String> {
-    match tokio::time::timeout(Duration::from_secs(2), exchange(stream, payload)).await {
+    match tokio::time::timeout(rpc_timeout(), exchange(stream, payload)).await {
         Ok(result) => result,
         Err(_) => Err("raft rpc timeout".to_string()),
     }
+}
+
+fn rpc_timeout() -> Duration {
+    static TIMEOUT: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *TIMEOUT.get_or_init(|| {
+        let millis = std::env::var("MQ_RAFT_RPC_TIMEOUT_MS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(5_000);
+        Duration::from_millis(millis)
+    })
 }
 
 async fn exchange(stream: &mut TcpStream, payload: &[u8]) -> Result<RpcResponse, String> {
