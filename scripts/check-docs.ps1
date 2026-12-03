@@ -43,8 +43,8 @@ if (-not (Test-Path $zip)) {
     }
 }
 
-if ($readme -notmatch "R548") { $errors.Add("README does not mention R548") }
-if ($doc20 -notmatch "R548") { $errors.Add("20 does not mention R548") }
+if ($readme -notmatch "R549") { $errors.Add("README does not mention R549") }
+if ($doc20 -notmatch "R549") { $errors.Add("20 does not mention R549") }
 
 $mdFiles = @(Get-ChildItem (Join-Path $Root "docs") -Recurse -Filter *.md)
 $mdFiles += Get-Item (Join-Path $Root "README.md")
