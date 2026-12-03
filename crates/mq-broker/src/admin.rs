@@ -450,6 +450,7 @@ async fn handle(
         let (writer_encode_us, writer_write_us) = crate::store::writer_phase_stats();
         let index_log_pending = crate::store::index_log_pending();
         let (writer_send_us, writer_recv_us) = crate::store::writer_wait_stats();
+        let (rpc_connect_us, rpc_exchange_us) = mq_raft::rpc_stats();
         (
             "200 OK",
             serde_json::json!({
@@ -484,6 +485,8 @@ async fn handle(
                 "index_log_pending": index_log_pending,
                 "writer_send_us": writer_send_us,
                 "writer_recv_us": writer_recv_us,
+                "rpc_connect_us": rpc_connect_us,
+                "rpc_exchange_us": rpc_exchange_us,
             })
             .to_string(),
         )

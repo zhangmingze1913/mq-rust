@@ -746,11 +746,22 @@ impl NetworkClient {
     async fn call(&self, req: &RpcRequest) -> Result<RpcResponse, String> {
         let payload = encode_rpc(req)?;
         for attempt in 0..2 {
+            let connect_started = std::time::Instant::now();
             let mut stream = TcpStream::connect(&self.addr)
                 .await
                 .map_err(|e| format!("connect {}: {e}", self.addr))?;
+            RPC_CONNECT_US.fetch_add(
+                connect_started.elapsed().as_micros() as u64,
+                std::sync::atomic::Ordering::Relaxed,
+            );
             let _ = stream.set_nodelay(true);
-            match call_with_timeout(&mut stream, &payload).await {
+            let exchange_started = std::time::Instant::now();
+            let result = call_with_timeout(&mut stream, &payload).await;
+            RPC_EXCHANGE_US.fetch_add(
+                exchange_started.elapsed().as_micros() as u64,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            match result {
                 Ok(response) => return Ok(response),
                 Err(_) if attempt == 0 => continue,
                 Err(err) => return Err(err),
@@ -777,6 +788,16 @@ fn rpc_timeout() -> Duration {
             .unwrap_or(5_000);
         Duration::from_millis(millis)
     })
+}
+
+static RPC_CONNECT_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RPC_EXCHANGE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn rpc_stats() -> (u64, u64) {
+    (
+        RPC_CONNECT_US.load(std::sync::atomic::Ordering::Relaxed),
+        RPC_EXCHANGE_US.load(std::sync::atomic::Ordering::Relaxed),
+    )
 }
 
 async fn exchange(stream: &mut TcpStream, payload: &[u8]) -> Result<RpcResponse, String> {
