@@ -73,4 +73,7 @@ docker rm -f bench-client >/dev/null 2>&1 || true
   echo "result:"
   cat "$OUT/$TOPIC-$SECONDS.txt"
   echo "rpc_timeouts: $(docker logs mqbench-1 2>&1 | grep -c 'raft rpc timeout' || true)"
+  for id in 1 2 3; do
+    echo "state-$id: $(docker run --rm --network "$NET" busybox:latest wget -qO- "http://mqbench-$id:9091/raft/state" 2>/dev/null || true)"
+  done
 } | tee "$OUT/summary.txt"
