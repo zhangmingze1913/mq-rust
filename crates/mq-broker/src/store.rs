@@ -1405,11 +1405,11 @@ impl BrokerStore {
         {
             let lock_started = Instant::now();
             let mut msg_index = self.msg_index.write().unwrap();
-            let mut physical_index = self.physical_index.write().unwrap();
             INDEX_MAP_LOCK_US.fetch_add(
                 lock_started.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
+            msg_index.reserve(out.len());
             use std::sync::atomic::Ordering;
             for msg in &out {
                 let started = Instant::now();
@@ -1418,6 +1418,18 @@ impl BrokerStore {
                     (msg.topic.clone(), msg.queue_id, msg.queue_offset),
                 );
                 INDEX_MSG_MAP_US.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+            }
+        }
+        {
+            let lock_started = Instant::now();
+            let mut physical_index = self.physical_index.write().unwrap();
+            INDEX_MAP_LOCK_US.fetch_add(
+                lock_started.elapsed().as_micros() as u64,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            physical_index.reserve(out.len());
+            use std::sync::atomic::Ordering;
+            for msg in &out {
                 let started = Instant::now();
                 physical_index.insert(
                     msg.physical_offset,
