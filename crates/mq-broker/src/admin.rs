@@ -446,6 +446,7 @@ async fn handle(
             crate::store::apply_phase_stats();
         let (index_queries, index_query_us) = crate::store::index_query_stats();
         let (index_maps_us, index_log_us, index_file_us) = crate::store::index_breakdown_stats();
+        let (index_msg_map_us, index_physical_map_us) = crate::store::index_map_stats();
         let (msg_index_queries, msg_index_query_us) = crate::store::msg_index_query_stats();
         let (writer_encode_us, writer_write_us) = crate::store::writer_phase_stats();
         let index_log_pending = crate::store::index_log_pending();
@@ -476,6 +477,8 @@ async fn handle(
                 "index_queries": index_queries,
                 "index_query_us": index_query_us,
                 "index_maps_us": index_maps_us,
+                "index_msg_map_us": index_msg_map_us,
+                "index_physical_map_us": index_physical_map_us,
                 "index_log_us": index_log_us,
                 "index_file_us": index_file_us,
                 "msg_index_queries": msg_index_queries,

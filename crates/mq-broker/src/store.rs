@@ -68,6 +68,8 @@ static APPLY_PHASE_BATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::At
 static INDEX_QUERIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static INDEX_QUERY_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static INDEX_MAPS_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static INDEX_MSG_MAP_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static INDEX_PHYSICAL_MAP_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static INDEX_LOG_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static INDEX_FILE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static MSG_INDEX_QUERIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -124,6 +126,14 @@ pub fn index_breakdown_stats() -> (u64, u64, u64) {
         INDEX_MAPS_US.load(Ordering::Relaxed),
         INDEX_LOG_US.load(Ordering::Relaxed),
         INDEX_FILE_US.load(Ordering::Relaxed),
+    )
+}
+
+pub fn index_map_stats() -> (u64, u64) {
+    use std::sync::atomic::Ordering;
+    (
+        INDEX_MSG_MAP_US.load(Ordering::Relaxed),
+        INDEX_PHYSICAL_MAP_US.load(Ordering::Relaxed),
     )
 }
 
@@ -1393,15 +1403,21 @@ impl BrokerStore {
         {
             let mut msg_index = self.msg_index.write().unwrap();
             let mut physical_index = self.physical_index.write().unwrap();
+            use std::sync::atomic::Ordering;
             for msg in &out {
+                let started = Instant::now();
                 msg_index.insert(
                     msg.msg_id.clone(),
                     (msg.topic.clone(), msg.queue_id, msg.queue_offset),
                 );
+                INDEX_MSG_MAP_US.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+                let started = Instant::now();
                 physical_index.insert(
                     msg.physical_offset,
                     (msg.topic.clone(), msg.queue_id, msg.queue_offset),
                 );
+                INDEX_PHYSICAL_MAP_US
+                    .fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
             }
         }
         let maps_us = maps_started.elapsed().as_micros() as u64;
