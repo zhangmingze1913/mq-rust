@@ -999,7 +999,10 @@ impl MessageRaft {
                 election_timeout_min: election_min,
                 election_timeout_max: election_max,
                 snapshot_policy: openraft::SnapshotPolicy::LogsSinceLast(50000),
-                max_in_snapshot_log_to_keep: 1_000_000,
+                max_in_snapshot_log_to_keep: env_ms(
+                    "MQ_RAFT_MAX_IN_SNAPSHOT_LOG_TO_KEEP",
+                    1_000_000,
+                ),
                 max_payload_entries: env_ms("MQ_RAFT_MAX_PAYLOAD_ENTRIES", 32),
                 purge_batch_size: 16,
                 ..Default::default()
