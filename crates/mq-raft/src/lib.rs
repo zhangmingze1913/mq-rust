@@ -342,7 +342,7 @@ impl MessageSM {
         let last = self
             .applied_persist_ms
             .load(std::sync::atomic::Ordering::Relaxed);
-        if !force && log_id.is_some() && now.saturating_sub(last) < 500 {
+        if !force && log_id.is_none() && now.saturating_sub(last) < 500 {
             return;
         }
         self.applied_persist_ms
