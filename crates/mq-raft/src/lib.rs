@@ -131,6 +131,7 @@ pub struct MessageSM {
     applied_path: Option<Arc<PathBuf>>,
     applied_persist_ms: Arc<std::sync::atomic::AtomicU64>,
     total_hint: Arc<std::sync::atomic::AtomicUsize>,
+    state_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -185,6 +186,7 @@ impl Default for MessageSM {
             applied_path: None,
             applied_persist_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             total_hint: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            state_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 }
@@ -297,6 +299,7 @@ impl MessageSM {
                 applied_path: Some(Arc::new(applied_path)),
                 applied_persist_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 total_hint: Arc::new(std::sync::atomic::AtomicUsize::new(base_count)),
+                state_lock: Arc::new(tokio::sync::Mutex::new(())),
             },
             messages,
         )
@@ -434,6 +437,7 @@ impl RaftStateMachine<TypeConfig> for MessageSM {
             + OptionalSend,
     {
         while let Some((entry, responder)) = entries.try_next().await? {
+            let _guard = self.state_lock.lock().await;
             *self.applied.write().await = Some(entry.log_id);
             self.persist_applied(Some(entry.log_id), false);
             let response = match entry.payload {
@@ -492,6 +496,7 @@ impl RaftStateMachine<TypeConfig> for MessageSM {
         meta: &SnapshotMetaOf<TypeConfig>,
         snapshot: Self::SnapshotData,
     ) -> Result<(), io::Error> {
+        let _guard = self.state_lock.lock().await;
         let body = snapshot.into_inner();
         let (restored, total) = match serde_json::from_slice::<SnapshotBody>(&body) {
             Ok(body) => (body.messages, body.total_messages),
@@ -534,6 +539,7 @@ impl RaftSnapshotBuilder<TypeConfig> for MessageSM {
     async fn build_snapshot(
         &mut self,
     ) -> Result<SnapshotOf<TypeConfig, Self::SnapshotData>, io::Error> {
+        let _guard = self.state_lock.lock().await;
         let all = self.messages.read().await;
         let total = self
             .total_hint
