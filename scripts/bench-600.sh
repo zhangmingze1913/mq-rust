@@ -24,6 +24,12 @@ BROKER_IMAGE=${BROKER_IMAGE:-mq-rust:latest}
 CLIENT_IMAGE=${CLIENT_IMAGE:-mq-rust-test:latest}
 NET=mqbench
 OUT=${OUT:-bench}
+CPUSET=${CPUSET:-}
+CLIENT_CPUSET=${CLIENT_CPUSET:-}
+BROKER_CPUSET_FLAG=""
+CLIENT_CPUSET_FLAG=""
+[ -n "$CPUSET" ] && BROKER_CPUSET_FLAG="--cpuset-cpus=$CPUSET"
+[ -n "$CLIENT_CPUSET" ] && CLIENT_CPUSET_FLAG="--cpuset-cpus=$CLIENT_CPUSET"
 mkdir -p "$OUT"
 
 if [ "$FRESH" = "1" ]; then
@@ -43,7 +49,7 @@ ASYNC_FLAG=""
 [ "$ASYNC" = "1" ] && ASYNC_FLAG="--index-log-async"
 for id in 1 2 3; do
   docker volume create "mqbench-$id" >/dev/null
-  docker run -d --name "mqbench-$id" -v "mqbench-$id:/data" --network "$NET" \
+  docker run -d --name "mqbench-$id" $BROKER_CPUSET_FLAG -v "mqbench-$id:/data" --network "$NET" \
     --network-alias "mqbench-$id" \
     -e MQ_COMMIT_COALESCE_MAX="$CAP" \
     -e MQ_SEND_WAIT_APPLIED=$([ "$NOWAIT" = "1" ] && echo 0 || echo 1) \
@@ -64,7 +70,7 @@ echo "waiting for raft leader..."
 sleep 45
 attempt=1
 while [ "$attempt" -le 3 ]; do
-  timeout $((SECONDS + 180)) docker run --rm --name bench-client --network "$NET" \
+  timeout $((SECONDS + 180)) docker run --rm --name bench-client $CLIENT_CPUSET_FLAG --network "$NET" \
     --entrypoint java "$CLIENT_IMAGE" \
     -cp "/app/out:/app/lib/*" MqRustFullLink mqbench-ns:9877 "$TOPIC" 2 4 \
     "$SECONDS" 256 3000 2>&1 | tee "$OUT/$TOPIC-$SECONDS.txt" | tail -1 || true
