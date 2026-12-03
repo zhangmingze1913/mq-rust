@@ -458,7 +458,6 @@ impl RaftStateMachine<TypeConfig> for MessageSM {
         while let Some((entry, responder)) = entries.try_next().await? {
             let _guard = self.state_lock.lock().await;
             *self.applied.write().await = Some(entry.log_id);
-            self.persist_applied(Some(entry.log_id), false);
             let response = match entry.payload {
                 EntryPayload::Blank => ClientResponse(None),
                 EntryPayload::Normal(ref data) => {
@@ -502,6 +501,7 @@ impl RaftStateMachine<TypeConfig> for MessageSM {
             if let Some(responder) = responder {
                 responder.send(response);
             }
+            self.persist_applied(Some(entry.log_id), false);
         }
         Ok(())
     }
