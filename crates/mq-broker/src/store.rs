@@ -513,12 +513,12 @@ pub struct BrokerStore {
     op_done: RwLock<std::collections::HashSet<String>>,
     dedup: Vec<Mutex<DedupMap>>,
     retry_counts: RwLock<HashMap<String, i32>>,
-    msg_index: RwLock<HashMap<String, (String, i32, i64)>>,
+    msg_index: parking_lot::RwLock<HashMap<String, (String, i32, i64)>>,
     index_log: Option<Arc<Mutex<CommitLog>>>,
     index_log_tx: Option<SyncSender<Vec<Vec<u8>>>>,
     index_log_enabled: bool,
     index_file: Option<Mutex<IndexFile>>,
-    physical_index: RwLock<HashMap<i64, (String, i32, i64)>>,
+    physical_index: parking_lot::RwLock<HashMap<i64, (String, i32, i64)>>,
     subscriptions: RwLock<HashMap<(String, String), (String, String)>>,
     delayed: RwLock<HashMap<String, (StoredMessage, i64)>>,
     cq: RwLock<HashMap<(String, i32), Mutex<ConsumeQueue>>>,
@@ -563,12 +563,12 @@ impl BrokerStore {
             op_done: RwLock::new(std::collections::HashSet::new()),
             dedup: (0..16).map(|_| Mutex::new(HashMap::new())).collect(),
             retry_counts: RwLock::new(HashMap::new()),
-            msg_index: RwLock::new(HashMap::new()),
+            msg_index: parking_lot::RwLock::new(HashMap::new()),
             index_log: None,
             index_log_tx: None,
             index_log_enabled: true,
             index_file: None,
-            physical_index: RwLock::new(HashMap::new()),
+            physical_index: parking_lot::RwLock::new(HashMap::new()),
             subscriptions: RwLock::new(HashMap::new()),
             delayed: RwLock::new(HashMap::new()),
             cq: RwLock::new(HashMap::new()),
@@ -703,7 +703,7 @@ impl BrokerStore {
             op_done: RwLock::new(std::collections::HashSet::new()),
             dedup: (0..16).map(|_| Mutex::new(HashMap::new())).collect(),
             retry_counts: RwLock::new(HashMap::new()),
-            msg_index: RwLock::new(HashMap::new()),
+            msg_index: parking_lot::RwLock::new(HashMap::new()),
             index_log: Some(Arc::new(Mutex::new(index_log))),
             index_log_tx: None,
             index_log_enabled,
@@ -716,7 +716,7 @@ impl BrokerStore {
             } else {
                 None
             },
-            physical_index: RwLock::new(HashMap::new()),
+            physical_index: parking_lot::RwLock::new(HashMap::new()),
             subscriptions: RwLock::new(HashMap::new()),
             delayed: RwLock::new(HashMap::new()),
             cq: RwLock::new(HashMap::new()),
@@ -741,7 +741,7 @@ impl BrokerStore {
                 index.insert(id, (topic, queue, offset));
             }
         }
-        *store.msg_index.write().unwrap() = index;
+        *store.msg_index.write() = index;
         let mut physical = HashMap::new();
         let topics: Vec<_> = store.topics.read().unwrap().values().cloned().collect();
         for topic in topics {
@@ -756,7 +756,7 @@ impl BrokerStore {
                 }
             }
         }
-        *store.physical_index.write().unwrap() = physical;
+        *store.physical_index.write() = physical;
         for payload in offset_records {
             if let Ok((group, topic, queue_id, offset)) =
                 serde_json::from_slice::<(String, String, i32, i64)>(&payload)
@@ -1105,7 +1105,7 @@ impl BrokerStore {
                     }
                 }
                 if !updated.is_empty() {
-                    let mut index = self.msg_index.write().unwrap();
+                    let mut index = self.msg_index.write();
                     for (msg_id, offset) in updated {
                         index.insert(msg_id, (topic.clone(), queue_id, offset));
                     }
@@ -1271,7 +1271,6 @@ impl BrokerStore {
             let entries: Vec<_> = self
                 .msg_index
                 .read()
-                .unwrap()
                 .iter()
                 .map(|(id, (topic, queue, offset))| (id.clone(), topic.clone(), *queue, *offset))
                 .collect();
@@ -1404,7 +1403,7 @@ impl BrokerStore {
         let maps_started = Instant::now();
         {
             let lock_started = Instant::now();
-            let mut msg_index = self.msg_index.write().unwrap();
+            let mut msg_index = self.msg_index.write();
             INDEX_MAP_LOCK_US.fetch_add(
                 lock_started.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
@@ -1422,7 +1421,7 @@ impl BrokerStore {
         }
         {
             let lock_started = Instant::now();
-            let mut physical_index = self.physical_index.write().unwrap();
+            let mut physical_index = self.physical_index.write();
             INDEX_MAP_LOCK_US.fetch_add(
                 lock_started.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
@@ -1622,11 +1621,11 @@ impl BrokerStore {
             );
         }
         if record_indexes {
-            self.msg_index.write().unwrap().insert(
+            self.msg_index.write().insert(
                 msg.msg_id.clone(),
                 (msg.topic.clone(), msg.queue_id, msg.queue_offset),
             );
-            self.physical_index.write().unwrap().insert(
+            self.physical_index.write().insert(
                 msg.physical_offset,
                 (msg.topic.clone(), msg.queue_id, msg.queue_offset),
             );
@@ -1690,8 +1689,7 @@ impl BrokerStore {
 
     pub fn message_by_id(&self, msg_id: &str) -> Option<StoredMessage> {
         let started = Instant::now();
-        let (topic, queue_id, queue_offset) =
-            self.msg_index.read().unwrap().get(msg_id).cloned()?;
+        let (topic, queue_id, queue_offset) = self.msg_index.read().get(msg_id).cloned()?;
         record_msg_index_query(started.elapsed().as_micros() as u64);
         let topic = self.topics.read().unwrap().get(&topic).cloned()?;
         let topic = topic.read().unwrap();
@@ -1704,8 +1702,7 @@ impl BrokerStore {
     }
 
     pub fn message_meta_by_id(&self, msg_id: &str) -> Option<MessageMeta> {
-        let (topic, queue_id, queue_offset) =
-            self.msg_index.read().unwrap().get(msg_id).cloned()?;
+        let (topic, queue_id, queue_offset) = self.msg_index.read().get(msg_id).cloned()?;
         let topic_lock = self.topics.read().unwrap().get(&topic).cloned()?;
         let topic_lock = topic_lock.read().unwrap();
         let queue = topic_lock.queues.get(queue_id as usize)?;
@@ -1773,12 +1770,8 @@ impl BrokerStore {
     }
 
     fn message_by_physical(&self, physical_offset: i64) -> Option<StoredMessage> {
-        let (topic, queue_id, queue_offset) = self
-            .physical_index
-            .read()
-            .unwrap()
-            .get(&physical_offset)
-            .cloned()?;
+        let (topic, queue_id, queue_offset) =
+            self.physical_index.read().get(&physical_offset).cloned()?;
         let topic = self.topics.read().unwrap().get(&topic).cloned()?;
         let topic = topic.read().unwrap();
         let queue = topic.queues.get(queue_id as usize)?;
@@ -2523,8 +2516,7 @@ impl BrokerStore {
     }
 
     pub fn find_by_msg_id(&self, msg_id: &str) -> Option<StoredMessage> {
-        if let Some((topic, queue_id, offset)) = self.msg_index.read().unwrap().get(msg_id).cloned()
-        {
+        if let Some((topic, queue_id, offset)) = self.msg_index.read().get(msg_id).cloned() {
             if let Some(topic) = self.topics.read().unwrap().get(&topic).cloned() {
                 let topic = topic.read().unwrap();
                 if let Some(queue) = topic.queues.get(queue_id as usize) {
@@ -2770,10 +2762,7 @@ impl BrokerStore {
 
     pub fn delete_topic(&self, topic: &str) {
         self.topics.write().unwrap().remove(topic);
-        self.msg_index
-            .write()
-            .unwrap()
-            .retain(|_, (t, _, _)| t != topic);
+        self.msg_index.write().retain(|_, (t, _, _)| t != topic);
         for dedup in &self.dedup {
             dedup.lock().unwrap().retain(|(t, _), _| t != topic);
         }

@@ -21,6 +21,7 @@ tonic.workspace = true
 prost.workspace = true
 mq-raft = { path = "../mq-raft" }
 mq-txn = { path = "../mq-txn" }
+parking_lot = "0.12"
 
 [[bin]]
 name = "mq-broker"

@@ -896,6 +896,7 @@ dependencies = [
  "mq-raft",
  "mq-store",
  "mq-txn",
+ "parking_lot",
  "prost",
  "rustls-pemfile",
  "serde",
