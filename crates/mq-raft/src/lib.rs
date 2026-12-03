@@ -157,6 +157,14 @@ struct SnapshotBody {
     total_messages: usize,
 }
 
+#[derive(Serialize, Deserialize)]
+struct AppliedFile {
+    #[serde(default)]
+    applied: Option<LogIdOf<TypeConfig>>,
+    #[serde(default)]
+    total: usize,
+}
+
 const SNAPSHOT_TAIL_MESSAGES: usize = 1000;
 /// Bound the in-memory diagnostic/replay tail; the broker's CommitLog is the
 /// durable source of truth, so this does not drop committed data.
@@ -241,16 +249,22 @@ impl MessageSM {
         } else {
             Vec::new()
         };
-        let applied_loaded = if loaded.is_some() {
-            std::fs::read(&applied_path)
-                .ok()
-                .and_then(|bytes| {
-                    serde_json::from_slice::<Option<LogIdOf<TypeConfig>>>(&bytes).ok()
-                })
-                .flatten()
+        let applied_file: Option<AppliedFile> = if loaded.is_some() {
+            std::fs::read(&applied_path).ok().and_then(|bytes| {
+                let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+                if value.get("applied").is_some() {
+                    serde_json::from_value::<AppliedFile>(value).ok()
+                } else {
+                    let applied =
+                        serde_json::from_value::<Option<LogIdOf<TypeConfig>>>(value).ok()?;
+                    Some(AppliedFile { applied, total: 0 })
+                }
+            })
         } else {
             None
         };
+        let applied_loaded = applied_file.as_ref().and_then(|file| file.applied);
+        let applied_total = applied_file.as_ref().map(|file| file.total).unwrap_or(0);
         let (messages, applied_value, membership, base_count) = match loaded {
             Some(snapshot) => {
                 let SnapshotFile {
@@ -298,7 +312,9 @@ impl MessageSM {
                 snapshot_base_count: Arc::new(std::sync::atomic::AtomicUsize::new(base_count)),
                 applied_path: Some(Arc::new(applied_path)),
                 applied_persist_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-                total_hint: Arc::new(std::sync::atomic::AtomicUsize::new(base_count)),
+                total_hint: Arc::new(std::sync::atomic::AtomicUsize::new(
+                    base_count.max(applied_total),
+                )),
                 state_lock: Arc::new(tokio::sync::Mutex::new(())),
             },
             messages,
@@ -331,7 +347,10 @@ impl MessageSM {
         }
         self.applied_persist_ms
             .store(now, std::sync::atomic::Ordering::Relaxed);
-        let Ok(bytes) = serde_json::to_vec(&log_id) else {
+        let Ok(bytes) = serde_json::to_vec(&AppliedFile {
+            applied: log_id,
+            total: self.total_hint.load(std::sync::atomic::Ordering::Relaxed),
+        }) else {
             return;
         };
         let tmp = path.with_extension("applied.tmp");
