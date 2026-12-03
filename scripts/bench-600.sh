@@ -61,12 +61,21 @@ for id in 1 2 3; do
 done
 
 echo "waiting for raft leader..."
-sleep 30
-timeout $((SECONDS + 180)) docker run --rm --name bench-client --network "$NET" \
-  --entrypoint java "$CLIENT_IMAGE" \
-  -cp "/app/out:/app/lib/*" MqRustFullLink mqbench-ns:9877 "$TOPIC" 2 4 \
-  "$SECONDS" 256 3000 2>&1 | tee "$OUT/$TOPIC-$SECONDS.txt" | tail -1 || true
-docker rm -f bench-client >/dev/null 2>&1 || true
+sleep 45
+attempt=1
+while [ "$attempt" -le 3 ]; do
+  timeout $((SECONDS + 180)) docker run --rm --name bench-client --network "$NET" \
+    --entrypoint java "$CLIENT_IMAGE" \
+    -cp "/app/out:/app/lib/*" MqRustFullLink mqbench-ns:9877 "$TOPIC" 2 4 \
+    "$SECONDS" 256 3000 2>&1 | tee "$OUT/$TOPIC-$SECONDS.txt" | tail -1 || true
+  docker rm -f bench-client >/dev/null 2>&1 || true
+  if grep -q 'FULL_LINK_RESULT' "$OUT/$TOPIC-$SECONDS.txt"; then
+    break
+  fi
+  echo "client attempt $attempt failed, retrying..."
+  attempt=$((attempt + 1))
+  sleep 10
+done
 
 {
   echo "config: SECONDS=$SECONDS CAP=$CAP NOWAIT=$NOWAIT ASYNC=$ASYNC ELECTION=$ELECTION_MIN/$ELECTION_MAX SNAPSHOT=$SNAPSHOT"

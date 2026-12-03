@@ -1,0 +1,1 @@
+FULL_LINK_RESULT sent=341248 failed=37376 received=390144 p50ms=267 p99ms=83019 seconds=600
