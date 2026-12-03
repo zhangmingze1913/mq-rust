@@ -620,6 +620,7 @@ Producer/Consumer (RocketMQ Java SDK)
 | [R547-异步 index_log](docs/rounds/R547-index-log-async.md) | 114k/197k |
 | [R548-异步 600s](docs/rounds/R548-async-600s.md) | 298k/43k |
 | [R549-R120 收束](docs/rounds/R549-r120-complete.md) | 140 项 |
+| [R557-字段语义](docs/rounds/R557-raft-state-semantics.md) | `docs/31` |
 | [图表索引](docs/图表索引.md) | PNG/PlantUML |
 
 分阶段报告：`docs/rounds/R01.md` … `R549`（R174/R185/R189/R200/R203/R206/R214/R215/R219/R221/R230/R231/R234/R248/R271/R288/R295/R316/R349/R361/R367/R375/R378/R396/R397/R402/R404/R408/R412/R418/R419/R431/R433/R442/R458/R478/R480/R498/R503/R504/R506/R512/R517/R527 为负结果）；剩余规划见 [28-剩余规划-排除5万](docs/28-剩余规划-排除5万.md)；1.0 剩余计划见 [22-1.0剩余工作计划](docs/22-1.0剩余工作计划.md)，接手见 [23-交付交接](docs/23-交付交接.md)；最终验收见 [16-最终验收报告](docs/16-最终验收报告.md)，交付说明见 [21-最终交付说明](docs/21-最终交付说明.md)，交付索引见 [20-交付索引](docs/20-交付索引.md)。
