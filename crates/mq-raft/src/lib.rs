@@ -910,7 +910,7 @@ impl MessageRaft {
                 election_timeout_min: 5_000,
                 election_timeout_max: 10_000,
                 snapshot_policy: openraft::SnapshotPolicy::LogsSinceLast(50000),
-                max_in_snapshot_log_to_keep: 1000,
+                max_in_snapshot_log_to_keep: 1_000_000,
                 purge_batch_size: 16,
                 ..Default::default()
             }
