@@ -950,12 +950,21 @@ impl MessageRaft {
         let peer_map = Arc::new(std::sync::RwLock::new(
             peers.iter().cloned().collect::<HashMap<u64, String>>(),
         ));
+        let env_ms = |name: &str, default: u64| {
+            std::env::var(name)
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(default)
+        };
+        let heartbeat = env_ms("MQ_RAFT_HEARTBEAT_MS", 1_000);
+        let election_min = env_ms("MQ_RAFT_ELECTION_MIN_MS", 5_000).max(heartbeat * 2);
+        let election_max = env_ms("MQ_RAFT_ELECTION_MAX_MS", 10_000).max(election_min + 1_000);
         let config = Arc::new(
             openraft::Config {
                 cluster_name: "mq-rust-raft".into(),
-                heartbeat_interval: 1_000,
-                election_timeout_min: 5_000,
-                election_timeout_max: 10_000,
+                heartbeat_interval: heartbeat,
+                election_timeout_min: election_min,
+                election_timeout_max: election_max,
                 snapshot_policy: openraft::SnapshotPolicy::LogsSinceLast(50000),
                 max_in_snapshot_log_to_keep: 1_000_000,
                 purge_batch_size: 16,
