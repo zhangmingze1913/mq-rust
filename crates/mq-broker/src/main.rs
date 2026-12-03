@@ -689,6 +689,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .unwrap_or_else(|| format!("127.0.0.1:{}", listen.port()));
         mq_broker::server::spawn_raft_route(std::sync::Arc::clone(raft), admin.clone(), advertise);
     }
+    let shutdown_raft = raft.clone();
     let config = BrokerConfig {
         listen,
         store,
@@ -756,8 +757,41 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         });
     }
-    run(config).await?;
+    tokio::select! {
+        result = run(config) => result?,
+        _ = shutdown_signal() => {
+            tracing::info!("shutdown signal received");
+            if let Some(raft) = shutdown_raft {
+                match raft.snapshot_now().await {
+                    Ok(()) => tracing::info!("snapshot persisted on shutdown"),
+                    Err(err) => tracing::warn!(error = %err, "snapshot on shutdown failed"),
+                }
+            }
+        }
+    }
     Ok(())
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut term =
+            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                Ok(signal) => signal,
+                Err(_) => {
+                    let _ = tokio::signal::ctrl_c().await;
+                    return;
+                }
+            };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 fn stored_from_command(
