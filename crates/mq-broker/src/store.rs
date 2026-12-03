@@ -70,6 +70,7 @@ static INDEX_QUERY_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 static INDEX_MAPS_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static INDEX_MSG_MAP_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static INDEX_PHYSICAL_MAP_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static INDEX_MAP_LOCK_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static INDEX_LOG_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static INDEX_FILE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static MSG_INDEX_QUERIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -129,11 +130,12 @@ pub fn index_breakdown_stats() -> (u64, u64, u64) {
     )
 }
 
-pub fn index_map_stats() -> (u64, u64) {
+pub fn index_map_stats() -> (u64, u64, u64) {
     use std::sync::atomic::Ordering;
     (
         INDEX_MSG_MAP_US.load(Ordering::Relaxed),
         INDEX_PHYSICAL_MAP_US.load(Ordering::Relaxed),
+        INDEX_MAP_LOCK_US.load(Ordering::Relaxed),
     )
 }
 
@@ -1401,8 +1403,13 @@ impl BrokerStore {
         let index_started = Instant::now();
         let maps_started = Instant::now();
         {
+            let lock_started = Instant::now();
             let mut msg_index = self.msg_index.write().unwrap();
             let mut physical_index = self.physical_index.write().unwrap();
+            INDEX_MAP_LOCK_US.fetch_add(
+                lock_started.elapsed().as_micros() as u64,
+                std::sync::atomic::Ordering::Relaxed,
+            );
             use std::sync::atomic::Ordering;
             for msg in &out {
                 let started = Instant::now();
