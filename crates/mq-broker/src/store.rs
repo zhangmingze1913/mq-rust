@@ -1408,7 +1408,9 @@ impl BrokerStore {
                 lock_started.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
-            msg_index.reserve(out.len());
+            if msg_index.capacity().saturating_sub(msg_index.len()) < out.len() {
+                msg_index.reserve(out.len().saturating_mul(2));
+            }
             use std::sync::atomic::Ordering;
             for msg in &out {
                 let started = Instant::now();
@@ -1426,7 +1428,13 @@ impl BrokerStore {
                 lock_started.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
-            physical_index.reserve(out.len());
+            if physical_index
+                .capacity()
+                .saturating_sub(physical_index.len())
+                < out.len()
+            {
+                physical_index.reserve(out.len().saturating_mul(2));
+            }
             use std::sync::atomic::Ordering;
             for msg in &out {
                 let started = Instant::now();
