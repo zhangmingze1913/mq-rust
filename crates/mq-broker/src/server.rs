@@ -704,9 +704,15 @@ async fn handle_command(
                     };
                     raft.write(command).await.map_err(MqError::Store)?;
                     tracing::debug!(msg_id = %msg.msg_id, "raft write committed");
-                    wait_applied(&config.store, &msg.msg_id)
-                        .await
-                        .ok_or_else(|| MqError::Store("raft applied message not found".into()))?
+                    if std::env::var("MQ_SEND_WAIT_APPLIED").as_deref() == Ok("0") {
+                        msg
+                    } else {
+                        wait_applied(&config.store, &msg.msg_id)
+                            .await
+                            .ok_or_else(|| {
+                                MqError::Store("raft applied message not found".into())
+                            })?
+                    }
                 } else {
                     config.store.append(msg)?
                 }
