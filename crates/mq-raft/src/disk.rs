@@ -230,7 +230,25 @@ impl DiskLogStore {
         })
     }
 
-    fn write_record(&self, record: &DiskRecord) {
+    fn write_record(&self, record: DiskRecord) {
+        self.write_records(vec![record]);
+    }
+
+    fn write_records(&self, records: Vec<DiskRecord>) {
+        if records.is_empty() {
+            return;
+        }
+        let mut buf = Vec::new();
+        for record in records {
+            let Ok(bytes) = bincode::serialize(&record) else {
+                continue;
+            };
+            buf.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+            buf.extend_from_slice(&bytes);
+        }
+        if buf.is_empty() {
+            return;
+        }
         let _guard = self.write_lock.lock().unwrap();
         let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)
@@ -239,12 +257,8 @@ impl DiskLogStore {
         else {
             return;
         };
-        if let Ok(bytes) = bincode::serialize(record) {
-            let len = (bytes.len() as u32).to_be_bytes();
-            let _ = file.write_all(&len);
-            let _ = file.write_all(&bytes);
-            let _ = file.flush();
-        }
+        let _ = file.write_all(&buf);
+        let _ = file.flush();
     }
 
     /// Rewrite the JSONL file from the in-memory state (compaction).
@@ -307,7 +321,7 @@ impl RaftLogStorage<TypeConfig> for DiskLogStore {
 
     async fn save_vote(&mut self, vote: &VoteOf<TypeConfig>) -> Result<(), io::Error> {
         self.state.lock().unwrap().vote = Some(*vote);
-        self.write_record(&DiskRecord::Vote { vote: *vote });
+        self.write_record(DiskRecord::Vote { vote: *vote });
         RaftLogStorage::save_vote(&mut Arc::clone(&self.inner), vote).await
     }
 
@@ -350,11 +364,14 @@ impl RaftLogStorage<TypeConfig> for DiskLogStore {
                 state.entries.sort_by_key(|e| e.index());
             }
         }
-        for entry in &entries {
-            self.write_record(&DiskRecord::Append {
-                entry: entry.clone(),
-            });
-        }
+        self.write_records(
+            entries
+                .iter()
+                .map(|entry| DiskRecord::Append {
+                    entry: entry.clone(),
+                })
+                .collect(),
+        );
         RaftLogStorage::append(&mut Arc::clone(&self.inner), entries, callback).await
     }
 
