@@ -332,8 +332,9 @@ fn run_commit_writer(mut log: CommitLog, rx: Receiver<WriteCmd>) {
                 }
                 let mut batches = vec![(msgs, reply)];
                 let mut total_msgs = batches[0].0.len();
+                let max_messages = commit_coalesce_max();
                 let mut pending = None;
-                while batches.len() < 64 && total_msgs < 4096 {
+                while batches.len() < 64 && total_msgs < max_messages {
                     match rx.try_recv() {
                         Ok(WriteCmd::Batch { msgs, reply }) => {
                             total_msgs += msgs.len();
@@ -365,6 +366,17 @@ fn run_commit_writer(mut log: CommitLog, rx: Receiver<WriteCmd>) {
 fn commit_coalesce_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("MQ_COMMIT_COALESCE").as_deref() != Ok("0"))
+}
+
+fn commit_coalesce_max() -> usize {
+    static MAX: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MAX.get_or_init(|| {
+        std::env::var("MQ_COMMIT_COALESCE_MAX")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(4096)
+    })
 }
 
 fn handle_write_cmd(log: &mut CommitLog, cmd: WriteCmd) {
