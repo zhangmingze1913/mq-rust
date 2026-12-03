@@ -150,6 +150,12 @@ struct SnapshotFile {
     membership: StoredMembershipOf<TypeConfig>,
 }
 
+#[derive(Serialize, Deserialize)]
+struct SnapshotBody {
+    messages: Vec<MessageCommand>,
+    total_messages: usize,
+}
+
 const SNAPSHOT_TAIL_MESSAGES: usize = 1000;
 /// Bound the in-memory diagnostic/replay tail; the broker's CommitLog is the
 /// durable source of truth, so this does not drop committed data.
@@ -486,11 +492,20 @@ impl RaftStateMachine<TypeConfig> for MessageSM {
         meta: &SnapshotMetaOf<TypeConfig>,
         snapshot: Self::SnapshotData,
     ) -> Result<(), io::Error> {
-        let restored: Vec<MessageCommand> = serde_json::from_slice(&snapshot.into_inner())
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+        let body = snapshot.into_inner();
+        let (restored, total) = match serde_json::from_slice::<SnapshotBody>(&body) {
+            Ok(body) => (body.messages, body.total_messages),
+            Err(_) => (
+                serde_json::from_slice::<Vec<MessageCommand>>(&body)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?,
+                0,
+            ),
+        };
         *self.messages.write().await = restored.clone();
-        self.total_hint
-            .store(restored.len(), std::sync::atomic::Ordering::Relaxed);
+        self.total_hint.store(
+            total.max(restored.len()),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         *self.applied.write().await = meta.last_log_id;
         self.persist_applied(meta.last_log_id, true);
         *self.membership.write().await = meta.last_membership.clone();
@@ -535,8 +550,11 @@ impl RaftSnapshotBuilder<TypeConfig> for MessageSM {
                 .cloned()
                 .collect()
         };
-        let body = serde_json::to_vec(&messages)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+        let body = serde_json::to_vec(&SnapshotBody {
+            messages: messages.clone(),
+            total_messages: total,
+        })
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
         let meta = SnapshotMetaOf::<TypeConfig> {
             last_log_id: *self.applied.read().await,
             last_membership: self.membership.read().await.clone(),
