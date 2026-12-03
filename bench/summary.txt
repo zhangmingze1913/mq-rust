@@ -1,0 +1,4 @@
+config: SECONDS=10 CAP=32 NOWAIT=0 ASYNC=0 ELECTION=15000/30000 SNAPSHOT=60
+result:
+FULL_LINK_RESULT sent=4352 failed=0 received=4352 p50ms=2672 p99ms=5069 seconds=10
+rpc_timeouts: 0
