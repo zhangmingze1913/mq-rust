@@ -44,6 +44,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::RwLock;
 
 pub mod disk;
+pub use disk::inspect_log;
 pub use disk::DiskLogStore;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -519,7 +520,10 @@ impl RaftSnapshotBuilder<TypeConfig> for MessageSM {
         &mut self,
     ) -> Result<SnapshotOf<TypeConfig, Self::SnapshotData>, io::Error> {
         let all = self.messages.read().await;
-        let total = all.len();
+        let total = self
+            .total_hint
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .max(all.len());
         let full = std::env::var("MQ_SNAPSHOT_FULL").as_deref() == Ok("1");
         let messages: Vec<_> = if full {
             all.clone()

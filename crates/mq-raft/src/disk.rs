@@ -82,6 +82,40 @@ fn legacy_record(line: &str) -> Option<DiskRecord> {
     Some(DiskRecord::Append { entry })
 }
 
+/// Read-only summary of a raft log, for diagnosing replay gaps.
+pub fn inspect_log(path: impl AsRef<Path>) -> io::Result<Vec<String>> {
+    let bytes = std::fs::read(path)?;
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos + 4 <= bytes.len() {
+        let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+        pos += 4;
+        if pos + len > bytes.len() {
+            out.push(format!("TRUNCATED at {pos} len={len}"));
+            break;
+        }
+        match bincode::deserialize::<DiskRecord>(&bytes[pos..pos + len]) {
+            Ok(DiskRecord::Append { entry }) => out.push(format!(
+                "Append index={} term={}",
+                entry.log_id.index(),
+                entry.log_id.leader_id.term
+            )),
+            Ok(DiskRecord::Purge { id }) => out.push(format!(
+                "Purge index={} term={}",
+                id.index(),
+                id.leader_id.term
+            )),
+            Ok(DiskRecord::Truncate { last }) => {
+                out.push(format!("Truncate last={:?}", last.map(|id| id.index())))
+            }
+            Ok(DiskRecord::Vote { vote }) => out.push(format!("Vote {:?}", vote)),
+            Err(err) => out.push(format!("BAD at {pos}: {err}")),
+        }
+        pos += len;
+    }
+    Ok(out)
+}
+
 fn apply_record(state: &mut DiskState, record: DiskRecord) {
     match record {
         DiskRecord::Vote { vote } => state.vote = Some(vote),
