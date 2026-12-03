@@ -331,10 +331,14 @@ fn run_commit_writer(mut log: CommitLog, rx: Receiver<WriteCmd>) {
                     continue;
                 }
                 let mut batches = vec![(msgs, reply)];
+                let mut total_msgs = batches[0].0.len();
                 let mut pending = None;
-                while batches.len() < 64 {
+                while batches.len() < 64 && total_msgs < 4096 {
                     match rx.try_recv() {
-                        Ok(WriteCmd::Batch { msgs, reply }) => batches.push((msgs, reply)),
+                        Ok(WriteCmd::Batch { msgs, reply }) => {
+                            total_msgs += msgs.len();
+                            batches.push((msgs, reply));
+                        }
                         Ok(other) => {
                             pending = Some(other);
                             break;
