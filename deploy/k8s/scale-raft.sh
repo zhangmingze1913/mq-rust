@@ -34,7 +34,7 @@ find_leader() {
         body=$(admin_get "$pod" /raft/state || true)
         leader=$(printf '%s' "$body" | sed -n 's/.*"leader":\([0-9][0-9]*\).*/\1/p')
         if [ -n "${leader:-}" ] && [ "$leader" != "null" ]; then
-            printf '%s %s\n' "$pod" "$leader"
+            printf '%s %s\n' "$STS-$((leader - 1))" "$leader"
             return 0
         fi
         i=$((i + 1))
