@@ -724,7 +724,21 @@ impl BrokerStore {
         let retry_records = retry_log.scan()?;
         let mut delay_log = CommitLog::open_dir(root.join("delay"), segment_bytes)?;
         let delay_records = delay_log.scan()?;
-        let mut index_log = CommitLog::open_dir(root.join("index"), segment_bytes)?;
+        // The message index log used to live in `<root>/index`, which collides
+        // with RocketMQ's IndexFile directory. Move the legacy metadata log to
+        // `index_log` before opening either of them.
+        let index_log_dir = root.join("index_log");
+        let legacy_index_dir = root.join("index");
+        if !index_log_dir.exists() && legacy_index_dir.is_dir() {
+            let candidate = legacy_index_dir.join("00000000000000000000");
+            let is_mqrust_log = std::fs::read(&candidate)
+                .map(|bytes| bytes.len() >= 4 && bytes[0..4] == [0x4D, 0x51, 0x52, 0x31])
+                .unwrap_or(false);
+            if is_mqrust_log {
+                std::fs::rename(&legacy_index_dir, &index_log_dir)?;
+            }
+        }
+        let mut index_log = CommitLog::open_dir(root.join("index_log"), segment_bytes)?;
         let index_records = index_log.scan()?;
         let mut offset_log = CommitLog::open_dir(root.join("offsets"), segment_bytes)?;
         let offset_records = offset_log.scan()?;
@@ -759,8 +773,22 @@ impl BrokerStore {
             index_log_tx: None,
             index_log_enabled,
             index_file: if index_enabled {
+                // RocketMQ keeps index files under `index/` with a 20-digit
+                // name; the historical mq-rust path was a single `indexfile`.
+                let index_path = if commitlog_format == mq_store::RecordFormat::RocketMq {
+                    let index_dir = root.join("index");
+                    std::fs::create_dir_all(&index_dir)?;
+                    let rocketmq_path = index_dir.join("00000000000000000000");
+                    let legacy = root.join("indexfile");
+                    if !rocketmq_path.exists() && legacy.exists() {
+                        let _ = std::fs::rename(&legacy, &rocketmq_path);
+                    }
+                    rocketmq_path
+                } else {
+                    root.join("indexfile")
+                };
                 Some(Mutex::new(IndexFile::open_with_capacity(
-                    root.join("indexfile"),
+                    index_path,
                     index_slots,
                     index_entries,
                 )?))
@@ -3566,6 +3594,90 @@ mod tests {
         let by_physical = store.find_by_physical(by_msg_id.physical_offset).unwrap();
         assert_eq!(by_physical.msg_id, "TSQ-1");
         assert!(store.find_by_physical(-42).is_none());
+    }
+
+    #[test]
+    fn rocketmq_format_uses_index_directory() {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-rocketmq-index-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = BrokerStore::open_sharded_with_group_segment_opts_format(
+            &dir,
+            1,
+            1,
+            false,
+            1024 * 1024,
+            true,
+            true,
+            false,
+            mq_store::RecordFormat::RocketMq,
+        )
+        .unwrap();
+        let mut msg = sample("idx", 0);
+        msg.msg_id = "RIDX-1".into();
+        store.append(msg).unwrap();
+        store.sync().unwrap();
+        assert!(
+            dir.join("index").join("00000000000000000000").exists(),
+            "RocketMQ keeps index files under index/"
+        );
+        assert!(!dir.join("indexfile").exists());
+        assert!(
+            dir.join("cq")
+                .join("idx")
+                .join("0")
+                .join("00000000000000000000")
+                .exists(),
+            "CQ uses byte-offset naming"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rocketmq_format_migrates_legacy_index_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-index-migrate-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        {
+            let store = BrokerStore::open(&dir, 1).unwrap();
+            let mut msg = sample("idx", 0);
+            msg.msg_id = "LEGACY-IDX-1".into();
+            store.append(msg).unwrap();
+            store.sync().unwrap();
+        }
+        assert!(dir.join("indexfile").exists());
+        let store = BrokerStore::open_sharded_with_group_segment_opts_format(
+            &dir,
+            1,
+            1,
+            false,
+            1024 * 1024,
+            true,
+            true,
+            false,
+            mq_store::RecordFormat::RocketMq,
+        )
+        .unwrap();
+        assert!(dir.join("index").join("00000000000000000000").exists());
+        assert!(!dir.join("indexfile").exists());
+        // NOTE: switching --commitlog-format on an existing store does not
+        // convert the commitlog records (MQR1 vs RocketMQ framing), so message
+        // recovery across the switch needs the migration tool planned for M3.5.
+        // Only the index-file relocation is asserted here.
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

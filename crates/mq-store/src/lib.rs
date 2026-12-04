@@ -393,6 +393,10 @@ impl CommitLog {
         let buf = frame_record(self.format, payload)?;
         Self::write_at(&mut segment.file, segment.len, &buf)?;
         segment.len += record_len as u64;
+        if self.format == RecordFormat::RocketMq && segment.len + 4 <= self.segment_bytes {
+            // RocketMQ marks the start of the unwritten tail with BLANK_MAGIC.
+            Self::write_blank(&mut segment.file, segment.len)?;
+        }
         segment.map = None;
         self.len = offset + record_len as u64;
         Ok(AppendResult {
@@ -714,6 +718,9 @@ impl CommitLog {
         }
         Self::write_at(&mut segment.file, segment.len, &buf)?;
         segment.len += total as u64;
+        if self.format == RecordFormat::RocketMq && segment.len + 4 <= self.segment_bytes {
+            Self::write_blank(&mut segment.file, segment.len)?;
+        }
         segment.map = None;
         self.len = offset;
         Ok(results)
@@ -1503,6 +1510,13 @@ mod tests {
         payload[0..4].copy_from_slice(&(100i32).to_be_bytes());
         payload[4] = 40;
         assert_eq!(log.append(&payload).unwrap().physical_offset, 4096);
+        // The first segment's written tail is marked blank for RocketMQ readers.
+        let first_tail = std::fs::read(&first).unwrap();
+        assert_eq!(
+            u32::from_be_bytes(first_tail[4000..4004].try_into().unwrap()),
+            BLANK_MAGIC,
+            "the byte after the last record is the blank marker"
+        );
         let second = dir.join("00000000000000004096");
         assert!(
             second.exists(),
