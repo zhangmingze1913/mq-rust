@@ -1,20 +1,23 @@
-//! Minimal RocketMQ-compatible NameServer for R1.
+//! RocketMQ-compatible NameServer.
 //!
-//! It serves a single static broker route so a Java 4.9.8 producer/consumer can
-//! resolve a topic and connect to `mq-broker`. Dynamic broker registration and
-//! multi-node route merging come in R2.
+//! Brokers register through `REGISTER_BROKER` (the same request doubles as the
+//! 30s heartbeat in RocketMQ) and `UNREGISTER_BROKER` removes them; route
+//! lookups answer from the registry. When nothing has registered, the static
+//! `--broker-addr` route keeps the single-node demo working.
 
 use bytes::BytesMut;
 use mq_common::Result as MqResult;
 use mq_protocol::request_code;
 use mq_protocol::response_code;
-use mq_protocol::route::TopicRouteData;
+use mq_protocol::route::{BrokerData, QueueData, TopicRouteData};
 use mq_protocol::{decode_frame, RemotingCommand};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+
+use crate::{BrokerRoute, RouteTable};
 
 #[derive(Clone, Debug)]
 pub struct NameServerConfig {
@@ -24,6 +27,8 @@ pub struct NameServerConfig {
     pub broker_addr: Arc<RwLock<String>>,
     pub queues: i32,
     pub topics: Arc<RwLock<HashSet<String>>>,
+    /// Brokers registered over the Remoting protocol (empty = static fallback).
+    pub routes: Arc<RouteTable>,
     pub admin_listen: Option<SocketAddr>,
     pub broker_epoch: Arc<RwLock<u64>>,
     pub fence_notify: Arc<Vec<String>>,
@@ -417,6 +422,90 @@ fn to_io(e: mq_common::MqError) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())
 }
 
+/// Build `TopicRouteData` from the live registry, falling back to the static
+/// single-broker route when no broker has registered.
+fn route_for(state: &NameServerConfig) -> TopicRouteData {
+    let groups = state.routes.groups();
+    if groups.is_empty() {
+        return TopicRouteData::single_broker(
+            state.cluster.clone(),
+            state.broker_name.clone(),
+            state.broker_addr.read().unwrap().clone(),
+            state.queues,
+        );
+    }
+    let mut queue_datas = Vec::with_capacity(groups.len());
+    let mut broker_datas = Vec::with_capacity(groups.len());
+    for ((cluster, broker_name), addrs) in groups {
+        queue_datas.push(QueueData {
+            broker_name: broker_name.clone(),
+            read_queue_nums: state.queues,
+            write_queue_nums: state.queues,
+            perm: 6,
+            topic_sys_flag: 0,
+        });
+        let mut broker_addrs = BTreeMap::new();
+        for (id, addr) in addrs {
+            broker_addrs.insert(id.to_string(), addr);
+        }
+        broker_datas.push(BrokerData {
+            cluster,
+            broker_name,
+            broker_addrs,
+        });
+    }
+    TopicRouteData {
+        order_topic_conf: None,
+        queue_datas,
+        broker_datas,
+        filter_server_table: BTreeMap::new(),
+    }
+}
+
+/// `GET_BROKER_CLUSTER_INFO` body: broker/cluster address tables.
+fn cluster_info(state: &NameServerConfig) -> serde_json::Value {
+    let groups = state.routes.groups();
+    let mut broker_addr_table = serde_json::Map::new();
+    let mut cluster_addr_table: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if groups.is_empty() {
+        broker_addr_table.insert(
+            state.broker_name.clone(),
+            serde_json::json!({
+                "cluster": state.cluster,
+                "brokerName": state.broker_name,
+                "brokerAddrs": { "0": state.broker_addr.read().unwrap().clone() },
+            }),
+        );
+        cluster_addr_table
+            .entry(state.cluster.clone())
+            .or_default()
+            .push(state.broker_name.clone());
+    } else {
+        for ((cluster, broker_name), addrs) in groups {
+            let mut addr_map = serde_json::Map::new();
+            for (id, addr) in addrs {
+                addr_map.insert(id.to_string(), serde_json::Value::String(addr));
+            }
+            broker_addr_table.insert(
+                broker_name.clone(),
+                serde_json::json!({
+                    "cluster": cluster,
+                    "brokerName": broker_name,
+                    "brokerAddrs": addr_map,
+                }),
+            );
+            cluster_addr_table
+                .entry(cluster)
+                .or_default()
+                .push(broker_name);
+        }
+    }
+    serde_json::json!({
+        "brokerAddrTable": broker_addr_table,
+        "clusterAddrTable": cluster_addr_table,
+    })
+}
+
 fn handle_command(
     cmd: RemotingCommand,
     state: &NameServerConfig,
@@ -429,14 +518,9 @@ fn handle_command(
             let topic = ext
                 .and_then(|m| m.get("topic"))
                 .ok_or_else(|| mq_common::MqError::Protocol("missing topic".into()))?;
-            let route = TopicRouteData::single_broker(
-                state.cluster.clone(),
-                state.broker_name.clone(),
-                state.broker_addr.read().unwrap().clone(),
-                state.queues,
-            );
+            let route = route_for(state);
             state.topics.write().unwrap().insert(topic.to_string());
-            tracing::info!(topic, broker = %state.broker_addr.read().unwrap(), "route lookup");
+            tracing::info!(topic, brokers = state.routes.len(), "route lookup");
             resp = resp.with_body(route.to_json()?);
         }
         request_code::GET_ALL_TOPIC_LIST_FROM_NAMESERVER => {
@@ -461,26 +545,78 @@ fn handle_command(
             resp = resp.with_body(body.to_string());
         }
         request_code::GET_BROKER_CLUSTER_INFO => {
-            let body = serde_json::json!({
-                "brokerAddrTable": {
-                    &state.broker_name: {
-                        "cluster": &state.cluster,
-                        "brokerName": &state.broker_name,
-                        "brokerAddrs": { "0": &*state.broker_addr.read().unwrap() }
-                    }
-                },
-                "clusterAddrTable": {
-                    &state.cluster: [&state.broker_name]
-                }
-            })
-            .to_string();
-            resp = resp.with_body(body);
+            resp = resp.with_body(cluster_info(state).to_string());
         }
-        request_code::HEART_BEAT
-        | request_code::REGISTER_BROKER
-        | request_code::UNREGISTER_BROKER => {
-            // Static R1 route: accept heartbeats/registrations without mutating it.
-            tracing::debug!(code = cmd.code, "namesrv control request");
+        request_code::REGISTER_BROKER => {
+            // RocketMQ `RegisterBrokerRequestHeader`: clusterName, brokerAddr,
+            // brokerName, brokerId (+ haServerAddr). The same request is the
+            // broker's periodic heartbeat.
+            let cluster = ext
+                .and_then(|m| m.get("clusterName"))
+                .unwrap_or(&state.cluster)
+                .to_string();
+            let broker_name = ext
+                .and_then(|m| m.get("brokerName"))
+                .unwrap_or(&state.broker_name)
+                .to_string();
+            let broker_id = ext
+                .and_then(|m| m.get("brokerId"))
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(0);
+            match ext.and_then(|m| m.get("brokerAddr")) {
+                Some(addr) if !addr.is_empty() => {
+                    let registry_was_empty = state.routes.is_empty();
+                    state.routes.register(BrokerRoute {
+                        cluster: cluster.clone(),
+                        broker_name: broker_name.clone(),
+                        broker_id,
+                        addr: addr.to_string(),
+                        last_seen_ms: mq_common::now_ms(),
+                    })?;
+                    // The static address backs the admin/fence endpoints. Let the
+                    // first registered master (or this namesrv's configured
+                    // broker) claim it; later masters must not hijack it.
+                    if broker_id == 0 && (registry_was_empty || broker_name == state.broker_name) {
+                        *state.broker_addr.write().unwrap() = addr.to_string();
+                    }
+                    tracing::info!(%cluster, %broker_name, broker_id, addr, "broker registered");
+                }
+                _ => {
+                    resp = RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("missing brokerAddr in REGISTER_BROKER");
+                }
+            }
+        }
+        request_code::UNREGISTER_BROKER => {
+            let cluster = ext
+                .and_then(|m| m.get("clusterName"))
+                .unwrap_or(&state.cluster)
+                .to_string();
+            let broker_name = ext
+                .and_then(|m| m.get("brokerName"))
+                .unwrap_or(&state.broker_name)
+                .to_string();
+            let broker_id = ext
+                .and_then(|m| m.get("brokerId"))
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(0);
+            state.routes.unregister(&cluster, &broker_name, broker_id);
+            tracing::info!(%cluster, %broker_name, broker_id, "broker unregistered");
+        }
+        request_code::HEART_BEAT => {
+            // Broker heartbeats may carry broker identity; client heartbeats do
+            // not and are simply acknowledged.
+            if let (Some(name), Some(id)) = (
+                ext.and_then(|m| m.get("brokerName")),
+                ext.and_then(|m| m.get("brokerId"))
+                    .and_then(|value| value.parse::<u64>().ok()),
+            ) {
+                let cluster = ext
+                    .and_then(|m| m.get("clusterName"))
+                    .unwrap_or(&state.cluster)
+                    .to_string();
+                state.routes.heartbeat(&cluster, name, id);
+            }
         }
         216 => {
             // DELETE_TOPIC_IN_NAMESRV: drop the static topic route.
@@ -508,6 +644,7 @@ mod tests {
             broker_addr: Arc::new(RwLock::new("127.0.0.1:10921".into())),
             queues: 8,
             topics: Arc::new(RwLock::new(HashSet::new())),
+            routes: Arc::new(RouteTable::default()),
             admin_listen: None,
             broker_epoch: Arc::new(RwLock::new(1)),
             fence_notify: Arc::new(Vec::new()),
@@ -579,5 +716,106 @@ mod tests {
         assert!(response.contains("\"epoch\":"));
         assert!(response.contains("\"syncStateSet\":"));
         assert!(response.contains("\"leaders\":"));
+    }
+
+    fn register_cmd(name: &str, id: u64, addr: &str) -> RemotingCommand {
+        let mut cmd = RemotingCommand::request(request_code::REGISTER_BROKER, 1);
+        cmd.put_ext("clusterName", "DefaultCluster");
+        cmd.put_ext("brokerName", name);
+        cmd.put_ext("brokerId", id.to_string());
+        cmd.put_ext("brokerAddr", addr);
+        cmd
+    }
+
+    #[test]
+    fn register_broker_builds_multi_broker_route() {
+        let state = config();
+        for (name, id, addr) in [
+            ("broker-a", 0u64, "127.0.0.1:10911"),
+            ("broker-a", 1, "127.0.0.1:10912"),
+            ("broker-b", 0, "127.0.0.1:10921"),
+        ] {
+            let resp = handle_command(register_cmd(name, id, addr), &state)
+                .unwrap()
+                .unwrap();
+            assert_eq!(resp.code, response_code::SUCCESS);
+        }
+        assert_eq!(state.routes.len(), 3);
+        // The master address also updates the static fallback used by the
+        // admin endpoints.
+        assert_eq!(&*state.broker_addr.read().unwrap(), "127.0.0.1:10911");
+
+        let mut cmd = RemotingCommand::request(request_code::GET_ROUTEINFO_BY_TOPIC, 2);
+        cmd.put_ext("topic", "orders");
+        let resp = handle_command(cmd, &state).unwrap().unwrap();
+        let route: TopicRouteData = serde_json::from_slice(&resp.body).unwrap();
+        assert_eq!(route.broker_datas.len(), 2);
+        assert_eq!(route.queue_datas.len(), 2);
+        let a = route
+            .broker_datas
+            .iter()
+            .find(|b| b.broker_name == "broker-a")
+            .unwrap();
+        assert_eq!(a.broker_addrs.len(), 2);
+        assert_eq!(a.broker_addrs["0"], "127.0.0.1:10911");
+        assert_eq!(a.broker_addrs["1"], "127.0.0.1:10912");
+        assert!(route
+            .broker_datas
+            .iter()
+            .any(|b| b.broker_name == "broker-b"));
+    }
+
+    #[test]
+    fn unregister_broker_removes_it_from_route() {
+        let state = config();
+        for (name, id, addr) in [
+            ("broker-a", 0u64, "127.0.0.1:10911"),
+            ("broker-a", 1, "127.0.0.1:10912"),
+        ] {
+            handle_command(register_cmd(name, id, addr), &state).unwrap();
+        }
+        let mut cmd = RemotingCommand::request(request_code::UNREGISTER_BROKER, 3);
+        cmd.put_ext("clusterName", "DefaultCluster");
+        cmd.put_ext("brokerName", "broker-a");
+        cmd.put_ext("brokerId", "1");
+        let resp = handle_command(cmd, &state).unwrap().unwrap();
+        assert_eq!(resp.code, response_code::SUCCESS);
+        assert_eq!(state.routes.len(), 1);
+        let route = route_for(&state);
+        assert_eq!(route.broker_datas.len(), 1);
+        assert_eq!(route.broker_datas[0].broker_addrs.len(), 1);
+    }
+
+    #[test]
+    fn register_without_address_is_rejected() {
+        let state = config();
+        let mut cmd = RemotingCommand::request(request_code::REGISTER_BROKER, 4);
+        cmd.put_ext("brokerName", "broker-x");
+        cmd.put_ext("brokerId", "0");
+        let resp = handle_command(cmd, &state).unwrap().unwrap();
+        assert_eq!(resp.code, response_code::SYSTEM_ERROR);
+        assert!(state.routes.is_empty());
+    }
+
+    #[test]
+    fn empty_registry_falls_back_to_static_route() {
+        let state = config();
+        let route = route_for(&state);
+        assert_eq!(route.broker_datas.len(), 1);
+        assert_eq!(route.broker_datas[0].broker_name, "broker-a");
+        assert_eq!(route.broker_datas[0].broker_addrs["0"], "127.0.0.1:10921");
+    }
+
+    #[test]
+    fn heartbeat_refreshes_registered_broker() {
+        let state = config();
+        handle_command(register_cmd("broker-a", 0, "127.0.0.1:10911"), &state).unwrap();
+        let mut cmd = RemotingCommand::request(request_code::HEART_BEAT, 5);
+        cmd.put_ext("clusterName", "DefaultCluster");
+        cmd.put_ext("brokerName", "broker-a");
+        cmd.put_ext("brokerId", "0");
+        let resp = handle_command(cmd, &state).unwrap().unwrap();
+        assert_eq!(resp.code, response_code::SUCCESS);
+        assert_eq!(state.routes.len(), 1);
     }
 }

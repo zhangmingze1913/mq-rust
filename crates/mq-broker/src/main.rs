@@ -21,6 +21,12 @@ struct Args {
     listen: String,
     #[arg(long, default_value = "127.0.0.1:9877")]
     namesrv: String,
+    /// Numeric broker id in the NameServer route table (0 = master, 1+ = slave).
+    #[arg(long, default_value_t = 0)]
+    broker_number: u64,
+    /// Register with the NameServer every N ms (0 disables registration).
+    #[arg(long, default_value_t = 30000)]
+    register_interval_ms: u64,
     #[arg(long, default_value_t = 8)]
     queues: i32,
     #[arg(long, default_value = "./data/broker")]
@@ -485,6 +491,37 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let producers = Arc::new(ProducerConnections::default());
     let metrics_addr: std::net::SocketAddr = args.metrics_listen.parse()?;
     tokio::spawn(serve(Arc::clone(&metrics), metrics_addr));
+    if args.register_interval_ms > 0 {
+        // RocketMQ brokers re-register every 30s; the same request acts as the
+        // NameServer heartbeat (there is no separate heartbeat to namesrv).
+        let namesrv = args.namesrv.clone();
+        let cluster = args.cluster.clone();
+        let broker_name = args.broker_id.clone();
+        let advertise = args
+            .advertise
+            .clone()
+            .unwrap_or_else(|| args.advertise_addr.clone());
+        let broker_number = args.broker_number;
+        let interval = args.register_interval_ms;
+        tokio::spawn(async move {
+            loop {
+                match register_broker(&namesrv, &cluster, &broker_name, broker_number, &advertise)
+                    .await
+                {
+                    Ok(0) => {
+                        tracing::debug!(%namesrv, %advertise, "broker registered with namesrv")
+                    }
+                    Ok(code) => {
+                        tracing::warn!(%namesrv, code, "namesrv rejected broker registration")
+                    }
+                    Err(err) => {
+                        tracing::warn!(%namesrv, %err, "namesrv registration failed")
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(interval)).await;
+            }
+        });
+    }
     {
         let stats_store = Arc::clone(&store);
         let stats_metrics = Arc::clone(&metrics);
@@ -936,5 +973,51 @@ fn promote(admin: &str, advertise: &str) {
         let mut buf = [0u8; 256];
         let _ = stream.read(&mut buf);
         tracing::warn!(advertise, "replica promoted in namesrv");
+    }
+}
+
+/// Send one `REGISTER_BROKER` to the NameServer and return its response code.
+///
+/// RocketMQ brokers call `registerBrokerAll` every 30s; that request doubles as
+/// the namesrv heartbeat, so a broker that stops registering is eventually
+/// pruned from the route table.
+async fn register_broker(
+    namesrv: &str,
+    cluster: &str,
+    broker_name: &str,
+    broker_id: u64,
+    addr: &str,
+) -> Result<i32, String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(namesrv)
+        .await
+        .map_err(|err| format!("connect {namesrv}: {err}"))?;
+    let mut cmd =
+        mq_protocol::RemotingCommand::request(mq_protocol::request_code::REGISTER_BROKER, 1);
+    cmd.put_ext("clusterName", cluster);
+    cmd.put_ext("brokerName", broker_name);
+    cmd.put_ext("brokerId", broker_id.to_string());
+    cmd.put_ext("brokerAddr", addr);
+    let bytes = cmd.encode().map_err(|err| err.to_string())?;
+    stream
+        .write_all(&bytes)
+        .await
+        .map_err(|err| format!("write registration: {err}"))?;
+    let mut buf = bytes::BytesMut::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let read = stream
+            .read(&mut chunk)
+            .await
+            .map_err(|err| format!("read registration response: {err}"))?;
+        if read == 0 {
+            return Err("namesrv closed the connection".into());
+        }
+        buf.extend_from_slice(&chunk[..read]);
+        if let Some(frame) = mq_protocol::decode_frame(&mut buf).map_err(|err| err.to_string())? {
+            let resp =
+                mq_protocol::RemotingCommand::decode(frame).map_err(|err| err.to_string())?;
+            return Ok(resp.code);
+        }
     }
 }

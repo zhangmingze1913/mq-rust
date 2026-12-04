@@ -1,11 +1,18 @@
-//! Nameserver routing table (R1 scaffold).
+//! Nameserver routing table.
 //!
-//! The real implementation will speak the RocketMQ Remoting protocol and
-//! support broker registration / heartbeat / route lookup. This module keeps
-//! the route model testable without a network.
+//! Brokers register through the Remoting protocol (`REGISTER_BROKER`, which in
+//! RocketMQ doubles as the 30s heartbeat), can be removed with
+//! `UNREGISTER_BROKER`, and `GET_ROUTEINFO_BY_TOPIC` answers from this table.
+//! When no broker has registered yet the server falls back to the single static
+//! broker configured on the command line, which keeps the native/demo setup
+//! working.
+//!
+//! Registry shape mirrors RocketMQ `RouteInfoManager`: brokers are keyed by
+//! `(cluster, brokerName, brokerId)`, so a master (`brokerId=0`) and its slave
+//! (`brokerId=1`) merge into one `BrokerData` with `brokerAddrs = {"0":..,"1":..}`.
 
 use mq_common::{MqError, Result};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::RwLock;
 
 pub mod controller;
@@ -17,11 +24,17 @@ pub struct BrokerRoute {
     pub broker_name: String,
     pub broker_id: u64,
     pub addr: String,
+    /// Wall-clock milliseconds of the last register/heartbeat.
+    pub last_seen_ms: i64,
 }
 
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct RouteTable {
     brokers: RwLock<HashMap<String, BrokerRoute>>,
+}
+
+fn key(cluster: &str, broker_name: &str, broker_id: u64) -> String {
+    format!("{cluster}/{broker_name}/{broker_id}")
 }
 
 impl RouteTable {
@@ -29,18 +42,67 @@ impl RouteTable {
         if route.addr.is_empty() {
             return Err(MqError::Invalid("broker address is empty".into()));
         }
-        let key = format!("{}:{}", route.broker_name, route.broker_id);
+        if route.broker_name.is_empty() {
+            return Err(MqError::Invalid("broker name is empty".into()));
+        }
+        let key = key(&route.cluster, &route.broker_name, route.broker_id);
         self.brokers.write().unwrap().insert(key, route);
         Ok(())
     }
 
-    pub fn unregister(&self, broker_name: &str, broker_id: u64) {
-        let key = format!("{broker_name}:{broker_id}");
-        self.brokers.write().unwrap().remove(&key);
+    pub fn unregister(&self, cluster: &str, broker_name: &str, broker_id: u64) {
+        self.brokers
+            .write()
+            .unwrap()
+            .remove(&key(cluster, broker_name, broker_id));
+    }
+
+    /// Refresh `last_seen_ms` when the broker re-registers (heartbeat).
+    pub fn heartbeat(&self, cluster: &str, broker_name: &str, broker_id: u64) -> bool {
+        let mut brokers = self.brokers.write().unwrap();
+        match brokers.get_mut(&key(cluster, broker_name, broker_id)) {
+            Some(route) => {
+                route.last_seen_ms = mq_common::now_ms();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Drop brokers that have not re-registered within `ttl_ms`.
+    pub fn prune_stale(&self, ttl_ms: i64) -> usize {
+        if ttl_ms <= 0 {
+            return 0;
+        }
+        let now = mq_common::now_ms();
+        let mut brokers = self.brokers.write().unwrap();
+        let before = brokers.len();
+        brokers.retain(|_, route| now.saturating_sub(route.last_seen_ms) <= ttl_ms);
+        before - brokers.len()
     }
 
     pub fn list(&self) -> Vec<BrokerRoute> {
         self.brokers.read().unwrap().values().cloned().collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.brokers.read().unwrap().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Broker groups keyed by `(cluster, brokerName)` with broker-id → address.
+    pub fn groups(&self) -> BTreeMap<(String, String), BTreeMap<u64, String>> {
+        let mut groups: BTreeMap<(String, String), BTreeMap<u64, String>> = BTreeMap::new();
+        for route in self.brokers.read().unwrap().values() {
+            groups
+                .entry((route.cluster.clone(), route.broker_name.clone()))
+                .or_default()
+                .insert(route.broker_id, route.addr.clone());
+        }
+        groups
     }
 }
 
@@ -48,18 +110,53 @@ impl RouteTable {
 mod tests {
     use super::*;
 
+    fn route(name: &str, id: u64, addr: &str) -> BrokerRoute {
+        BrokerRoute {
+            cluster: "DefaultCluster".into(),
+            broker_name: name.into(),
+            broker_id: id,
+            addr: addr.into(),
+            last_seen_ms: mq_common::now_ms(),
+        }
+    }
+
     #[test]
     fn register_and_remove() {
         let t = RouteTable::default();
-        t.register(BrokerRoute {
-            cluster: "DefaultCluster".into(),
-            broker_name: "broker-a".into(),
-            broker_id: 0,
-            addr: "127.0.0.1:10911".into(),
-        })
-        .unwrap();
+        t.register(route("broker-a", 0, "127.0.0.1:10911")).unwrap();
         assert_eq!(t.list().len(), 1);
-        t.unregister("broker-a", 0);
+        t.unregister("DefaultCluster", "broker-a", 0);
         assert!(t.list().is_empty());
+    }
+
+    #[test]
+    fn master_and_slave_share_one_group() {
+        let t = RouteTable::default();
+        t.register(route("broker-a", 0, "127.0.0.1:10911")).unwrap();
+        t.register(route("broker-a", 1, "127.0.0.1:10912")).unwrap();
+        t.register(route("broker-b", 0, "127.0.0.1:10921")).unwrap();
+        let groups = t.groups();
+        assert_eq!(groups.len(), 2);
+        let a = &groups[&("DefaultCluster".to_string(), "broker-a".to_string())];
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[&0], "127.0.0.1:10911");
+        assert_eq!(a[&1], "127.0.0.1:10912");
+    }
+
+    #[test]
+    fn heartbeat_and_stale_pruning() {
+        let t = RouteTable::default();
+        t.register(route("broker-a", 0, "127.0.0.1:10911")).unwrap();
+        assert!(t.heartbeat("DefaultCluster", "broker-a", 0));
+        assert!(!t.heartbeat("DefaultCluster", "missing", 0));
+        // ttl=0 disables pruning.
+        assert_eq!(t.prune_stale(0), 0);
+        assert_eq!(t.len(), 1);
+    }
+
+    #[test]
+    fn empty_address_is_rejected() {
+        let t = RouteTable::default();
+        assert!(t.register(route("broker-a", 0, "")).is_err());
     }
 }

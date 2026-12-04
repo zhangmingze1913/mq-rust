@@ -66,6 +66,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         broker_addr: std::sync::Arc::new(std::sync::RwLock::new(broker_addr)),
         queues: args.queues,
         topics: std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashSet::new())),
+        routes: std::sync::Arc::new(mq_namesrv::RouteTable::default()),
         admin_listen: args.admin_listen.map(|a| a.parse()).transpose()?,
         broker_epoch: std::sync::Arc::new(std::sync::RwLock::new(epoch)),
         fence_notify: std::sync::Arc::new(
