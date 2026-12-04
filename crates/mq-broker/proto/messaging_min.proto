@@ -298,6 +298,71 @@ message EndTransactionResponse {
   Status status = 1;
 }
 
+message AdminSendMessageRequest {
+  Resource topic = 1;
+  optional string tag = 2;
+  optional string key = 3;
+  bytes body = 4;
+  map<string, string> user_properties = 5;
+  optional SystemProperties system_properties = 6;
+}
+
+message AdminSendMessageResponse {
+  Status status = 1;
+  string message_id = 2;
+}
+
+message DescribeTopicStatusRequest {
+  Resource topic = 1;
+}
+
+message DescribeTopicStatusResponse {
+  Status status = 1;
+  MessageType topic_message_type = 2;
+  optional string description = 3;
+  optional google.protobuf.Timestamp create_timestamp = 4;
+  map<string, string> tags = 5;
+}
+
+message GetTopicRouteRequest {
+  enum NetworkType {
+    NETWORK_TYPE_UNSPECIFIED = 0;
+    INTERNET = 1;
+    INTRANET = 2;
+    VIP = 3;
+  }
+  Resource topic = 1;
+  NetworkType network_type = 2;
+  string protocol_type = 3;
+  bool stream_request_type = 4;
+  string client_address = 5;
+}
+
+message GetTopicRouteResponse {
+  Status status = 1;
+  string topic_route_data = 2;
+}
+
+message GetProxyRuntimeStatsRequest {}
+
+message GetProxyRuntimeStatsResponse {
+  Status status = 1;
+  string proxy_name = 2;
+  string version = 3;
+  double in_tps = 4;
+  double out_tps = 5;
+  int64 connections = 6;
+  int64 producers = 7;
+  int64 consumers = 8;
+}
+
+service Admin {
+  rpc AdminSendMessage(AdminSendMessageRequest) returns (AdminSendMessageResponse) {}
+  rpc DescribeTopicStatus(DescribeTopicStatusRequest) returns (DescribeTopicStatusResponse) {}
+  rpc GetTopicRoute(GetTopicRouteRequest) returns (GetTopicRouteResponse) {}
+  rpc GetProxyRuntimeStats(GetProxyRuntimeStatsRequest) returns (GetProxyRuntimeStatsResponse) {}
+}
+
 service MessagingService {
   rpc SendMessage(SendMessageRequest) returns (SendMessageResponse) {}
   rpc ReceiveMessage(ReceiveMessageRequest) returns (stream ReceiveMessageResponse) {}

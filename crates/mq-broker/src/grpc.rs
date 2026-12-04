@@ -34,6 +34,7 @@ pub mod messaging {
     include!(concat!(env!("OUT_DIR"), "/apache.rocketmq.v2.rs"));
 }
 
+use messaging::admin_server::{Admin as MqAdmin, AdminServer as MqAdminServer};
 use messaging::messaging_service_server::{MessagingService, MessagingServiceServer};
 
 #[derive(Clone)]
@@ -788,6 +789,173 @@ impl Admin for AdminSvc {
     }
 }
 
+/// Subset of the upstream `apache.rocketmq.v2.Admin` control plane.
+#[derive(Clone)]
+pub struct MessagingAdminSvc {
+    store: Arc<BrokerStore>,
+    advertise: Arc<String>,
+}
+
+#[tonic::async_trait]
+impl MqAdmin for MessagingAdminSvc {
+    async fn admin_send_message(
+        &self,
+        request: Request<messaging::AdminSendMessageRequest>,
+    ) -> Result<Response<messaging::AdminSendMessageResponse>, Status> {
+        let request = request.into_inner();
+        let topic = request.topic.map(|topic| topic.name).unwrap_or_default();
+        if topic.is_empty() || request.body.is_empty() {
+            return Ok(Response::new(messaging::AdminSendMessageResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "topic and body are required",
+                )),
+                message_id: String::new(),
+            }));
+        }
+        let msg_id = mq_protocol::message::new_msg_id();
+        let mut properties = String::new();
+        for (key, value) in &request.user_properties {
+            properties.push_str(key);
+            properties.push('\u{1}');
+            properties.push_str(value);
+            properties.push('\u{2}');
+        }
+        if let Some(tag) = request.tag.filter(|tag| !tag.is_empty()) {
+            properties.push_str("TAGS\u{1}");
+            properties.push_str(&tag);
+            properties.push('\u{2}');
+        }
+        if let Some(key) = request.key.filter(|key| !key.is_empty()) {
+            properties.push_str("KEYS\u{1}");
+            properties.push_str(&key);
+            properties.push('\u{2}');
+        }
+        properties.push_str("UNIQ_KEY\u{1}");
+        properties.push_str(&msg_id);
+        properties.push('\u{2}');
+        let now = mq_common::now_ms();
+        let stored = StoredMessage {
+            msg_id: msg_id.clone(),
+            topic,
+            queue_id: 0,
+            queue_offset: 0,
+            physical_offset: 0,
+            sys_flag: 0,
+            flag: 0,
+            born_timestamp: now,
+            born_host: [127, 0, 0, 1],
+            born_port: 0,
+            store_timestamp: now,
+            store_host: [127, 0, 0, 1],
+            store_port: 0,
+            reconsume_times: 0,
+            prepared_transaction_offset: 0,
+            body: bytes::Bytes::from(request.body),
+            properties,
+        };
+        Ok(Response::new(match self.store.append(stored) {
+            Ok(saved) => messaging::AdminSendMessageResponse {
+                status: Some(status_ok()),
+                message_id: saved.msg_id,
+            },
+            Err(err) => messaging::AdminSendMessageResponse {
+                status: Some(grpc_status(
+                    messaging::Code::InternalServerError,
+                    err.to_string(),
+                )),
+                message_id: String::new(),
+            },
+        }))
+    }
+
+    async fn describe_topic_status(
+        &self,
+        request: Request<messaging::DescribeTopicStatusRequest>,
+    ) -> Result<Response<messaging::DescribeTopicStatusResponse>, Status> {
+        let topic = request
+            .into_inner()
+            .topic
+            .map(|topic| topic.name)
+            .unwrap_or_default();
+        if topic.is_empty() {
+            return Ok(Response::new(messaging::DescribeTopicStatusResponse {
+                status: Some(grpc_status(
+                    messaging::Code::IllegalTopic,
+                    "topic is required",
+                )),
+                topic_message_type: messaging::MessageType::Unspecified as i32,
+                ..Default::default()
+            }));
+        }
+        Ok(Response::new(messaging::DescribeTopicStatusResponse {
+            status: Some(status_ok()),
+            topic_message_type: messaging::MessageType::Normal as i32,
+            description: None,
+            create_timestamp: None,
+            tags: std::collections::HashMap::new(),
+        }))
+    }
+
+    async fn get_topic_route(
+        &self,
+        request: Request<messaging::GetTopicRouteRequest>,
+    ) -> Result<Response<messaging::GetTopicRouteResponse>, Status> {
+        let topic = request
+            .into_inner()
+            .topic
+            .map(|topic| topic.name)
+            .unwrap_or_default();
+        if topic.is_empty() {
+            return Ok(Response::new(messaging::GetTopicRouteResponse {
+                status: Some(grpc_status(
+                    messaging::Code::IllegalTopic,
+                    "topic is required",
+                )),
+                topic_route_data: String::new(),
+            }));
+        }
+        let route = mq_protocol::route::TopicRouteData::single_broker(
+            "DefaultCluster",
+            self.advertise.to_string(),
+            self.advertise.to_string(),
+            self.store.queue_nums(),
+        );
+        let json = match route.to_json() {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).to_string(),
+            Err(err) => {
+                return Ok(Response::new(messaging::GetTopicRouteResponse {
+                    status: Some(grpc_status(
+                        messaging::Code::InternalServerError,
+                        err.to_string(),
+                    )),
+                    topic_route_data: String::new(),
+                }));
+            }
+        };
+        Ok(Response::new(messaging::GetTopicRouteResponse {
+            status: Some(status_ok()),
+            topic_route_data: json,
+        }))
+    }
+
+    async fn get_proxy_runtime_stats(
+        &self,
+        _request: Request<messaging::GetProxyRuntimeStatsRequest>,
+    ) -> Result<Response<messaging::GetProxyRuntimeStatsResponse>, Status> {
+        Ok(Response::new(messaging::GetProxyRuntimeStatsResponse {
+            status: Some(status_ok()),
+            proxy_name: self.advertise.to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            in_tps: 0.0,
+            out_tps: 0.0,
+            connections: 0,
+            producers: 0,
+            consumers: 0,
+        }))
+    }
+}
+
 pub struct GrpcTls {
     pub cert: String,
     pub key: String,
@@ -834,6 +1002,10 @@ pub async fn serve(
         store: Arc::clone(&store),
         metrics,
     };
+    let messaging_admin = MessagingAdminSvc {
+        store: Arc::clone(&store),
+        advertise: Arc::clone(&advertise),
+    };
     let messaging = MessagingSvc {
         store,
         advertise,
@@ -843,6 +1015,7 @@ pub async fn serve(
         tonic::transport::Server::builder()
             .add_service(AdminServer::new(svc))
             .add_service(MessagingServiceServer::new(messaging))
+            .add_service(MqAdminServer::new(messaging_admin))
             .serve(addr)
             .await?;
         return Ok(());
@@ -856,6 +1029,7 @@ pub async fn serve(
         let server = builder
             .add_service(AdminServer::new(svc.clone()))
             .add_service(MessagingServiceServer::new(messaging.clone()))
+            .add_service(MqAdminServer::new(messaging_admin.clone()))
             .serve_with_shutdown(addr, async move {
                 let _ = shutdown_rx.await;
             });

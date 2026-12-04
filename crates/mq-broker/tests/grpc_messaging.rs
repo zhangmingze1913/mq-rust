@@ -8,10 +8,12 @@ use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use mq_broker::grpc::messaging::admin_client::AdminClient;
 use mq_broker::grpc::messaging::messaging_service_client::MessagingServiceClient;
 use mq_broker::grpc::messaging::{
-    receive_message_response::Content, AckMessageEntry, AckMessageRequest,
-    ChangeInvisibleDurationRequest, ClientType, Code, EndTransactionRequest, HeartbeatRequest,
+    receive_message_response::Content, AckMessageEntry, AckMessageRequest, AdminSendMessageRequest,
+    ChangeInvisibleDurationRequest, ClientType, Code, DescribeTopicStatusRequest,
+    EndTransactionRequest, GetProxyRuntimeStatsRequest, GetTopicRouteRequest, HeartbeatRequest,
     Message, MessageQueue, MessageType, NotifyClientTerminationRequest, Permission,
     QueryAssignmentRequest, QueryRouteRequest, ReceiveMessageRequest, Resource, SendMessageRequest,
     Settings, SystemProperties, TelemetryCommand, TransactionResolution, TransactionSource,
@@ -755,6 +757,114 @@ fn grpc_end_transaction_commits_and_rolls_back() {
         .expect("commit unknown")
         .into_inner();
     assert_eq!(unknown.status.as_ref().unwrap().code, Code::NotFound as i32);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_admin_service_queries_and_sends() {
+    let dir = temp_dir("grpc-admin");
+    std::fs::create_dir_all(&dir).unwrap();
+    let remoting = free_port();
+    let grpc = free_port();
+    let mut child = spawn_broker(&dir, remoting, grpc);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let address = format!("http://127.0.0.1:{grpc}");
+    let mut admin = runtime
+        .block_on(AdminClient::connect(address.clone()))
+        .expect("connect admin");
+
+    let stats = runtime
+        .block_on(admin.get_proxy_runtime_stats(GetProxyRuntimeStatsRequest {}))
+        .expect("runtime stats")
+        .into_inner();
+    assert_eq!(stats.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert!(!stats.version.is_empty());
+    assert_eq!(stats.proxy_name, format!("127.0.0.1:{remoting}"));
+
+    let sent = runtime
+        .block_on(admin.admin_send_message(AdminSendMessageRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "admin-grpc-topic".into(),
+            }),
+            tag: Some("console".into()),
+            key: Some("k-admin".into()),
+            body: b"admin-hello".to_vec(),
+            user_properties: std::collections::HashMap::new(),
+            system_properties: None,
+        }))
+        .expect("admin send")
+        .into_inner();
+    assert_eq!(sent.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert!(!sent.message_id.is_empty());
+
+    let consumer =
+        Consumer::new("admin-grpc-consumer", vec![]).with_broker(format!("127.0.0.1:{remoting}"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let result = runtime
+            .block_on(consumer.pull("admin-grpc-topic", 0, 0, 32))
+            .expect("pull admin message");
+        if !result.messages.is_empty() {
+            assert_eq!(result.messages[0].body, b"admin-hello");
+            assert!(result.messages[0].properties.contains("TAGS\u{1}console"));
+            break;
+        }
+        assert!(Instant::now() < deadline, "admin message not visible");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let described = runtime
+        .block_on(admin.describe_topic_status(DescribeTopicStatusRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "admin-grpc-topic".into(),
+            }),
+        }))
+        .expect("describe topic")
+        .into_inner();
+    assert_eq!(described.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert_eq!(described.topic_message_type, MessageType::Normal as i32);
+
+    let missing = runtime
+        .block_on(admin.describe_topic_status(DescribeTopicStatusRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: String::new(),
+            }),
+        }))
+        .expect("describe empty topic")
+        .into_inner();
+    assert_eq!(
+        missing.status.as_ref().unwrap().code,
+        Code::IllegalTopic as i32
+    );
+
+    let route = runtime
+        .block_on(admin.get_topic_route(GetTopicRouteRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "admin-grpc-topic".into(),
+            }),
+            network_type: 0,
+            protocol_type: "grpc".into(),
+            stream_request_type: false,
+            client_address: "127.0.0.1:0".into(),
+        }))
+        .expect("topic route")
+        .into_inner();
+    assert_eq!(route.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert!(route.topic_route_data.contains("\"brokerDatas\""));
+    assert!(route
+        .topic_route_data
+        .contains(&format!("127.0.0.1:{remoting}")));
 
     let _ = child.kill();
     let _ = child.wait();
