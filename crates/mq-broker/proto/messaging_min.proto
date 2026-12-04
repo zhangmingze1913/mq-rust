@@ -265,9 +265,83 @@ message NotifyClientTerminationResponse {
   Status status = 1;
 }
 
+enum Language {
+  LANGUAGE_UNSPECIFIED = 0;
+  JAVA = 1;
+  CPP = 2;
+  DOT_NET = 3;
+  GOLANG = 4;
+  RUST = 5;
+  PYTHON = 6;
+  PHP = 7;
+  NODE_JS = 8;
+  RUBY = 9;
+  OBJECTIVE_C = 10;
+  DART = 11;
+  KOTLIN = 12;
+}
+
+message UA {
+  Language language = 1;
+  string version = 2;
+}
+
+message SubscriptionEntry {
+  Resource topic = 1;
+  FilterExpression expression = 2;
+}
+
+message ExponentialBackoff {
+  google.protobuf.Duration initial = 1;
+  google.protobuf.Duration max = 2;
+  float multiplier = 3;
+}
+
+message CustomizedBackoff {
+  repeated google.protobuf.Duration next = 1;
+}
+
+message RetryPolicy {
+  int32 max_attempts = 1;
+  oneof strategy {
+    ExponentialBackoff exponential_backoff = 2;
+    CustomizedBackoff customized_backoff = 3;
+  }
+}
+
+message Publishing {
+  repeated Resource topics = 1;
+  int32 max_body_size = 2;
+  bool validate_message_type = 3;
+}
+
+message Subscription {
+  optional Resource group = 1;
+  repeated SubscriptionEntry subscriptions = 2;
+  optional bool fifo = 3;
+  optional int32 receive_batch_size = 4;
+  optional google.protobuf.Duration long_polling_timeout = 5;
+  optional int32 lite_subscription_quota = 6;
+  optional int32 max_lite_topic_size = 7;
+}
+
+message Metric {
+  bool on = 1;
+  optional Endpoints endpoints = 2;
+}
+
 message Settings {
   optional ClientType client_type = 1;
+  optional Endpoints access_point = 2;
+  optional RetryPolicy backoff_policy = 3;
   optional google.protobuf.Duration request_timeout = 4;
+  oneof pub_sub {
+    Publishing publishing = 5;
+    Subscription subscription = 6;
+  }
+  UA user_agent = 7;
+  Metric metric = 8;
+  map<string, string> client_properties = 9;
 }
 
 message TelemetryCommand {

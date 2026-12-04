@@ -213,6 +213,13 @@ fn message_to_proto(group: &str, msg: StoredMessage) -> messaging::Message {
         }
     }
     let receipt_handle = encode_receipt(group, &msg.topic, msg.queue_id, msg.queue_offset);
+    let mut crc = crc32fast::Hasher::new();
+    crc.update(&msg.body);
+    let body_digest = messaging::Digest {
+        r#type: messaging::DigestType::Crc32 as i32,
+        // Java's Long.toHexString(...).toUpperCase(): uppercase, no padding.
+        checksum: format!("{:X}", crc.finalize()),
+    };
     messaging::Message {
         topic: Some(messaging::Resource {
             resource_namespace: String::new(),
@@ -223,7 +230,7 @@ fn message_to_proto(group: &str, msg: StoredMessage) -> messaging::Message {
             tag,
             keys,
             message_id: msg.msg_id,
-            body_digest: None,
+            body_digest: Some(body_digest),
             body_encoding: messaging::Encoding::Identity as i32,
             message_type: messaging::MessageType::Normal as i32,
             born_timestamp: Some(millis_to_timestamp(msg.born_timestamp)),
@@ -253,6 +260,78 @@ fn status_frame(
         content: Some(messaging::receive_message_response::Content::Status(
             grpc_status(code, message),
         )),
+    }
+}
+
+/// Broker-side settings sent back over telemetry, mirroring what a 5.x broker
+/// advertises to clients: a body-size limit for producers and batch/long-poll
+/// hints for consumers.
+fn server_settings(client: &messaging::Settings) -> messaging::Settings {
+    let client_type = client.client_type.unwrap_or(0);
+    let pub_sub = match client_type {
+        x if x == messaging::ClientType::Producer as i32 => {
+            let topics = match &client.pub_sub {
+                Some(messaging::settings::PubSub::Publishing(publishing)) => {
+                    publishing.topics.clone()
+                }
+                _ => Vec::new(),
+            };
+            Some(messaging::settings::PubSub::Publishing(
+                messaging::Publishing {
+                    topics,
+                    max_body_size: 4 * 1024 * 1024,
+                    validate_message_type: false,
+                },
+            ))
+        }
+        x if x == messaging::ClientType::PushConsumer as i32
+            || x == messaging::ClientType::SimpleConsumer as i32 =>
+        {
+            let group = match &client.pub_sub {
+                Some(messaging::settings::PubSub::Subscription(subscription)) => {
+                    subscription.group.clone()
+                }
+                _ => None,
+            };
+            Some(messaging::settings::PubSub::Subscription(
+                messaging::Subscription {
+                    group,
+                    subscriptions: Vec::new(),
+                    fifo: Some(false),
+                    receive_batch_size: Some(32),
+                    long_polling_timeout: Some(prost_types::Duration {
+                        seconds: 15,
+                        nanos: 0,
+                    }),
+                    lite_subscription_quota: None,
+                    max_lite_topic_size: None,
+                },
+            ))
+        }
+        _ => None,
+    };
+    messaging::Settings {
+        client_type: Some(client_type),
+        // The 5.x client always inherits the server's retry policy; an unset
+        // strategy throws "strategy must be exponential backoff".
+        backoff_policy: Some(messaging::RetryPolicy {
+            max_attempts: 3,
+            strategy: Some(messaging::retry_policy::Strategy::ExponentialBackoff(
+                messaging::ExponentialBackoff {
+                    initial: Some(prost_types::Duration {
+                        seconds: 1,
+                        nanos: 0,
+                    }),
+                    max: Some(prost_types::Duration {
+                        seconds: 10,
+                        nanos: 0,
+                    }),
+                    multiplier: 2.0,
+                },
+            )),
+        }),
+        pub_sub,
+        ..Default::default()
     }
 }
 
@@ -1159,12 +1238,13 @@ impl MessagingService for MessagingSvc {
                             // The 5.x client's ClientSessionImpl resolves its
                             // settingsInitFuture only when the broker sends a
                             // Settings command back; a bare Status is ignored and
-                            // the route fetch then times out. Echo the client
-                            // settings (our vendored subset keeps client_type).
+                            // the route fetch then times out. Answer with the
+                            // server's view: producers get a body-size limit,
+                            // consumers a Subscription.
                             messaging::TelemetryCommand {
                                 status: Some(status_ok()),
                                 command: Some(messaging::telemetry_command::Command::Settings(
-                                    settings,
+                                    server_settings(&settings),
                                 )),
                             }
                         }

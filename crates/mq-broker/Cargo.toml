@@ -23,6 +23,7 @@ mq-raft = { path = "../mq-raft" }
 mq-txn = { path = "../mq-txn" }
 parking_lot = "0.12"
 prost-types = "0.13"
+crc32fast.workspace = true
 tokio-stream = "0.1"
 
 [[bin]]

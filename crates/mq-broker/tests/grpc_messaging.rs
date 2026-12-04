@@ -654,7 +654,17 @@ fn grpc_telemetry_and_client_termination() {
         command: Some(
             mq_broker::grpc::messaging::telemetry_command::Command::Settings(Settings {
                 client_type: Some(client_type),
-                request_timeout: None,
+                pub_sub: Some(mq_broker::grpc::messaging::settings::PubSub::Publishing(
+                    mq_broker::grpc::messaging::Publishing {
+                        topics: vec![Resource {
+                            resource_namespace: String::new(),
+                            name: "telemetry-topic".into(),
+                        }],
+                        max_body_size: 4 * 1024 * 1024,
+                        validate_message_type: true,
+                    },
+                )),
+                ..Default::default()
             }),
         ),
     };
@@ -672,8 +682,16 @@ fn grpc_telemetry_and_client_termination() {
     match frame.command {
         Some(mq_broker::grpc::messaging::telemetry_command::Command::Settings(echoed)) => {
             // The 5.x client only resolves its settings future when the broker
-            // sends a Settings command back, so the settings must be echoed.
+            // sends a Settings command back, so the settings must round-trip.
             assert_eq!(echoed.client_type, Some(ClientType::Producer as i32));
+            let Some(mq_broker::grpc::messaging::settings::PubSub::Publishing(publishing)) =
+                echoed.pub_sub
+            else {
+                panic!("expected echoed publishing settings");
+            };
+            assert_eq!(publishing.max_body_size, 4 * 1024 * 1024);
+            assert_eq!(publishing.topics.len(), 1);
+            assert_eq!(publishing.topics[0].name, "telemetry-topic");
         }
         other => panic!("expected echoed settings, got {other:?}"),
     }
