@@ -18,6 +18,7 @@
 - Tag/SQL92 过滤后无匹配返回 `PULL_RETRY_IMMEDIATELY(20)`；长轮询上限由硬编码 1s 改为可配（`MQ_LONG_POLL_MAX_MS`，默认 15000）。
 - 刷盘语义：`--flush-disk-type` 仅接受 `sync`/`async`（非法值启动失败）；SYNC 模式 append 超过 `MQ_FLUSH_TIMEOUT_MS`（默认 5000）返回 `FLUSH_DISK_TIMEOUT(10)`；`BrokerStore::sync()` 增加 ConsumeQueue、IndexFile（mmap flush）、op/offset 日志。
 - 新增端到端集成测试 `sync_flush_ack_survives_sigkill`：真实 broker 进程、50 条 SYNC 消息、SIGKILL 后重启仍为 50 条。
+- NameServer 动态注册：`REGISTER_BROKER`/`UNREGISTER_BROKER`/`HEART_BEAT` 维护 `(cluster, brokerName, brokerId)` 注册表，`GET_ROUTEINFO_BY_TOPIC` 返回多 broker（master/slave 合并为 `brokerAddrs`），无注册时回退静态路由；Broker 新增 `--broker-number`/`--register-interval-ms` 并每 30s 主动注册。
 
 ### 环境
 
@@ -25,7 +26,7 @@
 
 ### 质量
 
-- Rust 153 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1）；fmt/clippy/test 全绿。
+- Rust 161 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
