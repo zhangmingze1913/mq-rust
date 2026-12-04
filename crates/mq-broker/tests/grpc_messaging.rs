@@ -9,7 +9,10 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use mq_broker::grpc::messaging::messaging_service_client::MessagingServiceClient;
-use mq_broker::grpc::messaging::{Code, Message, Resource, SendMessageRequest, SystemProperties};
+use mq_broker::grpc::messaging::{
+    receive_message_response::Content, AckMessageEntry, AckMessageRequest, Code, Message,
+    MessageQueue, ReceiveMessageRequest, Resource, SendMessageRequest, SystemProperties,
+};
 use mq_client::Consumer;
 
 fn free_port() -> u16 {
@@ -164,6 +167,150 @@ fn grpc_send_message_stores_the_message() {
     assert_eq!(messages[0].body, b"grpc-hello");
     assert!(messages[0].properties.contains("TAGS\u{1}blue"));
     assert!(messages[0].properties.contains("region\u{1}east"));
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_receive_and_ack_advance_the_consumer_offset() {
+    let dir = temp_dir("grpc-receive");
+    std::fs::create_dir_all(&dir).unwrap();
+    let remoting = free_port();
+    let grpc = free_port();
+    let mut child = spawn_broker(&dir, remoting, grpc);
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    for seq in 0..2 {
+        let request = SendMessageRequest {
+            messages: vec![Message {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "grpc-recv-topic".into(),
+                }),
+                body: format!("recv-{seq}").into_bytes(),
+                system_properties: Some(SystemProperties {
+                    message_id: format!("recv-id-{seq}"),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        };
+        let response = runtime
+            .block_on(client.send_message(request))
+            .expect("send")
+            .into_inner();
+        assert_eq!(
+            response.entries[0].status.as_ref().unwrap().code,
+            Code::Ok as i32
+        );
+    }
+
+    let receive = ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-group".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-recv-topic".into(),
+            }),
+            id: 0,
+        }),
+        filter_expression: None,
+        batch_size: 2,
+        invisible_duration: None,
+        auto_renew: false,
+    };
+    let mut stream = runtime
+        .block_on(client.receive_message(receive))
+        .expect("receive")
+        .into_inner();
+    let mut delivered = Vec::new();
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        match frame.content {
+            Some(Content::Message(message)) => delivered.push(message),
+            Some(Content::Status(status)) => {
+                assert_eq!(status.code, Code::Ok as i32, "status: {}", status.message)
+            }
+            Some(Content::DeliveryTimestamp(_)) | None => {}
+        }
+    }
+    assert_eq!(delivered.len(), 2, "batch_size messages delivered");
+    let bodies: Vec<Vec<u8>> = delivered.iter().map(|m| m.body.clone()).collect();
+    assert_eq!(bodies, vec![b"recv-0".to_vec(), b"recv-1".to_vec()]);
+
+    let entries: Vec<AckMessageEntry> = delivered
+        .iter()
+        .map(|message| {
+            let system = message.system_properties.as_ref().unwrap();
+            AckMessageEntry {
+                message_id: system.message_id.clone(),
+                receipt_handle: system.receipt_handle.clone().unwrap_or_default(),
+            }
+        })
+        .collect();
+    let ack = AckMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-group".into(),
+        }),
+        topic: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-recv-topic".into(),
+        }),
+        entries,
+    };
+    let ack_response = runtime
+        .block_on(client.ack_message(ack))
+        .expect("ack")
+        .into_inner();
+    assert_eq!(ack_response.entries.len(), 2);
+    for entry in &ack_response.entries {
+        assert_eq!(entry.status.as_ref().unwrap().code, Code::Ok as i32);
+    }
+
+    // Ack advanced the offset to 2: the next receive has nothing to deliver.
+    let again = ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-group".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-recv-topic".into(),
+            }),
+            id: 0,
+        }),
+        filter_expression: None,
+        batch_size: 8,
+        invisible_duration: None,
+        auto_renew: false,
+    };
+    let mut stream = runtime
+        .block_on(client.receive_message(again))
+        .expect("receive again")
+        .into_inner();
+    let mut extra = 0;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(_)) = frame.content {
+            extra += 1;
+        }
+    }
+    assert_eq!(extra, 0, "acked messages must not be redelivered");
 
     let _ = child.kill();
     let _ = child.wait();

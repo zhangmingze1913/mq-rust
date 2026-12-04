@@ -29,7 +29,7 @@ pub struct AdminSvc {
 }
 
 /// Minimal `apache.rocketmq.v2.MessagingService` data plane (SendMessage only).
-#[allow(clippy::result_large_err)]
+#[allow(clippy::result_large_err, clippy::large_enum_variant)]
 pub mod messaging {
     include!(concat!(env!("OUT_DIR"), "/apache.rocketmq.v2.rs"));
 }
@@ -84,8 +84,107 @@ fn rocketmq_properties(
     out
 }
 
+fn parse_properties(properties: &str) -> Vec<(String, String)> {
+    properties
+        .split('\u{2}')
+        .filter(|pair| !pair.is_empty())
+        .filter_map(|pair| {
+            pair.split_once('\u{1}')
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+        })
+        .collect()
+}
+
+/// Receipt handles encode the queue position so AckMessage can advance the
+/// consumer offset without server-side session state.
+fn encode_receipt(group: &str, topic: &str, queue_id: i32, offset: i64) -> String {
+    format!("{group}\u{1}{topic}\u{1}{queue_id}\u{1}{offset}")
+}
+
+fn decode_receipt(handle: &str) -> Option<(String, String, i32, i64)> {
+    let parts: Vec<&str> = handle.split('\u{1}').collect();
+    if parts.len() != 4 {
+        return None;
+    }
+    Some((
+        parts[0].to_string(),
+        parts[1].to_string(),
+        parts[2].parse().ok()?,
+        parts[3].parse().ok()?,
+    ))
+}
+
+fn millis_to_timestamp(ms: i64) -> prost_types::Timestamp {
+    prost_types::Timestamp {
+        seconds: ms.div_euclid(1_000),
+        nanos: (ms.rem_euclid(1_000) * 1_000_000) as i32,
+    }
+}
+
+fn message_to_proto(group: &str, msg: StoredMessage) -> messaging::Message {
+    let pairs = parse_properties(&msg.properties);
+    let mut user_properties = std::collections::HashMap::new();
+    let mut tag = None;
+    let mut keys = Vec::new();
+    for (key, value) in pairs {
+        match key.as_str() {
+            "TAGS" => tag = Some(value),
+            "KEYS" => keys = value.split_whitespace().map(str::to_string).collect(),
+            "UNIQ_KEY" => {}
+            _ => {
+                user_properties.insert(key, value);
+            }
+        }
+    }
+    let receipt_handle = encode_receipt(group, &msg.topic, msg.queue_id, msg.queue_offset);
+    messaging::Message {
+        topic: Some(messaging::Resource {
+            resource_namespace: String::new(),
+            name: msg.topic,
+        }),
+        user_properties,
+        system_properties: Some(messaging::SystemProperties {
+            tag,
+            keys,
+            message_id: msg.msg_id,
+            body_digest: None,
+            body_encoding: messaging::Encoding::Identity as i32,
+            message_type: messaging::MessageType::Normal as i32,
+            born_timestamp: Some(millis_to_timestamp(msg.born_timestamp)),
+            born_host: String::new(),
+            store_timestamp: Some(millis_to_timestamp(msg.store_timestamp)),
+            store_host: String::new(),
+            delivery_timestamp: Some(millis_to_timestamp(mq_common::now_ms())),
+            receipt_handle: Some(receipt_handle),
+            queue_id: msg.queue_id,
+            queue_offset: Some(msg.queue_offset),
+            invisible_duration: None,
+            delivery_attempt: Some(msg.reconsume_times.max(1)),
+            message_group: None,
+            trace_context: None,
+            orphaned_transaction_recovery_duration: None,
+            dead_letter_queue: None,
+        }),
+        body: msg.body.to_vec(),
+    }
+}
+
+fn status_frame(
+    code: messaging::Code,
+    message: impl Into<String>,
+) -> messaging::ReceiveMessageResponse {
+    messaging::ReceiveMessageResponse {
+        content: Some(messaging::receive_message_response::Content::Status(
+            grpc_status(code, message),
+        )),
+    }
+}
+
 #[tonic::async_trait]
 impl MessagingService for MessagingSvc {
+    type ReceiveMessageStream =
+        tokio_stream::Iter<std::vec::IntoIter<Result<messaging::ReceiveMessageResponse, Status>>>;
+
     async fn send_message(
         &self,
         request: Request<messaging::SendMessageRequest>,
@@ -153,6 +252,85 @@ impl MessagingService for MessagingSvc {
             }
         }
         Ok(Response::new(messaging::SendMessageResponse {
+            status: Some(status_ok()),
+            entries,
+        }))
+    }
+
+    async fn receive_message(
+        &self,
+        request: Request<messaging::ReceiveMessageRequest>,
+    ) -> Result<Response<Self::ReceiveMessageStream>, Status> {
+        let request = request.into_inner();
+        let group = request
+            .group
+            .as_ref()
+            .map(|group| group.name.clone())
+            .unwrap_or_default();
+        let Some(queue) = request.message_queue else {
+            let frame = status_frame(messaging::Code::BadRequest, "message_queue is required");
+            return Ok(Response::new(tokio_stream::iter(vec![Ok(frame)])));
+        };
+        let topic = queue
+            .topic
+            .as_ref()
+            .map(|topic| topic.name.clone())
+            .unwrap_or_default();
+        if group.is_empty() || topic.is_empty() {
+            let frame = status_frame(messaging::Code::BadRequest, "group and topic are required");
+            return Ok(Response::new(tokio_stream::iter(vec![Ok(frame)])));
+        }
+        let batch = request.batch_size.clamp(1, 32) as usize;
+        let offset = self.store.query_offset(&group, &topic, queue.id);
+        let (messages, _, _) = self
+            .store
+            .read(&topic, queue.id, offset, batch)
+            .map_err(|err| Status::internal(err.to_string()))?;
+        let frames: Vec<messaging::ReceiveMessageResponse> = if messages.is_empty() {
+            vec![status_frame(messaging::Code::Ok, "")]
+        } else {
+            messages
+                .into_iter()
+                .map(|message| messaging::ReceiveMessageResponse {
+                    content: Some(messaging::receive_message_response::Content::Message(
+                        message_to_proto(&group, message),
+                    )),
+                })
+                .collect()
+        };
+        Ok(Response::new(tokio_stream::iter(
+            frames.into_iter().map(Ok).collect::<Vec<_>>(),
+        )))
+    }
+
+    async fn ack_message(
+        &self,
+        request: Request<messaging::AckMessageRequest>,
+    ) -> Result<Response<messaging::AckMessageResponse>, Status> {
+        let request = request.into_inner();
+        let mut entries = Vec::with_capacity(request.entries.len());
+        for entry in request.entries {
+            match decode_receipt(&entry.receipt_handle) {
+                Some((group, topic, queue_id, offset)) => {
+                    self.store
+                        .update_offset(&group, &topic, queue_id, offset.saturating_add(1));
+                    entries.push(messaging::AckMessageResultEntry {
+                        message_id: entry.message_id,
+                        receipt_handle: entry.receipt_handle,
+                        status: Some(status_ok()),
+                    });
+                }
+                None => entries.push(messaging::AckMessageResultEntry {
+                    message_id: entry.message_id,
+                    receipt_handle: entry.receipt_handle,
+                    status: Some(grpc_status(
+                        messaging::Code::BadRequest,
+                        "invalid receipt handle",
+                    )),
+                }),
+            }
+        }
+        Ok(Response::new(messaging::AckMessageResponse {
             status: Some(status_ok()),
             entries,
         }))

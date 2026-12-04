@@ -108,6 +108,63 @@ message SendMessageResponse {
   repeated SendResultEntry entries = 2;
 }
 
+message MessageQueue {
+  Resource topic = 1;
+  int32 id = 2;
+}
+
+enum FilterType {
+  FILTER_TYPE_UNSPECIFIED = 0;
+  TAG = 1;
+  SQL = 2;
+}
+
+message FilterExpression {
+  FilterType type = 1;
+  string expression = 2;
+}
+
+message ReceiveMessageRequest {
+  Resource group = 1;
+  MessageQueue message_queue = 2;
+  FilterExpression filter_expression = 3;
+  int32 batch_size = 4;
+  optional google.protobuf.Duration invisible_duration = 5;
+  bool auto_renew = 6;
+}
+
+message ReceiveMessageResponse {
+  oneof content {
+    Status status = 1;
+    Message message = 2;
+    google.protobuf.Timestamp delivery_timestamp = 3;
+  }
+}
+
+message AckMessageEntry {
+  string message_id = 1;
+  string receipt_handle = 2;
+}
+
+message AckMessageRequest {
+  Resource group = 1;
+  Resource topic = 2;
+  repeated AckMessageEntry entries = 3;
+}
+
+message AckMessageResultEntry {
+  string message_id = 1;
+  string receipt_handle = 2;
+  Status status = 3;
+}
+
+message AckMessageResponse {
+  Status status = 1;
+  repeated AckMessageResultEntry entries = 2;
+}
+
 service MessagingService {
   rpc SendMessage(SendMessageRequest) returns (SendMessageResponse) {}
+  rpc ReceiveMessage(ReceiveMessageRequest) returns (stream ReceiveMessageResponse) {}
+  rpc AckMessage(AckMessageRequest) returns (AckMessageResponse) {}
 }
