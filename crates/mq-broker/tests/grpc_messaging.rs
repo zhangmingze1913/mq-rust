@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 
 use mq_broker::grpc::messaging::messaging_service_client::MessagingServiceClient;
 use mq_broker::grpc::messaging::{
-    receive_message_response::Content, AckMessageEntry, AckMessageRequest, ClientType, Code,
-    HeartbeatRequest, Message, MessageQueue, Permission, QueryAssignmentRequest, QueryRouteRequest,
-    ReceiveMessageRequest, Resource, SendMessageRequest, SystemProperties,
+    receive_message_response::Content, AckMessageEntry, AckMessageRequest,
+    ChangeInvisibleDurationRequest, ClientType, Code, HeartbeatRequest, Message, MessageQueue,
+    Permission, QueryAssignmentRequest, QueryRouteRequest, ReceiveMessageRequest, Resource,
+    SendMessageRequest, SystemProperties,
 };
 use mq_client::Consumer;
 
@@ -410,6 +411,168 @@ fn grpc_route_assignment_and_heartbeat() {
         missing_type.status.as_ref().unwrap().code,
         Code::BadRequest as i32
     );
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_invisible_duration_controls_redelivery() {
+    let dir = temp_dir("grpc-invisible");
+    std::fs::create_dir_all(&dir).unwrap();
+    let remoting = free_port();
+    let grpc = free_port();
+    let mut child = spawn_broker(&dir, remoting, grpc);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let topic = "grpc-invisible-topic";
+    for seq in 0..2 {
+        let request = SendMessageRequest {
+            messages: vec![Message {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: topic.into(),
+                }),
+                body: format!("inv-{seq}").into_bytes(),
+                system_properties: Some(SystemProperties {
+                    message_id: format!("inv-id-{seq}"),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        };
+        runtime
+            .block_on(client.send_message(request))
+            .expect("send");
+    }
+
+    let receive = |batch: i32| ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "inv-group".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: topic.into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: batch,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
+        auto_renew: false,
+    };
+
+    let mut stream = runtime
+        .block_on(client.receive_message(receive(2)))
+        .expect("receive")
+        .into_inner();
+    let mut first = Vec::new();
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            first.push(message);
+        }
+    }
+    assert_eq!(first.len(), 2);
+
+    let mut stream = runtime
+        .block_on(client.receive_message(receive(2)))
+        .expect("receive again")
+        .into_inner();
+    let mut repeated = 0;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(_)) = frame.content {
+            repeated += 1;
+        }
+    }
+    assert_eq!(repeated, 0, "invisible messages must not be redelivered");
+
+    // Make the second message visible again and expect only that one back.
+    let second = first[1].system_properties.as_ref().unwrap();
+    let handle = second.receipt_handle.clone().unwrap_or_default();
+    let change = ChangeInvisibleDurationRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "inv-group".into(),
+        }),
+        topic: Some(Resource {
+            resource_namespace: String::new(),
+            name: topic.into(),
+        }),
+        receipt_handle: handle.clone(),
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 0,
+            nanos: 0,
+        }),
+        message_id: second.message_id.clone(),
+    };
+    let changed = runtime
+        .block_on(client.change_invisible_duration(change))
+        .expect("change invisible duration")
+        .into_inner();
+    assert_eq!(changed.status.as_ref().unwrap().code, Code::Ok as i32);
+    let mut stream = runtime
+        .block_on(client.receive_message(receive(2)))
+        .expect("receive after change")
+        .into_inner();
+    let mut redelivered = Vec::new();
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            redelivered.push(message);
+        }
+    }
+    assert_eq!(redelivered.len(), 1, "only the re-visible message returns");
+    assert_eq!(redelivered[0].body, b"inv-1");
+
+    // Ack it: the committed offset jumps past both messages.
+    let ack = runtime
+        .block_on(client.ack_message(AckMessageRequest {
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "inv-group".into(),
+            }),
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: topic.into(),
+            }),
+            entries: vec![AckMessageEntry {
+                message_id: second.message_id.clone(),
+                receipt_handle: handle,
+            }],
+        }))
+        .expect("ack")
+        .into_inner();
+    assert_eq!(
+        ack.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    let mut stream = runtime
+        .block_on(client.receive_message(receive(2)))
+        .expect("receive after ack")
+        .into_inner();
+    let mut after_ack = 0;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(_)) = frame.content {
+            after_ack += 1;
+        }
+    }
+    assert_eq!(after_ack, 0);
 
     let _ = child.kill();
     let _ = child.wait();

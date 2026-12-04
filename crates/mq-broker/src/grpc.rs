@@ -37,9 +37,30 @@ pub mod messaging {
 use messaging::messaging_service_server::{MessagingService, MessagingServiceServer};
 
 #[derive(Clone)]
+struct InvisibleEntry {
+    group: String,
+    topic: String,
+    queue_id: i32,
+    offset: i64,
+    visible_at: std::time::Instant,
+}
+
+#[derive(Clone)]
 pub struct MessagingSvc {
     store: Arc<BrokerStore>,
     advertise: Arc<String>,
+    /// Messages delivered but not yet acked, with their redelivery deadline.
+    invisible: Arc<std::sync::Mutex<Vec<InvisibleEntry>>>,
+}
+
+fn duration_ms(value: &Option<prost_types::Duration>, default: u64) -> u64 {
+    match value {
+        Some(duration) => {
+            let ms = duration.seconds.max(0) * 1_000 + i64::from(duration.nanos.max(0)) / 1_000_000;
+            ms.max(0) as u64
+        }
+        None => default,
+    }
 }
 
 fn grpc_status(code: messaging::Code, message: impl Into<String>) -> messaging::Status {
@@ -320,14 +341,44 @@ impl MessagingService for MessagingSvc {
         }
         let batch = request.batch_size.clamp(1, 32) as usize;
         let offset = self.store.query_offset(&group, &topic, queue.id);
-        let (messages, _, _) = self
-            .store
-            .read(&topic, queue.id, offset, batch)
-            .map_err(|err| Status::internal(err.to_string()))?;
-        let frames: Vec<messaging::ReceiveMessageResponse> = if messages.is_empty() {
+        let invisible_for = duration_ms(&request.invisible_duration, 60_000);
+        let now = std::time::Instant::now();
+        let mut delivered = Vec::new();
+        {
+            let mut invisible = self.invisible.lock().unwrap();
+            invisible.retain(|entry| entry.visible_at > now);
+            let blocked: std::collections::HashSet<i64> = invisible
+                .iter()
+                .filter(|entry| {
+                    entry.group == group && entry.topic == topic && entry.queue_id == queue.id
+                })
+                .map(|entry| entry.offset)
+                .collect();
+            let (messages, _, _) = self
+                .store
+                .read(&topic, queue.id, offset, (batch * 2).min(64))
+                .map_err(|err| Status::internal(err.to_string()))?;
+            for message in messages {
+                if delivered.len() >= batch {
+                    break;
+                }
+                if blocked.contains(&message.queue_offset) {
+                    continue;
+                }
+                invisible.push(InvisibleEntry {
+                    group: group.clone(),
+                    topic: topic.clone(),
+                    queue_id: queue.id,
+                    offset: message.queue_offset,
+                    visible_at: now + std::time::Duration::from_millis(invisible_for),
+                });
+                delivered.push(message);
+            }
+        }
+        let frames: Vec<messaging::ReceiveMessageResponse> = if delivered.is_empty() {
             vec![status_frame(messaging::Code::Ok, "")]
         } else {
-            messages
+            delivered
                 .into_iter()
                 .map(|message| messaging::ReceiveMessageResponse {
                     content: Some(messaging::receive_message_response::Content::Message(
@@ -350,8 +401,21 @@ impl MessagingService for MessagingSvc {
         for entry in request.entries {
             match decode_receipt(&entry.receipt_handle) {
                 Some((group, topic, queue_id, offset)) => {
-                    self.store
-                        .update_offset(&group, &topic, queue_id, offset.saturating_add(1));
+                    self.invisible.lock().unwrap().retain(|item| {
+                        !(item.group == group
+                            && item.topic == topic
+                            && item.queue_id == queue_id
+                            && item.offset == offset)
+                    });
+                    let committed = self.store.query_offset(&group, &topic, queue_id);
+                    if offset >= committed {
+                        self.store.update_offset(
+                            &group,
+                            &topic,
+                            queue_id,
+                            offset.saturating_add(1),
+                        );
+                    }
                     entries.push(messaging::AckMessageResultEntry {
                         message_id: entry.message_id,
                         receipt_handle: entry.receipt_handle,
@@ -444,6 +508,47 @@ impl MessagingService for MessagingSvc {
         }
         Ok(Response::new(messaging::HeartbeatResponse {
             status: Some(status_ok()),
+        }))
+    }
+
+    async fn change_invisible_duration(
+        &self,
+        request: Request<messaging::ChangeInvisibleDurationRequest>,
+    ) -> Result<Response<messaging::ChangeInvisibleDurationResponse>, Status> {
+        let request = request.into_inner();
+        let Some((group, topic, queue_id, offset)) = decode_receipt(&request.receipt_handle) else {
+            return Ok(Response::new(messaging::ChangeInvisibleDurationResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "invalid receipt handle",
+                )),
+                receipt_handle: request.receipt_handle,
+            }));
+        };
+        let deadline = std::time::Instant::now()
+            + std::time::Duration::from_millis(duration_ms(&request.invisible_duration, 60_000));
+        {
+            let mut invisible = self.invisible.lock().unwrap();
+            if let Some(entry) = invisible.iter_mut().find(|entry| {
+                entry.group == group
+                    && entry.topic == topic
+                    && entry.queue_id == queue_id
+                    && entry.offset == offset
+            }) {
+                entry.visible_at = deadline;
+            } else {
+                invisible.push(InvisibleEntry {
+                    group,
+                    topic,
+                    queue_id,
+                    offset,
+                    visible_at: deadline,
+                });
+            }
+        }
+        Ok(Response::new(messaging::ChangeInvisibleDurationResponse {
+            status: Some(status_ok()),
+            receipt_handle: request.receipt_handle,
         }))
     }
 }
@@ -629,7 +734,11 @@ pub async fn serve(
         store: Arc::clone(&store),
         metrics,
     };
-    let messaging = MessagingSvc { store, advertise };
+    let messaging = MessagingSvc {
+        store,
+        advertise,
+        invisible: Arc::new(std::sync::Mutex::new(Vec::new())),
+    };
     let Some(tls) = tls else {
         tonic::transport::Server::builder()
             .add_service(AdminServer::new(svc))

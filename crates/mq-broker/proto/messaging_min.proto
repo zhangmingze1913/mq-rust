@@ -238,6 +238,19 @@ message AckMessageResponse {
   repeated AckMessageResultEntry entries = 2;
 }
 
+message ChangeInvisibleDurationRequest {
+  Resource group = 1;
+  Resource topic = 2;
+  string receipt_handle = 3;
+  google.protobuf.Duration invisible_duration = 4;
+  string message_id = 5;
+}
+
+message ChangeInvisibleDurationResponse {
+  Status status = 1;
+  string receipt_handle = 2;
+}
+
 service MessagingService {
   rpc SendMessage(SendMessageRequest) returns (SendMessageResponse) {}
   rpc ReceiveMessage(ReceiveMessageRequest) returns (stream ReceiveMessageResponse) {}
@@ -245,4 +258,5 @@ service MessagingService {
   rpc QueryRoute(QueryRouteRequest) returns (QueryRouteResponse) {}
   rpc QueryAssignment(QueryAssignmentRequest) returns (QueryAssignmentResponse) {}
   rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse) {}
+  rpc ChangeInvisibleDuration(ChangeInvisibleDurationRequest) returns (ChangeInvisibleDurationResponse) {}
 }
