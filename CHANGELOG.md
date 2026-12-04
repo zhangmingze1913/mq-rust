@@ -24,6 +24,7 @@
 - CommitLog 新增 `RecordFormat::RocketMq`：记录按 RocketMQ 方式背靠背写入（无 `MQR1` 外层头、`TOTALSIZE` 起始），`scan/read_at/recover` 按格式分支；旧格式仍为默认（切换与预分配见后续轮次）。
 - CommitLog RocketMQ 模式增强：整段预分配、未写区起点 `BLANK_MAGIC`、按段边界对齐轮转（文件名=段起始偏移）、目录按文件名发现段；broker 新增 `--commitlog-format mqrust|rocketmq`（仅消息分片使用，元数据日志保持 MQR1）。
 - ConsumeQueue 段文件名支持 RocketMQ 字节偏移布局（`index*entries*20`），随 `--commitlog-format rocketmq` 启用；旧“条目号”命名可读并在首次访问时迁移。
+- IndexFile header 语义对齐 RocketMQ：`hashSlotCount` 记已用槽数（原为槽容量）、条目 `timeDiff` 改为秒（原为毫秒）；打开旧文件时自动迁移（毫秒→秒、容量→已用槽）。
 
 ### 环境
 
@@ -31,7 +32,7 @@
 
 ### 质量
 
-- Rust 168 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1）；fmt/clippy/test 全绿。
+- Rust 170 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25

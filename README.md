@@ -3,8 +3,8 @@
 > Rust 实现的分布式事务消息中间件，兼容 Apache RocketMQ 4.9.x Remoting 协议与 Java SDK。
 > 面向电商/金融等对“低延迟、高可靠、可审计、最终一致”有要求的场景。
 
-- **当前阶段**：R1–R582；R571 完成对标复评、R572–R576 补齐 4.9.8 语义、R577–R579 NameServer 动态路由、R580–R582 CommitLog/CQ 磁盘布局对齐（见 [33-对标复评与实施计划](docs/33-对标复评与实施计划.md)）
-- **测试**：168 项 Rust 测试通过（2026-12，WSL Ubuntu 24.04）；RocketMQ 4.9.8 Java SDK 回归为历史结果（当前宿主无 JDK）
+- **当前阶段**：R1–R583；R571 完成对标复评、R572–R576 补齐 4.9.8 语义、R577–R579 NameServer 动态路由、R580–R583 CommitLog/CQ/IndexFile 磁盘布局对齐（见 [33-对标复评与实施计划](docs/33-对标复评与实施计划.md)）
+- **测试**：170 项 Rust 测试通过（2026-12，WSL Ubuntu 24.04）；RocketMQ 4.9.8 Java SDK 回归为历史结果（当前宿主无 JDK）
 - **性能**：单条 100k 长跑 **9,347 TPS**；1M 长跑 **8,438 TPS/0 失败**；批量 64 条 **24,982 msg/s**；消费 20 线程 **11,130 TPS**；三副本 Raft 批量 256：600s **1.0–1.14M**、1200s **1.43M**，无 Raft 600s **4.92M**
 - **目标**：兼容 RocketMQ 协议/SDK 的单机事务消息中间件 + TC Raft 集群
 
@@ -634,6 +634,7 @@ Producer/Consumer (RocketMQ Java SDK)
 | [R580-CommitLog 格式](docs/rounds/R580-rocketmq-commitlog-format.md) | 去 MQR1 外层头，166 项 |
 | [R581-预分配与段对齐](docs/rounds/R581-commitlog-prealloc.md) | BLANK_MAGIC/轮转/开关，167 项 |
 | [R582-CQ 字节偏移命名](docs/rounds/R582-cq-byte-offset-names.md) | CQ 文件名对齐，168 项 |
+| [R583-IndexFile header](docs/rounds/R583-index-file-header.md) | 已用槽/秒/迁移，170 项 |
 | [图表索引](docs/图表索引.md) | PNG/PlantUML |
 | [33-对标复评与实施计划](docs/33-对标复评与实施计划.md) | 1:1 差距、里程碑、验收 |
 | [审计-存储](docs/research/audit-2026-12-store.md) | CommitLog/CQ/IndexFile/刷盘 |
