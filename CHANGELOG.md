@@ -30,7 +30,7 @@
 - 快照追赶：`full_snapshot` 改为真实传输（`RpcRequest::Snapshot` 携带 vote/meta/data，服务端 `install_full_snapshot`）；Raft/TC 状态机安装后更新 `current`；TC 网络不再 `unimplemented!()`（release `panic=abort` 会杀进程）。新增 `purge_log_upto` 运维入口。
 - 部署与健康：新增 `/ready`（read-only/fenced 返回 503），K8s readinessProbe 改用 `/ready`、liveness 保持 `/health`；5 个 Raft 清单补 `--leader-lease`；镜像安装 `bash`；新增 `scripts/check-deploy.ps1` 静态门禁。
 - 主从复制：quorum 改为按**物理位点**判定（每副本一个 ack 槽，`acked_replicas(target)`）；副本重连先上报自身位点，master 从该位点增量重放；follower ack 由条数改为位点。
-- `mq-client` 从空壳变为可用：Remoting 请求/响应（3s 超时）、NameServer 路由查询（105）、`SEND_MESSAGE_V2`（310）生产者、`PULL_MESSAGE`（11）消费者；返回 `SendResult`/`PullResult`（含位点与解码后的消息）。新增真实 broker 进程端到端测试（`client_e2e`）。
+- `mq-client` 从空壳变为可用：Remoting 请求/响应（3s 超时）、NameServer 路由查询（105）、`SEND_MESSAGE_V2`（310）生产者、`PULL_MESSAGE`（11）消费者；返回 `SendResult`/`PullResult`（含位点与解码后的消息）。新增真实 broker 进程端到端测试（`client_e2e`）与 **NameServer 全链路**测试（`client_route_e2e`：broker 注册 → 105 路由 → 发送 → 拉取）。
 
 ### 环境
 
@@ -38,7 +38,7 @@
 
 ### 质量
 
-- Rust 180 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 181 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
