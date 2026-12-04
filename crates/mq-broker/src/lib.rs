@@ -9,6 +9,7 @@ pub mod connections;
 pub mod controller;
 pub mod filter;
 pub mod grpc;
+pub mod grpc_auth;
 pub mod hmac;
 pub mod inbox;
 pub mod metrics;

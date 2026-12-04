@@ -73,6 +73,7 @@ async fn proxy_forwards_send_and_pull() {
             metrics,
             None,
             Arc::new("127.0.0.1:0".to_string()),
+            None,
         )
         .await;
     });

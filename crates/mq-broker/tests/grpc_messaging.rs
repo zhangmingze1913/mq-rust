@@ -2356,3 +2356,103 @@ fn grpc_recall_delay_message_and_sync_lite_subscription() {
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn auth_header(access_key: &str, secret: &str, content: &str) -> String {
+    let signature = mq_broker::hmac::base64(&mq_broker::hmac::hmac_sha1(
+        secret.as_bytes(),
+        content.as_bytes(),
+    ));
+    format!(
+        "MQv2-HMAC-SHA1 Credential={access_key}, SignedContent={}, Signature={signature}",
+        mq_broker::hmac::base64(content.as_bytes())
+    )
+}
+
+#[test]
+fn grpc_authentication_required() {
+    let dir = temp_dir("grpc-auth");
+    std::fs::create_dir_all(&dir).unwrap();
+    let acl_path = dir.join("acl.json");
+    std::fs::write(
+        &acl_path,
+        r#"{"accounts":[{"accessKey":"ak","secretKey":"secret","permissions":[{"topic":"*","perm":"ANY"}]}]}"#,
+    )
+    .unwrap();
+    let acl = acl_path.to_str().unwrap().to_string();
+    let (mut child, _remoting, grpc) =
+        spawn_broker_retry(&dir, &[("MQ_GRPC_ACL_FILE", acl.as_str())]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect messaging");
+
+    let message = || SendMessageRequest {
+        messages: vec![Message {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "auth-topic".into(),
+            }),
+            body: b"auth-body".to_vec(),
+            system_properties: Some(SystemProperties {
+                message_id: "auth-msg".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }],
+    };
+
+    let missing = runtime
+        .block_on(client.send_message(message()))
+        .expect_err("request without authorization must fail");
+    assert_eq!(missing.code(), tonic::Code::Unauthenticated);
+
+    let mut request = tonic::Request::new(message());
+    request.metadata_mut().insert(
+        "x-mq-authorization",
+        auth_header("ak", "secret", "signed-content")
+            .parse()
+            .unwrap(),
+    );
+    let sent = runtime
+        .block_on(client.send_message(request))
+        .expect("signed request")
+        .into_inner();
+    assert_eq!(
+        sent.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    let mut wrong = tonic::Request::new(message());
+    wrong.metadata_mut().insert(
+        "x-mq-authorization",
+        auth_header("ak", "wrong-secret", "signed-content")
+            .parse()
+            .unwrap(),
+    );
+    let rejected = runtime
+        .block_on(client.send_message(wrong))
+        .expect_err("bad signature must fail");
+    assert_eq!(rejected.code(), tonic::Code::Unauthenticated);
+
+    let mut unknown = tonic::Request::new(message());
+    unknown.metadata_mut().insert(
+        "x-mq-authorization",
+        auth_header("nobody", "secret", "signed-content")
+            .parse()
+            .unwrap(),
+    );
+    let rejected = runtime
+        .block_on(client.send_message(unknown))
+        .expect_err("unknown access key must fail");
+    assert_eq!(rejected.code(), tonic::Code::Unauthenticated);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}

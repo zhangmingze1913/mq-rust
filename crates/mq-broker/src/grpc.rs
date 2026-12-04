@@ -2005,6 +2005,7 @@ pub async fn serve(
     metrics: Arc<Metrics>,
     tls: Option<GrpcTls>,
     advertise: Arc<String>,
+    auth: Option<Arc<crate::grpc_auth::GrpcAuth>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
     let svc = AdminSvc {
@@ -2024,10 +2025,17 @@ pub async fn serve(
         clients,
     };
     let Some(tls) = tls else {
+        let interceptor = crate::grpc_auth::interceptor(auth);
         tonic::transport::Server::builder()
-            .add_service(AdminServer::new(svc))
-            .add_service(MessagingServiceServer::new(messaging))
-            .add_service(MqAdminServer::new(messaging_admin))
+            .add_service(AdminServer::with_interceptor(svc, interceptor.clone()))
+            .add_service(MessagingServiceServer::with_interceptor(
+                messaging,
+                interceptor.clone(),
+            ))
+            .add_service(MqAdminServer::with_interceptor(
+                messaging_admin,
+                interceptor,
+            ))
             .serve(addr)
             .await?;
         return Ok(());
@@ -2038,10 +2046,20 @@ pub async fn serve(
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
         let mut builder = tonic::transport::Server::builder();
         builder = builder.tls_config(config.clone())?;
+        let interceptor = crate::grpc_auth::interceptor(auth.clone());
         let server = builder
-            .add_service(AdminServer::new(svc.clone()))
-            .add_service(MessagingServiceServer::new(messaging.clone()))
-            .add_service(MqAdminServer::new(messaging_admin.clone()))
+            .add_service(AdminServer::with_interceptor(
+                svc.clone(),
+                interceptor.clone(),
+            ))
+            .add_service(MessagingServiceServer::with_interceptor(
+                messaging.clone(),
+                interceptor.clone(),
+            ))
+            .add_service(MqAdminServer::with_interceptor(
+                messaging_admin.clone(),
+                interceptor,
+            ))
             .serve_with_shutdown(addr, async move {
                 let _ = shutdown_rx.await;
             });

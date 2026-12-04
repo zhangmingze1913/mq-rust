@@ -1,0 +1,194 @@
+//! gRPC authentication: verifies the `x-mq-authorization` metadata header.
+//!
+//! 5.x clients sign the header as
+//! `MQv2-HMAC-SHA1 Credential=<accessKey>, SignedContent=<base64>, Signature=<base64>`
+//! where Signature is HMAC-SHA1(secret, SignedContent bytes). The ACL file is
+//! the same one the Remoting path uses (`MQ_GRPC_ACL_FILE`, ACL JSON schema).
+//!
+//! Scope: this layer authenticates every RPC. Topic/group-level authorization
+//! remains enforced on the Remoting path; gRPC handlers do not yet apply the
+//! per-account permission list.
+
+#![allow(clippy::result_large_err)]
+
+use std::sync::Arc;
+
+use tonic::Status;
+
+use crate::acl::AclPolicy;
+use crate::hmac::{base64, hmac_sha1};
+
+#[derive(Debug)]
+pub struct GrpcAuth {
+    policy: AclPolicy,
+}
+
+impl GrpcAuth {
+    pub fn from_env() -> Result<Option<Arc<Self>>, String> {
+        let Some(path) = std::env::var("MQ_GRPC_ACL_FILE").ok() else {
+            return Ok(None);
+        };
+        if path.trim().is_empty() {
+            return Ok(None);
+        }
+        let policy = AclPolicy::load(&path)?;
+        if policy.is_empty() {
+            return Ok(None);
+        }
+        tracing::info!(%path, "gRPC authentication enabled");
+        Ok(Some(Arc::new(Self { policy })))
+    }
+
+    pub fn new(policy: AclPolicy) -> Arc<Self> {
+        Arc::new(Self { policy })
+    }
+
+    /// Validate the authorization header and return the access key.
+    #[allow(clippy::result_large_err)]
+    pub fn verify(&self, header: Option<&str>) -> Result<String, Status> {
+        let header = header
+            .ok_or_else(|| Status::unauthenticated("x-mq-authorization metadata is missing"))?;
+        let rest = header
+            .strip_prefix("MQv2-HMAC-SHA1 ")
+            .ok_or_else(|| Status::unauthenticated("unsupported authorization algorithm"))?;
+        let mut access_key = None;
+        let mut signed_content = None;
+        let mut signature = None;
+        for part in rest.split(',') {
+            let part = part.trim();
+            if let Some(value) = part.strip_prefix("Credential=") {
+                access_key = Some(value.to_string());
+            } else if let Some(value) = part.strip_prefix("SignedContent=") {
+                signed_content = Some(value.to_string());
+            } else if let Some(value) = part.strip_prefix("Signature=") {
+                signature = Some(value.to_string());
+            }
+        }
+        let (Some(access_key), Some(signed_content), Some(signature)) =
+            (access_key, signed_content, signature)
+        else {
+            return Err(Status::unauthenticated(
+                "authorization header is missing Credential, SignedContent or Signature",
+            ));
+        };
+        let secret = self
+            .policy
+            .secret(&access_key)
+            .ok_or_else(|| Status::unauthenticated("unknown access key"))?;
+        let content = decode_base64(&signed_content)
+            .ok_or_else(|| Status::unauthenticated("SignedContent is not valid base64"))?;
+        let expected = base64(&hmac_sha1(secret.as_bytes(), &content));
+        if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) {
+            return Err(Status::unauthenticated("signature mismatch"));
+        }
+        Ok(access_key)
+    }
+
+    /// Validate a request's metadata; used by the tower layer.
+    #[allow(clippy::result_large_err)]
+    pub fn check_headers(&self, headers: &tonic::codegen::http::HeaderMap) -> Result<(), Status> {
+        let header = headers
+            .get("x-mq-authorization")
+            .and_then(|value| value.to_str().ok());
+        self.verify(header).map(|_| ())
+    }
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter()
+        .zip(right)
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
+}
+
+fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes = text.trim().as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for &byte in bytes {
+        if byte == b'=' || byte == b'\n' || byte == b'\r' {
+            continue;
+        }
+        let value = ALPHABET.iter().position(|&candidate| candidate == byte)? as u32;
+        buffer = (buffer << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buffer >> bits) as u8);
+            buffer &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// Interceptor validating the authorization header for one gRPC service.
+pub fn interceptor(
+    auth: Option<Arc<GrpcAuth>>,
+) -> impl FnMut(tonic::Request<()>) -> Result<tonic::Request<()>, Status> + Clone {
+    move |request: tonic::Request<()>| {
+        if let Some(auth) = &auth {
+            let header = request
+                .metadata()
+                .get("x-mq-authorization")
+                .and_then(|value| value.to_str().ok());
+            auth.verify(header)?;
+        }
+        Ok(request)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn policy() -> AclPolicy {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-grpc-acl-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("acl.json");
+        std::fs::write(
+            &path,
+            r#"{"accounts":[{"accessKey":"ak","secretKey":"secret","permissions":[{"topic":"*","perm":"ANY"}]}]}"#,
+        )
+        .unwrap();
+        AclPolicy::load(path.to_str().unwrap()).expect("acl file should load")
+    }
+
+    fn header(secret: &str, content: &str) -> String {
+        let signature = base64(&hmac_sha1(secret.as_bytes(), content.as_bytes()));
+        format!(
+            "MQv2-HMAC-SHA1 Credential=ak, SignedContent={}, Signature={}",
+            base64(content.as_bytes()),
+            signature
+        )
+    }
+
+    #[test]
+    fn accepts_a_correct_signature() {
+        let auth = GrpcAuth::new(policy());
+        let header = header("secret", "content");
+        assert_eq!(auth.verify(Some(&header)).unwrap(), "ak");
+    }
+
+    #[test]
+    fn rejects_bad_signatures_and_unknown_keys() {
+        let auth = GrpcAuth::new(policy());
+        let bad = header("wrong", "content");
+        assert!(auth.verify(Some(&bad)).is_err());
+        let unknown = header("secret", "content").replace("Credential=ak", "Credential=nobody");
+        assert!(auth.verify(Some(&unknown)).is_err());
+        assert!(auth.verify(None).is_err());
+        assert!(auth.verify(Some("Basic abc")).is_err());
+    }
+}

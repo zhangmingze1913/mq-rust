@@ -841,7 +841,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
         };
         tokio::spawn(async move {
             let advertise = std::sync::Arc::new(advertise);
-            if let Err(err) = mq_broker::grpc::serve(addr, store, metrics, tls, advertise).await {
+            let auth = match mq_broker::grpc_auth::GrpcAuth::from_env() {
+                Ok(auth) => auth,
+                Err(err) => {
+                    tracing::error!(%err, "gRPC ACL file is invalid");
+                    None
+                }
+            };
+            if let Err(err) =
+                mq_broker::grpc::serve(addr, store, metrics, tls, advertise, auth).await
+            {
                 tracing::warn!(%addr, error = %err, "grpc admin server stopped");
             }
         });
