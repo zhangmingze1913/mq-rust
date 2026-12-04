@@ -32,6 +32,19 @@ pub struct RecoveryReport {
     pub truncated: bool,
 }
 
+/// On-disk record framing.
+///
+/// * `MqRust` — the historical layout: `MQR1` magic + payload length + CRC32C,
+///   then the payload. Self-describing but **not** RocketMQ byte compatible.
+/// * `RocketMq` — records are written back-to-back exactly as RocketMQ's
+///   CommitLog does: the payload starts with its own 4-byte `TOTALSIZE`, and a
+///   reader finds the next record at `offset + TOTALSIZE`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordFormat {
+    MqRust,
+    RocketMq,
+}
+
 /// Append-only log with CRC-protected, length-prefixed records.
 /// Records are rotated across segment files (`<base>`, `<base>.1`, ...).
 pub struct CommitLog {
@@ -41,6 +54,7 @@ pub struct CommitLog {
     base: u64,
     segment_bytes: u64,
     modern_names: bool,
+    format: RecordFormat,
 }
 
 struct CommitSegment {
@@ -51,6 +65,41 @@ struct CommitSegment {
 }
 
 const DEFAULT_COMMITLOG_SEGMENT_BYTES: u64 = 1024 * 1024 * 1024;
+
+fn framed_len(format: RecordFormat, payload_len: usize) -> usize {
+    match format {
+        RecordFormat::MqRust => RECORD_HEADER_LEN + payload_len,
+        RecordFormat::RocketMq => payload_len,
+    }
+}
+
+fn frame_record(format: RecordFormat, payload: &[u8]) -> Result<Vec<u8>> {
+    match format {
+        RecordFormat::MqRust => {
+            let mut buf = Vec::with_capacity(RECORD_HEADER_LEN + payload.len());
+            buf.extend_from_slice(&RECORD_MAGIC.to_be_bytes());
+            buf.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+            buf.extend_from_slice(&crc32c(payload).to_be_bytes());
+            buf.extend_from_slice(payload);
+            Ok(buf)
+        }
+        RecordFormat::RocketMq => {
+            if payload.len() < 4 {
+                return Err(MqError::Store(
+                    "rocketmq record needs a 4-byte TOTALSIZE".into(),
+                ));
+            }
+            let declared = i32::from_be_bytes(payload[0..4].try_into().unwrap());
+            if declared <= 0 || declared as usize != payload.len() {
+                return Err(MqError::Store(format!(
+                    "rocketmq TOTALSIZE {declared} does not match payload length {}",
+                    payload.len()
+                )));
+            }
+            Ok(payload.to_vec())
+        }
+    }
+}
 
 impl CommitLog {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -68,6 +117,15 @@ impl CommitLog {
     /// Open a directory layout: first segment is `<dir>/00000000000000000000`,
     /// rotated segments use their 20-digit base offset.
     pub fn open_dir(dir: impl AsRef<Path>, segment_bytes: u64) -> Result<Self> {
+        Self::open_dir_with_format(dir, segment_bytes, RecordFormat::MqRust)
+    }
+
+    /// Open a directory layout with an explicit record framing.
+    pub fn open_dir_with_format(
+        dir: impl AsRef<Path>,
+        segment_bytes: u64,
+        format: RecordFormat,
+    ) -> Result<Self> {
         let dir = dir.as_ref().to_path_buf();
         if !dir.is_dir() {
             if dir.is_file() {
@@ -77,7 +135,7 @@ impl CommitLog {
             }
         }
         let path = dir.join("00000000000000000000");
-        let mut log = Self::open_layout(path, segment_bytes, true)?;
+        let mut log = Self::open_layout(path, segment_bytes, true, format)?;
         log.recover()?;
         Ok(log)
     }
@@ -117,10 +175,28 @@ impl CommitLog {
         path: impl AsRef<Path>,
         segment_bytes: u64,
     ) -> Result<Self> {
-        Self::open_layout(path.as_ref().to_path_buf(), segment_bytes, false)
+        Self::open_layout(
+            path.as_ref().to_path_buf(),
+            segment_bytes,
+            false,
+            RecordFormat::MqRust,
+        )
     }
 
-    fn open_layout(path: PathBuf, segment_bytes: u64, modern_names: bool) -> Result<Self> {
+    pub fn open_unrecovered_with_segment_format(
+        path: impl AsRef<Path>,
+        segment_bytes: u64,
+        format: RecordFormat,
+    ) -> Result<Self> {
+        Self::open_layout(path.as_ref().to_path_buf(), segment_bytes, false, format)
+    }
+
+    fn open_layout(
+        path: PathBuf,
+        segment_bytes: u64,
+        modern_names: bool,
+        format: RecordFormat,
+    ) -> Result<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -175,6 +251,7 @@ impl CommitLog {
             base,
             segment_bytes,
             modern_names,
+            format,
         })
     }
 
@@ -246,18 +323,14 @@ impl CommitLog {
                 payload.len()
             )));
         }
-        let record_len = RECORD_HEADER_LEN + payload.len();
+        let record_len = framed_len(self.format, payload.len());
         self.ensure_capacity(record_len)?;
         let segment = self
             .segments
             .last_mut()
             .ok_or_else(|| MqError::Store("missing commitlog segment".into()))?;
         let offset = segment.base + segment.len;
-        let mut buf = Vec::with_capacity(record_len);
-        buf.extend_from_slice(&RECORD_MAGIC.to_be_bytes());
-        buf.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-        buf.extend_from_slice(&crc32c(payload).to_be_bytes());
-        buf.extend_from_slice(payload);
+        let buf = frame_record(self.format, payload)?;
         Self::write_at(&mut segment.file, segment.len, &buf)?;
         segment.len += record_len as u64;
         segment.map = None;
@@ -524,7 +597,7 @@ impl CommitLog {
         }
         let total: usize = payloads
             .iter()
-            .map(|payload| RECORD_HEADER_LEN + payload.len())
+            .map(|payload| framed_len(self.format, payload.len()))
             .sum();
         let fits = match self.segments.last() {
             Some(segment) => segment.len == 0 || segment.len + total as u64 <= self.segment_bytes,
@@ -553,11 +626,8 @@ impl CommitLog {
                     payload.len()
                 )));
             }
-            let record_len = RECORD_HEADER_LEN + payload.len();
-            buf.extend_from_slice(&RECORD_MAGIC.to_be_bytes());
-            buf.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-            buf.extend_from_slice(&crc32c(payload).to_be_bytes());
-            buf.extend_from_slice(payload);
+            let record_len = framed_len(self.format, payload.len());
+            buf.extend_from_slice(&frame_record(self.format, payload)?);
             results.push(AppendResult {
                 physical_offset: offset,
                 wrote: record_len,
@@ -574,6 +644,9 @@ impl CommitLog {
 
     /// Read one record starting at `offset`.
     pub fn read_at(&mut self, offset: u64) -> Result<Vec<u8>> {
+        if self.format == RecordFormat::RocketMq {
+            return self.read_at_rocketmq(offset);
+        }
         if offset + RECORD_HEADER_LEN as u64 > self.len {
             return Err(MqError::Store(format!("offset out of range: {offset}")));
         }
@@ -629,8 +702,133 @@ impl CommitLog {
         Ok(payload)
     }
 
+    fn read_at_rocketmq(&mut self, offset: u64) -> Result<Vec<u8>> {
+        if offset + 4 > self.len {
+            return Err(MqError::Store(format!("offset out of range: {offset}")));
+        }
+        let segment = self
+            .segments
+            .iter_mut()
+            .find(|segment| offset >= segment.base && offset < segment.base + segment.len)
+            .ok_or_else(|| MqError::Store(format!("offset not in any segment: {offset}")))?;
+        let relative = offset - segment.base;
+        let mut head = [0u8; 4];
+        segment.file.seek(SeekFrom::Start(relative))?;
+        segment.file.read_exact(&mut head)?;
+        let total = i32::from_be_bytes(head);
+        if total < 4 || total as usize > MAX_RECORD_LEN {
+            return Err(MqError::Store(format!(
+                "bad rocketmq record size at {offset}: {total}"
+            )));
+        }
+        let needed = relative + total as u64;
+        let needs_map = segment
+            .map
+            .as_ref()
+            .map(|map| needed > map.len() as u64)
+            .unwrap_or(true);
+        if needs_map {
+            segment.map = Some(unsafe { Mmap::map(&segment.file)? });
+        }
+        let map = segment.map.as_ref().unwrap();
+        Ok(map[relative as usize..needed as usize].to_vec())
+    }
+
+    fn scan_rocketmq(&mut self) -> Result<Vec<Vec<u8>>> {
+        let mut out = Vec::new();
+        for segment in &mut self.segments {
+            let mut pos = 0u64;
+            while pos + 4 <= segment.len {
+                segment.file.seek(SeekFrom::Start(pos))?;
+                let mut payload = vec![0u8; 4];
+                if segment.file.read_exact(&mut payload).is_err() {
+                    break;
+                }
+                let total = i32::from_be_bytes(payload[0..4].try_into().unwrap());
+                if total < 4 || total as usize > MAX_RECORD_LEN || pos + total as u64 > segment.len
+                {
+                    break;
+                }
+                let total = total as usize;
+                payload.resize(total, 0);
+                if total > 4 && segment.file.read_exact(&mut payload[4..]).is_err() {
+                    break;
+                }
+                out.push(payload);
+                pos += total as u64;
+            }
+        }
+        Ok(out)
+    }
+
+    fn recover_rocketmq(&mut self) -> Result<RecoveryReport> {
+        let mut valid_bytes = 0u64;
+        let mut records = 0u64;
+        let mut truncated = false;
+        let mut keep_segments = self.segments.len();
+        for index in 0..self.segments.len() {
+            let segment = &mut self.segments[index];
+            let file_len = segment.file.metadata()?.len();
+            let mut pos = 0u64;
+            let mut corrupt = false;
+            while pos + 4 <= file_len {
+                segment.file.seek(SeekFrom::Start(pos))?;
+                let mut head = [0u8; 4];
+                if segment.file.read_exact(&mut head).is_err() {
+                    corrupt = true;
+                    break;
+                }
+                let total = i32::from_be_bytes(head);
+                if total < 4 || total as usize > MAX_RECORD_LEN {
+                    corrupt = true;
+                    break;
+                }
+                let end = pos + total as u64;
+                if end > file_len {
+                    corrupt = true;
+                    break;
+                }
+                pos = end;
+                records += 1;
+            }
+            if corrupt || pos != file_len {
+                segment.map = None;
+                segment.file.set_len(pos)?;
+                segment.file.sync_all()?;
+                segment.len = pos;
+                valid_bytes += pos;
+                keep_segments = index + 1;
+                truncated = true;
+                break;
+            }
+            segment.len = pos;
+            valid_bytes += pos;
+        }
+        if keep_segments < self.segments.len() {
+            for index in keep_segments..self.segments.len() {
+                let path = self.segment_path(index);
+                let _ = std::fs::remove_file(path);
+            }
+            self.segments.truncate(keep_segments);
+        }
+        self.len = self.base + valid_bytes;
+        let mut base = self.base;
+        for segment in &mut self.segments {
+            segment.base = base;
+            base += segment.len;
+        }
+        Ok(RecoveryReport {
+            valid_bytes,
+            records,
+            truncated,
+        })
+    }
+
     /// Read every complete record, across all segments.
     pub fn scan(&mut self) -> Result<Vec<Vec<u8>>> {
+        if self.format == RecordFormat::RocketMq {
+            return self.scan_rocketmq();
+        }
         let mut out = Vec::new();
         for segment in &mut self.segments {
             let mut pos = 0u64;
@@ -659,6 +857,9 @@ impl CommitLog {
     /// Scan records and truncate an incomplete / corrupt tail, including
     /// deleting later segments.
     pub fn recover(&mut self) -> Result<RecoveryReport> {
+        if self.format == RecordFormat::RocketMq {
+            return self.recover_rocketmq();
+        }
         let mut valid_bytes = 0u64;
         let mut records = 0u64;
         let mut truncated = false;
@@ -1093,6 +1294,62 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn rocketmq_format_writes_raw_back_to_back_records() {
+        let dir = temp_dir("rocketmq-format");
+        let mut log =
+            CommitLog::open_dir_with_format(&dir, 1024 * 1024, RecordFormat::RocketMq).unwrap();
+        let payloads: Vec<Vec<u8>> = (0..3)
+            .map(|index| {
+                let mut payload = vec![0u8; 40];
+                payload[0..4].copy_from_slice(&(40i32).to_be_bytes());
+                payload[4] = index as u8;
+                payload
+            })
+            .collect();
+        for (index, payload) in payloads.iter().enumerate() {
+            let result = log.append(payload).unwrap();
+            assert_eq!(result.wrote, payload.len());
+            assert_eq!(result.physical_offset, (index * 40) as u64);
+        }
+        log.sync().unwrap();
+        let path = dir.join("00000000000000000000");
+        let bytes = std::fs::read(&path).unwrap();
+        let expected: Vec<u8> = payloads.iter().flatten().copied().collect();
+        assert_eq!(bytes, expected, "no MQR1 header may wrap the records");
+        assert_eq!(
+            i32::from_be_bytes(bytes[0..4].try_into().unwrap()),
+            40,
+            "file starts with the message TOTALSIZE"
+        );
+        drop(log);
+
+        let mut reopened =
+            CommitLog::open_dir_with_format(&dir, 1024 * 1024, RecordFormat::RocketMq).unwrap();
+        assert_eq!(reopened.scan().unwrap(), payloads);
+        let mut next = vec![0u8; 40];
+        next[0..4].copy_from_slice(&(40i32).to_be_bytes());
+        next[4] = 9;
+        let appended = reopened.append(&next).unwrap();
+        assert_eq!(appended.physical_offset, 120);
+        assert_eq!(reopened.read_at(0).unwrap(), payloads[0]);
+        assert_eq!(reopened.read_at(120).unwrap(), next);
+    }
+
+    #[test]
+    fn rocketmq_format_rejects_payload_without_totalsize() {
+        let dir = temp_dir("rocketmq-format-bad");
+        let mut log =
+            CommitLog::open_dir_with_format(&dir, 1024 * 1024, RecordFormat::RocketMq).unwrap();
+        // Too short to carry a TOTALSIZE.
+        assert!(log.append(b"short").is_err());
+        // Declared size must match the payload length.
+        let mut wrong = vec![0u8; 32];
+        wrong[0..4].copy_from_slice(&(64i32).to_be_bytes());
+        assert!(log.append(&wrong).is_err());
+        assert!(log.scan().unwrap().is_empty());
     }
 
     #[test]
