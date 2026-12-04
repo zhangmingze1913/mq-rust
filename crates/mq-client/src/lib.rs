@@ -22,6 +22,9 @@ use tokio::net::TcpStream;
 /// Default remoting timeout for one request/response round trip.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// Total send attempts (RocketMQ defaults to `retryTimesWhenSendFailed = 2`).
+pub const SEND_ATTEMPTS: usize = 3;
+
 fn opaque() -> i32 {
     static NEXT: AtomicI32 = AtomicI32::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
@@ -195,6 +198,26 @@ impl Producer {
     }
 
     pub async fn send(&self, message: Message) -> Result<SendResult> {
+        // RocketMQ producers retry `retryTimesWhenSendFailed` (default 2) times
+        // on a different queue/broker. A failed attempt drops the cached route
+        // so the next one re-queries the NameServer.
+        let mut last = None;
+        for _ in 0..SEND_ATTEMPTS {
+            match self.try_send(&message).await {
+                Ok(result) => return Ok(result),
+                Err(err) => {
+                    if matches!(err, MqError::Invalid(_) | MqError::Config(_)) {
+                        return Err(err);
+                    }
+                    *self.route.lock().unwrap() = None;
+                    last = Some(err);
+                }
+            }
+        }
+        Err(last.expect("at least one send attempt"))
+    }
+
+    async fn try_send(&self, message: &Message) -> Result<SendResult> {
         let (broker, queues) = match &self.broker_override {
             Some(addr) => (addr.clone(), 1),
             None => {
@@ -210,7 +233,7 @@ impl Producer {
             self.cursor.fetch_add(1, Ordering::Relaxed) % queues.max(1)
         };
         let msg_id = mq_protocol::message::new_msg_id();
-        let properties = properties_of(&message, &msg_id);
+        let properties = properties_of(message, &msg_id);
         let mut cmd = RemotingCommand::request(request_code::SEND_MESSAGE_V2, opaque());
         cmd.put_ext("a", self.group.clone());
         cmd.put_ext("b", message.topic.clone());
@@ -224,7 +247,7 @@ impl Producer {
         cmd.put_ext("j", "0");
         cmd.put_ext("k", "false");
         cmd.put_ext("m", "false");
-        cmd.body = message.body;
+        cmd.body = message.body.clone();
         let resp = invoke(&broker, cmd).await?;
         if resp.code != response_code::SUCCESS {
             return Err(MqError::Protocol(format!(
@@ -536,5 +559,77 @@ mod tests {
         assert_eq!(result.messages[0].msg_id, "m1");
         assert_eq!(result.messages[0].body, b"one");
         assert_eq!(result.messages[1].body, b"two");
+    }
+
+    fn dead_addr() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        format!("127.0.0.1:{port}")
+    }
+
+    #[tokio::test]
+    async fn send_retries_after_route_refresh() {
+        let broker_addr = spawn_server(Arc::new(|request: RemotingCommand| {
+            let mut resp = ok_response(request.opaque);
+            resp.put_ext("msgId", "retried-id");
+            resp
+        }))
+        .await;
+        let dead_route = TopicRouteData::single_broker("c", "b", dead_addr(), 1)
+            .to_json()
+            .unwrap();
+        let live_route = TopicRouteData::single_broker("c", "b", broker_addr, 1)
+            .to_json()
+            .unwrap();
+        let queries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&queries);
+        let namesrv = spawn_server(Arc::new(move |request: RemotingCommand| {
+            assert_eq!(request.code, request_code::GET_ROUTEINFO_BY_TOPIC);
+            let attempt = counter.fetch_add(1, Ordering::Relaxed);
+            let body = if attempt == 0 {
+                dead_route.clone()
+            } else {
+                live_route.clone()
+            };
+            ok_response(request.opaque).with_body(body)
+        }))
+        .await;
+
+        let producer = Producer::new("g", vec![namesrv]);
+        let result = producer
+            .send(Message::new("retry-topic", "x"))
+            .await
+            .unwrap();
+        assert_eq!(result.msg_id, "retried-id");
+        assert!(
+            queries.load(Ordering::Relaxed) >= 2,
+            "the dead route must be dropped and re-queried"
+        );
+    }
+
+    #[tokio::test]
+    async fn send_fails_after_all_attempts() {
+        let dead_route = TopicRouteData::single_broker("c", "b", dead_addr(), 1)
+            .to_json()
+            .unwrap();
+        let queries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&queries);
+        let namesrv = spawn_server(Arc::new(move |request: RemotingCommand| {
+            counter.fetch_add(1, Ordering::Relaxed);
+            ok_response(request.opaque).with_body(dead_route.clone())
+        }))
+        .await;
+
+        let producer = Producer::new("g", vec![namesrv]);
+        assert!(producer
+            .send(Message::new("dead-topic", "x"))
+            .await
+            .is_err());
+        assert_eq!(
+            queries.load(Ordering::Relaxed),
+            SEND_ATTEMPTS,
+            "one route lookup per attempt"
+        );
     }
 }
