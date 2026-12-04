@@ -76,6 +76,7 @@
 - **Settings/CRC32 收尾**：按上游 `definition.proto` 补全 `Settings`/`Publishing`/`Subscription`/`RetryPolicy` 等字段；服务端回包改为服务端视图（producer 4 MiB 上限 + 指数退避、consumer 批次/长轮询）；消费消息补 CRC32 `body_digest`。5.x 客户端日志 ERROR=0。
 - 长轮询：gRPC `ReceiveMessage` 在无消息时挂起到 `MQ_GRPC_LONG_POLL_MS`（默认 15s）或新消息到达即返回，避免客户端空转；测试覆盖提前返回与超时。
 - 长轮询唤醒：`BrokerConfig.delivery_notify` + append 后 `notify_waiters()`，Remoting/gRPC 发送路径均唤醒挂起的 Receive，去掉 50ms 轮询。
+- 窗口对齐与 PushConsumer：`Subscription.long_polling_timeout` 改为与 broker 实际挂起窗口一致；新增官方 5.x PushConsumer 冒烟（3 发 3 收）。
 
 ### 环境
 
