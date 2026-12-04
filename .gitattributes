@@ -1,0 +1,8 @@
+# Shell scripts run inside WSL/Linux: they must keep LF or bash sees "\r".
+*.sh text eol=lf
+# Windows tooling keeps CRLF for readability in Notepad/Signature tools.
+*.ps1 text eol=crlf
+# Rust/doc sources: LF everywhere (rustfmt and git diffs are line-based).
+*.rs text eol=lf
+*.md text eol=lf
+Cargo.lock text eol=lf
