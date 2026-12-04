@@ -17,6 +17,9 @@ use std::path::{Path, PathBuf};
 const RECORD_MAGIC: u32 = 0x4D51_5231; // "MQR1"
 pub const RECORD_HEADER_LEN: usize = 12; // magic + len + crc32c
 const MAX_RECORD_LEN: usize = 64 * 1024 * 1024;
+/// RocketMQ `BLANK_MAGIC_CODE`: marks the start of the unwritten tail of a
+/// preallocated CommitLog file.
+const BLANK_MAGIC: u32 = 0xBBCC_DDEE;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppendResult {
@@ -208,6 +211,56 @@ impl CommitLog {
             .unwrap_or(0);
         let mut segments = Vec::new();
         let mut len = base;
+        if format == RecordFormat::RocketMq && modern_names {
+            // RocketMQ names segments by their base offset; discover them by
+            // listing the directory so preallocated files (full size on disk)
+            // do not confuse the offset bookkeeping.
+            let parent = path.parent().unwrap_or_else(|| Path::new("."));
+            let mut files: Vec<(u64, PathBuf)> = Vec::new();
+            if let Ok(entries) = std::fs::read_dir(parent) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    let name = name.to_string_lossy();
+                    if name.len() == 20 && name.bytes().all(|byte| byte.is_ascii_digit()) {
+                        if let Ok(value) = name.parse::<u64>() {
+                            files.push((value, entry.path()));
+                        }
+                    }
+                }
+            }
+            if files.is_empty() {
+                files.push((0, path.clone()));
+            }
+            files.sort_by_key(|(value, _)| *value);
+            let first_name = files[0].0;
+            for (name_value, segment_path) in files {
+                let mut file = OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .read(true)
+                    .write(true)
+                    .open(&segment_path)?;
+                if file.metadata()?.len() == 0 {
+                    file.set_len(segment_bytes)?;
+                    Self::write_blank(&mut file, 0)?;
+                }
+                segments.push(CommitSegment {
+                    base: base + (name_value - first_name),
+                    file,
+                    len: 0,
+                    map: None,
+                });
+            }
+            return Ok(Self {
+                path,
+                segments,
+                len,
+                base,
+                segment_bytes,
+                modern_names,
+                format,
+            });
+        }
         for index in 0..100_000usize {
             let segment_path = if index == 0 {
                 path.clone()
@@ -312,6 +365,13 @@ impl CommitLog {
         Ok(())
     }
 
+    /// Write the RocketMQ blank marker at `offset` (start of the unwritten tail).
+    fn write_blank(file: &mut File, offset: u64) -> Result<()> {
+        file.seek(SeekFrom::Start(offset))?;
+        file.write_all(&BLANK_MAGIC.to_be_bytes())?;
+        Ok(())
+    }
+
     /// Append and return the offset where the record starts.
     pub fn append(&mut self, payload: &[u8]) -> Result<AppendResult> {
         if payload.is_empty() {
@@ -350,14 +410,27 @@ impl CommitLog {
             None => true,
         };
         if need_new {
+            if self.format == RecordFormat::RocketMq {
+                // RocketMQ file names are segment-aligned bases; a record that
+                // does not fit leaves the rest of the segment blank instead of
+                // continuing at the mid-file offset.
+                if let Some(segment) = self.segments.last() {
+                    self.len = segment.base + self.segment_bytes;
+                }
+            }
             let index = self.segments.len();
             let path = self.segment_path(index);
-            let file = OpenOptions::new()
+            let mut file = OpenOptions::new()
                 .create(true)
                 .truncate(false)
                 .read(true)
                 .write(true)
                 .open(path)?;
+            if self.format == RecordFormat::RocketMq {
+                // RocketMQ preallocates the whole file and marks the tail blank.
+                file.set_len(self.segment_bytes)?;
+                Self::write_blank(&mut file, 0)?;
+            }
             self.segments.push(CommitSegment {
                 base: self.len,
                 file,
@@ -410,6 +483,10 @@ impl CommitLog {
             .open(&self.path)?;
         file.set_len(0)?;
         file.seek(SeekFrom::Start(0))?;
+        if self.format == RecordFormat::RocketMq {
+            file.set_len(self.segment_bytes)?;
+            Self::write_blank(&mut file, 0)?;
+        }
         self.segments = vec![CommitSegment {
             base: 0,
             file,
@@ -745,6 +822,9 @@ impl CommitLog {
                     break;
                 }
                 let total = i32::from_be_bytes(payload[0..4].try_into().unwrap());
+                if total == 0 || total as u32 == BLANK_MAGIC {
+                    break;
+                }
                 if total < 4 || total as usize > MAX_RECORD_LEN || pos + total as u64 > segment.len
                 {
                     break;
@@ -779,19 +859,23 @@ impl CommitLog {
                     break;
                 }
                 let total = i32::from_be_bytes(head);
+                if total == 0 || total as u32 == BLANK_MAGIC {
+                    // Normal end of a preallocated segment: the rest is blank.
+                    break;
+                }
                 if total < 4 || total as usize > MAX_RECORD_LEN {
                     corrupt = true;
                     break;
                 }
                 let end = pos + total as u64;
-                if end > file_len {
+                if end > self.segment_bytes || end > file_len {
                     corrupt = true;
                     break;
                 }
                 pos = end;
                 records += 1;
             }
-            if corrupt || pos != file_len {
+            if corrupt {
                 segment.map = None;
                 segment.file.set_len(pos)?;
                 segment.file.sync_all()?;
@@ -811,12 +895,12 @@ impl CommitLog {
             }
             self.segments.truncate(keep_segments);
         }
-        self.len = self.base + valid_bytes;
-        let mut base = self.base;
-        for segment in &mut self.segments {
-            segment.base = base;
-            base += segment.len;
-        }
+        // Keep the name-derived bases: a partially written preallocated segment
+        // does not shift the next segment's physical offset.
+        self.len = match self.segments.last() {
+            Some(segment) => segment.base + segment.len,
+            None => self.base,
+        };
         Ok(RecoveryReport {
             valid_bytes,
             records,
@@ -1318,12 +1402,17 @@ mod tests {
         let path = dir.join("00000000000000000000");
         let bytes = std::fs::read(&path).unwrap();
         let expected: Vec<u8> = payloads.iter().flatten().copied().collect();
-        assert_eq!(bytes, expected, "no MQR1 header may wrap the records");
+        assert_eq!(
+            &bytes[..expected.len()],
+            &expected[..],
+            "no MQR1 header may wrap the records"
+        );
         assert_eq!(
             i32::from_be_bytes(bytes[0..4].try_into().unwrap()),
             40,
             "file starts with the message TOTALSIZE"
         );
+        assert_eq!(bytes.len(), 1024 * 1024, "segment is preallocated");
         drop(log);
 
         let mut reopened =
@@ -1350,6 +1439,55 @@ mod tests {
         wrong[0..4].copy_from_slice(&(64i32).to_be_bytes());
         assert!(log.append(&wrong).is_err());
         assert!(log.scan().unwrap().is_empty());
+    }
+
+    #[test]
+    fn rocketmq_format_preallocates_and_rotates_segments() {
+        let dir = temp_dir("rocketmq-prealloc");
+        let mut log = CommitLog::open_dir_with_format(&dir, 4096, RecordFormat::RocketMq).unwrap();
+        let first = dir.join("00000000000000000000");
+        assert_eq!(std::fs::metadata(&first).unwrap().len(), 4096);
+        let head = std::fs::read(&first).unwrap();
+        assert_eq!(
+            u32::from_be_bytes(head[0..4].try_into().unwrap()),
+            BLANK_MAGIC,
+            "a fresh segment starts with the blank marker"
+        );
+        // 100-byte records: 40 fit exactly, the 41st rotates to a new segment.
+        for index in 0..40 {
+            let mut payload = vec![0u8; 100];
+            payload[0..4].copy_from_slice(&(100i32).to_be_bytes());
+            payload[4] = index as u8;
+            assert_eq!(
+                log.append(&payload).unwrap().physical_offset,
+                (index * 100) as u64
+            );
+        }
+        let mut payload = vec![0u8; 100];
+        payload[0..4].copy_from_slice(&(100i32).to_be_bytes());
+        payload[4] = 40;
+        assert_eq!(log.append(&payload).unwrap().physical_offset, 4096);
+        let second = dir.join("00000000000000004096");
+        assert!(
+            second.exists(),
+            "rotated segment keeps the byte-offset name"
+        );
+        assert_eq!(std::fs::metadata(&second).unwrap().len(), 4096);
+        let second_head = std::fs::read(&second).unwrap();
+        assert_eq!(
+            i32::from_be_bytes(second_head[0..4].try_into().unwrap()),
+            100,
+            "the rotated segment holds the record that did not fit"
+        );
+        drop(log);
+
+        let mut reopened =
+            CommitLog::open_dir_with_format(&dir, 4096, RecordFormat::RocketMq).unwrap();
+        assert_eq!(reopened.scan().unwrap().len(), 41);
+        let mut next = vec![0u8; 100];
+        next[0..4].copy_from_slice(&(100i32).to_be_bytes());
+        next[4] = 99;
+        assert_eq!(reopened.append(&next).unwrap().physical_offset, 4196);
     }
 
     #[test]

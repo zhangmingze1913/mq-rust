@@ -655,6 +655,35 @@ impl BrokerStore {
         index_log_enabled: bool,
         index_log_async: bool,
     ) -> Result<Self> {
+        Self::open_sharded_with_group_segment_opts_format(
+            root,
+            queue_nums,
+            shards,
+            group_commit,
+            segment_bytes,
+            index_enabled,
+            index_log_enabled,
+            index_log_async,
+            mq_store::RecordFormat::MqRust,
+        )
+    }
+
+    /// Like [`Self::open_sharded_with_group_segment_opts`], but lets the caller
+    /// pick the commitlog record framing. Only the message commitlog shards use
+    /// it; metadata logs (half/retry/delay/index/offsets) keep the MQR1 framing
+    /// because they store JSON/structured payloads rather than RocketMQ messages.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_sharded_with_group_segment_opts_format(
+        root: impl AsRef<Path>,
+        queue_nums: i32,
+        shards: usize,
+        group_commit: bool,
+        segment_bytes: u64,
+        index_enabled: bool,
+        index_log_enabled: bool,
+        index_log_async: bool,
+        commitlog_format: mq_store::RecordFormat,
+    ) -> Result<Self> {
         let root = root.as_ref();
         std::fs::create_dir_all(root)?;
         let cq_root = Some(root.to_path_buf());
@@ -663,15 +692,22 @@ impl BrokerStore {
         let mut logs = Vec::with_capacity(shards);
         let mut writer = None;
         if shards == 1 && group_commit {
-            let mut log = CommitLog::open_dir(root.join("commitlog-0"), segment_bytes)?;
+            let mut log = CommitLog::open_dir_with_format(
+                root.join("commitlog-0"),
+                segment_bytes,
+                commitlog_format,
+            )?;
             records.extend(log.scan()?);
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || run_commit_writer(log, rx));
             writer = Some(CommitWriter { tx });
         } else {
             for i in 0..shards {
-                let mut log =
-                    CommitLog::open_dir(root.join(format!("commitlog-{i}")), segment_bytes)?;
+                let mut log = CommitLog::open_dir_with_format(
+                    root.join(format!("commitlog-{i}")),
+                    segment_bytes,
+                    commitlog_format,
+                )?;
                 records.extend(log.scan()?);
                 logs.push(Mutex::new(log));
             }

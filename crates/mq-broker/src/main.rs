@@ -134,6 +134,10 @@ struct Args {
     commitlog_shards: usize,
     #[arg(long, default_value_t = 1073741824)]
     commitlog_segment_bytes: u64,
+    /// CommitLog record framing: `mqrust` (`MQR1` header) or `rocketmq`
+    /// (`TOTALSIZE`-first, records packed back-to-back).
+    #[arg(long, default_value = "mqrust")]
+    commitlog_format: String,
     #[arg(long, default_value_t = 300000)]
     cq_segment_entries: u64,
     #[arg(long, default_value_t = false)]
@@ -175,7 +179,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     mq_observability::init_tracing(false);
     let args = Args::parse();
     let listen: std::net::SocketAddr = args.listen.parse()?;
-    let store = Arc::new(BrokerStore::open_sharded_with_group_segment_opts(
+    let commitlog_format = match args.commitlog_format.to_ascii_lowercase().as_str() {
+        "mqrust" => mq_store::RecordFormat::MqRust,
+        "rocketmq" => mq_store::RecordFormat::RocketMq,
+        other => {
+            return Err(
+                format!("--commitlog-format must be 'mqrust' or 'rocketmq', got '{other}'").into(),
+            )
+        }
+    };
+    let store = Arc::new(BrokerStore::open_sharded_with_group_segment_opts_format(
         &args.store_root,
         args.queues,
         args.commitlog_shards,
@@ -184,6 +197,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         !args.no_index_file,
         !args.no_index_log,
         args.index_log_async,
+        commitlog_format,
     )?);
     // RocketMQ's FlushDiskType is SYNC or ASYNC; reject anything else instead of
     // silently falling back to ASYNC.
