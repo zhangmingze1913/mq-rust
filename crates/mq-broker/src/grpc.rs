@@ -562,6 +562,114 @@ impl MessagingService for MessagingSvc {
         ))
     }
 
+    async fn get_offset(
+        &self,
+        request: Request<messaging::GetOffsetRequest>,
+    ) -> Result<Response<messaging::GetOffsetResponse>, Status> {
+        let request = request.into_inner();
+        let group = request.group.map(|group| group.name).unwrap_or_default();
+        let Some(queue) = request.message_queue else {
+            return Ok(Response::new(messaging::GetOffsetResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "message_queue is required",
+                )),
+                offset: -1,
+            }));
+        };
+        let topic = queue.topic.map(|topic| topic.name).unwrap_or_default();
+        if group.is_empty() || topic.is_empty() {
+            return Ok(Response::new(messaging::GetOffsetResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "group and topic are required",
+                )),
+                offset: -1,
+            }));
+        }
+        Ok(Response::new(messaging::GetOffsetResponse {
+            status: Some(status_ok()),
+            offset: self.store.query_offset(&group, &topic, queue.id),
+        }))
+    }
+
+    async fn update_offset(
+        &self,
+        request: Request<messaging::UpdateOffsetRequest>,
+    ) -> Result<Response<messaging::UpdateOffsetResponse>, Status> {
+        let request = request.into_inner();
+        let group = request.group.map(|group| group.name).unwrap_or_default();
+        let Some(queue) = request.message_queue else {
+            return Ok(Response::new(messaging::UpdateOffsetResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "message_queue is required",
+                )),
+            }));
+        };
+        let topic = queue.topic.map(|topic| topic.name).unwrap_or_default();
+        if group.is_empty() || topic.is_empty() || request.offset < 0 {
+            return Ok(Response::new(messaging::UpdateOffsetResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "group, topic and a non-negative offset are required",
+                )),
+            }));
+        }
+        self.store
+            .update_offset(&group, &topic, queue.id, request.offset);
+        Ok(Response::new(messaging::UpdateOffsetResponse {
+            status: Some(status_ok()),
+        }))
+    }
+
+    async fn query_offset(
+        &self,
+        request: Request<messaging::QueryOffsetRequest>,
+    ) -> Result<Response<messaging::QueryOffsetResponse>, Status> {
+        let request = request.into_inner();
+        let Some(queue) = request.message_queue else {
+            return Ok(Response::new(messaging::QueryOffsetResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "message_queue is required",
+                )),
+                offset: -1,
+            }));
+        };
+        let topic = queue.topic.map(|topic| topic.name).unwrap_or_default();
+        if topic.is_empty() {
+            return Ok(Response::new(messaging::QueryOffsetResponse {
+                status: Some(grpc_status(
+                    messaging::Code::IllegalTopic,
+                    "topic is required",
+                )),
+                offset: -1,
+            }));
+        }
+        let policy = request.query_offset_policy;
+        let offset = if policy == messaging::QueryOffsetPolicy::Beginning as i32 {
+            self.store.min_offset(&topic, queue.id)
+        } else if policy == messaging::QueryOffsetPolicy::End as i32 {
+            self.store.max_offset(&topic, queue.id)
+        } else if policy == messaging::QueryOffsetPolicy::Timestamp as i32 {
+            let timestamp = timestamp_ms(&request.timestamp, mq_common::now_ms());
+            self.store.offset_by_timestamp(&topic, queue.id, timestamp)
+        } else {
+            return Ok(Response::new(messaging::QueryOffsetResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "query_offset_policy is required",
+                )),
+                offset: -1,
+            }));
+        };
+        Ok(Response::new(messaging::QueryOffsetResponse {
+            status: Some(status_ok()),
+            offset,
+        }))
+    }
+
     async fn query_route(
         &self,
         request: Request<messaging::QueryRouteRequest>,

@@ -14,13 +14,13 @@ use mq_broker::grpc::messaging::{
     receive_message_response::Content, AckMessageEntry, AckMessageRequest, AdminSendMessageRequest,
     ChangeInvisibleDurationRequest, ChangeLogLevelRequest, ClientType, Code,
     DescribeGroupAccumulationRequest, DescribeTopicStatusRequest, EndTransactionRequest,
-    ForwardMessageToDeadLetterQueueRequest, GetConsumerRunningInfoRequest,
+    ForwardMessageToDeadLetterQueueRequest, GetConsumerRunningInfoRequest, GetOffsetRequest,
     GetProxyRuntimeStatsRequest, GetTopicRouteRequest, HeartbeatRequest,
     ListConsumerConnectionRequest, ListMessageRequest, ListSubscriptionRequest, Message,
     MessageQueue, MessageType, NotifyClientTerminationRequest, Permission, QueryAssignmentRequest,
-    QueryRouteRequest, ReceiveMessageRequest, ResetGroupOffsetRequest, Resource,
-    SendMessageRequest, Settings, SystemProperties, TelemetryCommand, TransactionResolution,
-    TransactionSource,
+    QueryOffsetPolicy, QueryOffsetRequest, QueryRouteRequest, ReceiveMessageRequest,
+    ResetGroupOffsetRequest, Resource, SendMessageRequest, Settings, SystemProperties,
+    TelemetryCommand, TransactionResolution, TransactionSource, UpdateOffsetRequest,
 };
 use mq_client::Consumer;
 
@@ -1642,6 +1642,156 @@ fn grpc_forward_to_dead_letter_queue() {
         }
     }
     assert_eq!(remaining, 0, "forwarded message must not be redelivered");
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_offsets_query_and_update() {
+    let dir = temp_dir("grpc-offsets");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect messaging");
+
+    for seq in 0..3 {
+        let sent = runtime
+            .block_on(client.send_message(SendMessageRequest {
+                messages: vec![Message {
+                    topic: Some(Resource {
+                        resource_namespace: String::new(),
+                        name: "offset-topic".into(),
+                    }),
+                    body: format!("offset-{seq}").into_bytes(),
+                    system_properties: Some(SystemProperties {
+                        message_id: format!("offset-id-{seq}"),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }],
+            }))
+            .expect("send")
+            .into_inner();
+        assert_eq!(
+            sent.entries[0].status.as_ref().unwrap().code,
+            Code::Ok as i32
+        );
+    }
+
+    let queue = || MessageQueue {
+        topic: Some(Resource {
+            resource_namespace: String::new(),
+            name: "offset-topic".into(),
+        }),
+        id: 0,
+        ..Default::default()
+    };
+    let query = |policy: QueryOffsetPolicy| QueryOffsetRequest {
+        message_queue: Some(queue()),
+        query_offset_policy: policy as i32,
+        timestamp: None,
+    };
+
+    let beginning = runtime
+        .block_on(client.query_offset(query(QueryOffsetPolicy::Beginning)))
+        .expect("query beginning")
+        .into_inner();
+    assert_eq!(beginning.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert_eq!(beginning.offset, 0);
+
+    let end = runtime
+        .block_on(client.query_offset(query(QueryOffsetPolicy::End)))
+        .expect("query end")
+        .into_inner();
+    assert_eq!(end.offset, 3);
+
+    let timestamp = runtime
+        .block_on(client.query_offset(QueryOffsetRequest {
+            message_queue: Some(queue()),
+            query_offset_policy: QueryOffsetPolicy::Timestamp as i32,
+            timestamp: Some(prost_types::Timestamp {
+                seconds: mq_common::now_ms() / 1_000 + 1,
+                nanos: 0,
+            }),
+        }))
+        .expect("query timestamp")
+        .into_inner();
+    assert_eq!(timestamp.offset, 3);
+
+    let group = || Resource {
+        resource_namespace: String::new(),
+        name: "offset-group".into(),
+    };
+    let initial = runtime
+        .block_on(client.get_offset(GetOffsetRequest {
+            group: Some(group()),
+            message_queue: Some(queue()),
+        }))
+        .expect("get offset")
+        .into_inner();
+    assert_eq!(initial.offset, 0);
+
+    let updated = runtime
+        .block_on(client.update_offset(UpdateOffsetRequest {
+            group: Some(group()),
+            message_queue: Some(queue()),
+            offset: 2,
+        }))
+        .expect("update offset")
+        .into_inner();
+    assert_eq!(updated.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let after = runtime
+        .block_on(client.get_offset(GetOffsetRequest {
+            group: Some(group()),
+            message_queue: Some(queue()),
+        }))
+        .expect("get offset after update")
+        .into_inner();
+    assert_eq!(after.offset, 2);
+
+    let mut stream = runtime
+        .block_on(client.receive_message(ReceiveMessageRequest {
+            group: Some(group()),
+            message_queue: Some(queue()),
+            filter_expression: None,
+            batch_size: 8,
+            invisible_duration: None,
+            auto_renew: false,
+        }))
+        .expect("receive from updated offset")
+        .into_inner();
+    let mut delivered = Vec::new();
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            delivered.push(message);
+        }
+    }
+    assert_eq!(delivered.len(), 1, "only the third message is left");
+    assert_eq!(delivered[0].body, b"offset-2");
+
+    let invalid = runtime
+        .block_on(client.update_offset(UpdateOffsetRequest {
+            group: Some(group()),
+            message_queue: Some(queue()),
+            offset: -1,
+        }))
+        .expect("invalid update")
+        .into_inner();
+    assert_eq!(
+        invalid.status.as_ref().unwrap().code,
+        Code::BadRequest as i32
+    );
 
     let _ = child.kill();
     let _ = child.wait();
