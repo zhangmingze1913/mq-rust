@@ -66,6 +66,7 @@
 - 重平衡通知：补 `NOTIFY_CONSUMER_IDS_CHANGED(40)` 常量与出站推送；消费者加入/退出组时向同组其它连接发送 code 40（ext consumerGroup）。
 - 断连清理：消费者 TCP 断开（未发 UNREGISTER_CLIENT）时按 sender 移除 `ConsumerConnections` 条目并通知同组剩余成员，避免失效连接长期占位。
 - 断连释放锁：`LOCK_BATCH_MQ` 锁与连接生命周期绑定，消费者断开/注销时立即释放其持有的队列锁（不再等 30s TTL）。
+- 5.x SDK 冒烟装置：`tools/sdk-smoke` 引入官方 `rocketmq-client-java:5.0.4`（生产者 + SimpleConsumer）与一键脚本；发现 5.0.x SDK **强制 TLS**（`InsecureTrustManager`），gRPC 需 `--grpc-tls-*`；新增 `--grpc-advertise`；telemetry 双向流保持打开并逐条回 OK。
 
 ### 环境
 
