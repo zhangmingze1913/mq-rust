@@ -136,6 +136,7 @@ spec:
                 --raft-peers "$PEERS" \
                 --advertise "mq-rust-broker-$((ID-1)).mq-rust-broker:10921" \
                 --namesrv-admin mq-rust-namesrv:9878 \
+                --leader-lease \
                 --metrics-listen 0.0.0.0:9090 \
                 --admin-listen 0.0.0.0:9091 \
                 --flush-interval-ms 1000 \
@@ -150,7 +151,7 @@ spec:
             - containerPort: 9091
           readinessProbe:
             httpGet:
-              path: /health
+              path: /ready
               port: 9091
             initialDelaySeconds: 5
             periodSeconds: 5

@@ -148,7 +148,7 @@ spec:
             - containerPort: 9091
           readinessProbe:
             httpGet:
-              path: /health
+              path: /ready
               port: 9091
             initialDelaySeconds: 3
           livenessProbe:

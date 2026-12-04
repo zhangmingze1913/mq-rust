@@ -112,6 +112,12 @@ async fn controller_fence_and_status() {
     assert!(fenced.contains("\"epoch\":1"));
     assert!(fenced.contains("\"fenced\":true"));
     assert!(read_only.load(Ordering::Relaxed));
+    // Readiness must drop a fenced broker out of the Service endpoints.
+    let ready_fenced = request(port, "GET", "/ready");
+    assert!(ready_fenced.contains("503"));
+    assert!(ready_fenced.contains("\"ready\":false"));
+    // Liveness stays up: the process is healthy, it just must not serve.
+    assert!(request(port, "GET", "/health").contains("200 OK"));
 
     let status = request(port, "GET", "/controller/status");
     assert!(status.contains("\"epoch\":1"));
@@ -120,6 +126,9 @@ async fn controller_fence_and_status() {
     let unfenced = request(port, "POST", "/controller/unfence");
     assert!(unfenced.contains("\"fenced\":false"));
     assert!(!read_only.load(Ordering::Relaxed));
+    let ready = request(port, "GET", "/ready");
+    assert!(ready.contains("200 OK"));
+    assert!(ready.contains("\"ready\":true"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

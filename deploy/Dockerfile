@@ -7,7 +7,7 @@ COPY crates ./crates
 RUN cargo build --release -p mq-broker -p mq-namesrv -p mq-tc
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates bash \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /build/target/release/mq-broker /usr/local/bin/mq-broker
 COPY --from=builder /build/target/release/mq-namesrv /usr/local/bin/mq-namesrv

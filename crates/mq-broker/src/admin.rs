@@ -763,6 +763,22 @@ async fn handle(
                 serde_json::json!({"error": err.to_string()}).to_string(),
             ),
         }
+    } else if path.starts_with("/ready") {
+        // Readiness reflects whether this broker should receive traffic: a
+        // fenced (read-only) broker must be taken out of the Service endpoints
+        // even though the process is still alive.
+        let fenced = read_only.load(std::sync::atomic::Ordering::Relaxed);
+        if fenced {
+            (
+                "503 Service Unavailable",
+                serde_json::json!({"ready": false, "reason": "fenced"}).to_string(),
+            )
+        } else {
+            (
+                "200 OK",
+                serde_json::json!({"ready": true, "fenced": false}).to_string(),
+            )
+        }
     } else if path.starts_with("/health") {
         ("200 OK", "ok".to_string())
     } else {
