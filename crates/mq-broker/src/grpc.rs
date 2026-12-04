@@ -105,6 +105,20 @@ pub struct MessagingSvc {
     delivery_attempts: DeliveryAttempts,
 }
 
+/// Consumer groups treated as FIFO (`MQ_GRPC_FIFO_GROUPS`, comma separated).
+fn grpc_fifo_groups() -> Vec<String> {
+    std::env::var("MQ_GRPC_FIFO_GROUPS")
+        .map(|value| {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|group| !group.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Long-polling window for gRPC `ReceiveMessage`; 0 disables holding. Read on
 /// every call so tests can vary it per broker process.
 fn grpc_long_poll_ms() -> u64 {
@@ -163,6 +177,13 @@ fn rocketmq_properties(
     if !system.keys.is_empty() {
         push("KEYS", &system.keys.join(" "));
     }
+    if let Some(group) = system
+        .message_group
+        .as_deref()
+        .filter(|group| !group.is_empty())
+    {
+        push("MESSAGE_GROUP", group);
+    }
     push("UNIQ_KEY", msg_id);
     out
 }
@@ -220,10 +241,12 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
     let mut user_properties = std::collections::HashMap::new();
     let mut tag = None;
     let mut keys = Vec::new();
+    let mut message_group = None;
     for (key, value) in pairs {
         match key.as_str() {
             "TAGS" => tag = Some(value),
             "KEYS" => keys = value.split_whitespace().map(str::to_string).collect(),
+            "MESSAGE_GROUP" => message_group = Some(value),
             "UNIQ_KEY" => {}
             _ => {
                 user_properties.insert(key, value);
@@ -261,7 +284,7 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
             queue_offset: Some(msg.queue_offset),
             invisible_duration: None,
             delivery_attempt: Some(delivery_attempt.max(1)),
-            message_group: None,
+            message_group,
             trace_context: None,
             orphaned_transaction_recovery_duration: None,
             dead_letter_queue: None,
@@ -311,12 +334,19 @@ fn server_settings(client: &messaging::Settings) -> messaging::Settings {
                 }
                 _ => None,
             };
+            let group_name = group
+                .as_ref()
+                .map(|resource| resource.name.as_str())
+                .unwrap_or_default();
+            let fifo = grpc_fifo_groups()
+                .iter()
+                .any(|candidate| candidate == group_name);
             Some(messaging::settings::PubSub::Subscription(
                 messaging::Subscription {
                     group,
                     subscriptions: Vec::new(),
-                    fifo: Some(false),
-                    receive_batch_size: Some(32),
+                    fifo: Some(fifo),
+                    receive_batch_size: Some(if fifo { 1 } else { 32 }),
                     // Advertise exactly the window this broker holds receives
                     // for, so the client's gRPC deadline matches the broker.
                     long_polling_timeout: Some(prost_types::Duration {

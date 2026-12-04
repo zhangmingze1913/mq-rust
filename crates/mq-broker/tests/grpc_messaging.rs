@@ -35,13 +35,17 @@ fn free_port() -> u16 {
 }
 
 fn temp_dir(tag: &str) -> std::path::PathBuf {
+    // Nanos plus a process-local counter: two tests that share a tag and start
+    // in the same millisecond must never share (and delete) one store root.
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
-        "mq-rust-{tag}-{}-{}",
+        "mq-rust-{tag}-{}-{}-{seq}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
-            .as_millis()
+            .as_nanos()
     ));
     let _ = std::fs::remove_dir_all(&dir);
     dir
@@ -655,7 +659,8 @@ fn grpc_invisible_duration_controls_redelivery() {
 fn grpc_telemetry_and_client_termination() {
     let dir = temp_dir("grpc-telemetry");
     std::fs::create_dir_all(&dir).unwrap();
-    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let (mut child, _remoting, grpc) =
+        spawn_broker_retry(&dir, &[("MQ_GRPC_FIFO_GROUPS", "telemetry-consumer-group")]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -752,7 +757,12 @@ fn grpc_telemetry_and_client_termination() {
     else {
         panic!("expected subscription settings for a consumer");
     };
-    assert_eq!(subscription.receive_batch_size, Some(32));
+    assert_eq!(
+        subscription.receive_batch_size,
+        Some(1),
+        "FIFO groups receive one message at a time"
+    );
+    assert_eq!(subscription.fifo, Some(true));
     assert!(
         subscription
             .long_polling_timeout
@@ -761,6 +771,46 @@ fn grpc_telemetry_and_client_termination() {
             .unwrap_or(false),
         "consumer settings must advertise a long-polling window"
     );
+
+    let non_fifo = TelemetryCommand {
+        status: None,
+        command: Some(
+            mq_broker::grpc::messaging::telemetry_command::Command::Settings(
+                mq_broker::grpc::messaging::Settings {
+                    client_type: Some(ClientType::SimpleConsumer as i32),
+                    pub_sub: Some(mq_broker::grpc::messaging::settings::PubSub::Subscription(
+                        mq_broker::grpc::messaging::Subscription {
+                            group: Some(Resource {
+                                resource_namespace: String::new(),
+                                name: "plain-consumer-group".into(),
+                            }),
+                            ..Default::default()
+                        },
+                    )),
+                    ..Default::default()
+                },
+            ),
+        ),
+    };
+    let mut plain_stream = runtime
+        .block_on(client.telemetry(tokio_stream::iter(vec![non_fifo])))
+        .expect("plain telemetry")
+        .into_inner();
+    let frame = runtime
+        .block_on(plain_stream.message())
+        .expect("plain telemetry stream")
+        .expect("frame");
+    let Some(mq_broker::grpc::messaging::settings::PubSub::Subscription(plain)) =
+        frame.command.and_then(|command| match command {
+            mq_broker::grpc::messaging::telemetry_command::Command::Settings(settings) => {
+                settings.pub_sub
+            }
+        })
+    else {
+        panic!("expected subscription settings for a plain consumer");
+    };
+    assert_eq!(plain.fifo, Some(false));
+    assert_eq!(plain.receive_batch_size, Some(32));
 
     let mut stream = runtime
         .block_on(client.telemetry(tokio_stream::iter(vec![settings(
@@ -3374,7 +3424,7 @@ fn grpc_delivery_attempt_grows_after_invisible_duration_change() {
 
 #[test]
 fn grpc_forward_message_to_dlq_stores_it_in_dlq_topic() {
-    let dir = temp_dir("grpc-dlq");
+    let dir = temp_dir("grpc-dlq-forward");
     std::fs::create_dir_all(&dir).unwrap();
     let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -3509,6 +3559,89 @@ fn grpc_forward_message_to_dlq_stores_it_in_dlq_topic() {
         user_properties.get("REAL_TOPIC").map(String::as_str),
         Some(topic),
         "DLQ message keeps REAL_TOPIC: {user_properties:?}"
+    );
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_message_group_round_trips() {
+    let dir = temp_dir("grpc-message-group");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let sent = runtime
+        .block_on(client.send_message(SendMessageRequest {
+            messages: vec![Message {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "grpc-group-topic".into(),
+                }),
+                body: b"group-body".to_vec(),
+                system_properties: Some(SystemProperties {
+                    message_id: "group-msg".into(),
+                    message_group: Some("group-1".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        }))
+        .expect("send")
+        .into_inner();
+    assert_eq!(
+        sent.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    let receive = ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-group-consumer".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-group-topic".into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 1,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
+        auto_renew: false,
+    };
+    let mut stream = runtime
+        .block_on(client.receive_message(receive))
+        .expect("receive")
+        .into_inner();
+    let mut delivered = None;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            delivered = Some(message);
+        }
+    }
+    let delivered = delivered.expect("delivery");
+    let properties = delivered.system_properties.as_ref().expect("properties");
+    assert_eq!(properties.message_group.as_deref(), Some("group-1"));
+    assert!(
+        !delivered.user_properties.contains_key("MESSAGE_GROUP"),
+        "message group must stay a system property"
     );
 
     let _ = child.kill();

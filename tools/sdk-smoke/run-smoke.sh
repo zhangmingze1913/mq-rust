@@ -25,7 +25,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
 
 cargo build -q -p mq-broker --bin mq-broker
 
-RUST_LOG=info,mq_broker=debug,h2=debug "$ROOT/target/debug/mq-broker" \
+MQ_GRPC_FIFO_GROUPS=dlq-smoke-group RUST_LOG=info,mq_broker=debug,h2=debug "$ROOT/target/debug/mq-broker" \
     --listen "127.0.0.1:${PORT}" \
     --advertise-addr "127.0.0.1:${PORT}" \
     --store-root "$DIR" \
@@ -59,5 +59,4 @@ CP="target/classes:$(cat target/cp.txt)"
 timeout 90 java -cp "$CP" dev.mqrust.Smoke "127.0.0.1:${GRPC_PORT}" sdk-smoke-topic sdk-smoke-group 3
 timeout 90 java -cp "$CP" dev.mqrust.PushSmoke "127.0.0.1:${GRPC_PORT}" push-smoke-topic push-smoke-group 3
 timeout 90 java -cp "$CP" dev.mqrust.PushRetrySmoke "127.0.0.1:${GRPC_PORT}" push-retry-topic push-retry-group 3
-# DLQ forwarding is client-driven for FIFO consumers only; keep this client out of the default run until FIFO settings are supported.
-# timeout 180 java -cp "$CP" dev.mqrust.PushDlqSmoke "127.0.0.1:${GRPC_PORT}" dlq-smoke-topic dlq-smoke-group
+timeout 180 java -cp "$CP" dev.mqrust.PushDlqSmoke "127.0.0.1:${GRPC_PORT}" dlq-smoke-topic dlq-smoke-group

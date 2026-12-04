@@ -72,6 +72,7 @@ public final class PushDlqSmoke {
             Message message = provider.newMessageBuilder()
                     .setTopic(topic)
                     .setKeys("dlq-key")
+                    .setMessageGroup("dlq-message-group")
                     .setBody("dlq-body".getBytes(StandardCharsets.UTF_8))
                     .build();
             producer.send(message);
