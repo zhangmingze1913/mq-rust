@@ -22,6 +22,7 @@
 - 路由持久化与过期清理：`--route-file` 原子写入 `brokers` 并在启动时恢复；每 10s 清理超过 `--broker-ttl-ms`（默认 120s）未注册的 broker。新增 namesrv 端到端测试（2 broker 注册 → SIGKILL 重启 → 路由仍在 → 注销收缩）。
 - 按 topic 过滤路由：broker 在 `REGISTER_BROKER` body 的 `topicConfigTable` 中上报 topic 列表，namesrv 只返回该 topic 的 owner；未知 topic 回退全量（近似 `TBW102` 自动创建）。`--namesrv` 支持逗号分隔多地址，broker 逐个注册。
 - CommitLog 新增 `RecordFormat::RocketMq`：记录按 RocketMQ 方式背靠背写入（无 `MQR1` 外层头、`TOTALSIZE` 起始），`scan/read_at/recover` 按格式分支；旧格式仍为默认（切换与预分配见后续轮次）。
+- CommitLog RocketMQ 模式增强：整段预分配、未写区起点 `BLANK_MAGIC`、按段边界对齐轮转（文件名=段起始偏移）、目录按文件名发现段；broker 新增 `--commitlog-format mqrust|rocketmq`（仅消息分片使用，元数据日志保持 MQR1）。
 
 ### 环境
 
@@ -29,7 +30,7 @@
 
 ### 质量
 
-- Rust 166 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2）；fmt/clippy/test 全绿。
+- Rust 167 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
