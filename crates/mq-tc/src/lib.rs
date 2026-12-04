@@ -116,14 +116,32 @@ impl RaftNetworkV2<TypeConfig> for NetworkClient {
 
     async fn full_snapshot(
         &mut self,
-        _vote: openraft::type_config::alias::VoteOf<TypeConfig>,
-        _snapshot: openraft::type_config::alias::SnapshotOf<TypeConfig, Self::SnapshotData>,
+        vote: openraft::type_config::alias::VoteOf<TypeConfig>,
+        snapshot: openraft::type_config::alias::SnapshotOf<TypeConfig, Self::SnapshotData>,
         _cancel: impl std::future::Future<Output = openraft::errors::ReplicationClosed>
             + OptionalSend
             + 'static,
         _option: RPCOption,
     ) -> Result<SnapshotResponse<TypeConfig>, openraft::errors::StreamingError<TypeConfig>> {
-        unimplemented!("TC snapshot transfer is not enabled yet")
+        // TC peers live in the same process, so transfer the snapshot straight
+        // into the target Raft instance instead of panicking (release uses
+        // panic=abort, where unimplemented! would kill the whole TC).
+        let peer = self.peers.read().await.get(&self.target).cloned();
+        let Some(peer) = peer else {
+            return Err(openraft::errors::StreamingError::Unreachable(
+                openraft::errors::Unreachable::from_string(format!(
+                    "tc node {} not started",
+                    self.target
+                )),
+            ));
+        };
+        peer.install_full_snapshot(vote, snapshot)
+            .await
+            .map_err(|err| {
+                openraft::errors::StreamingError::Unreachable(
+                    openraft::errors::Unreachable::from_string(err.to_string()),
+                )
+            })
     }
 }
 

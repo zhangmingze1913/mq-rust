@@ -517,6 +517,7 @@ impl RaftStateMachine<TypeConfig> for MessageSM {
     ) -> Result<(), io::Error> {
         let _guard = self.state_lock.lock().await;
         let body = snapshot.into_inner();
+        let current_body = body.clone();
         let (restored, total) = match serde_json::from_slice::<SnapshotBody>(&body) {
             Ok(body) => (body.messages, body.total_messages),
             Err(_) => (
@@ -542,6 +543,12 @@ impl RaftStateMachine<TypeConfig> for MessageSM {
         self.snapshot_base_count
             .store(restored.len(), std::sync::atomic::Ordering::Relaxed);
         self.clear_delta();
+        // Make the installed snapshot visible to the next full_snapshot call
+        // (a node that just caught up must be able to relay it onwards).
+        *self.current.write().await = Some(openraft::storage::Snapshot {
+            meta: meta.clone(),
+            snapshot: Cursor::new(current_body),
+        });
         Ok(())
     }
 
@@ -615,11 +622,20 @@ impl RaftSnapshotBuilder<TypeConfig> for MessageSM {
     }
 }
 
+/// Whole-snapshot transfer payload (v2 `full_snapshot` sends it in one RPC).
+#[derive(Serialize, Deserialize)]
+struct SnapshotRpc {
+    vote: VoteOf<TypeConfig>,
+    meta: SnapshotMetaOf<TypeConfig>,
+    data: Vec<u8>,
+}
+
 #[derive(Serialize, Deserialize)]
 enum RpcRequest {
     Append(AppendEntriesRequest<TypeConfig>),
     Vote(VoteRequest<TypeConfig>),
     Forward(ClientRequest),
+    Snapshot(SnapshotRpc),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -627,6 +643,7 @@ enum RpcResponse {
     Append(AppendEntriesResponse<TypeConfig>),
     Vote(VoteResponse<TypeConfig>),
     Forward(Result<(), String>),
+    Snapshot(Result<SnapshotResponse<TypeConfig>, String>),
 }
 
 const RPC_MAGIC: &[u8; 4] = b"MQB1";
@@ -727,16 +744,40 @@ impl RaftNetworkV2<TypeConfig> for NetworkClient {
 
     async fn full_snapshot(
         &mut self,
-        _vote: VoteOf<TypeConfig>,
-        _snapshot: SnapshotOf<TypeConfig, Self::SnapshotData>,
+        vote: VoteOf<TypeConfig>,
+        mut snapshot: SnapshotOf<TypeConfig, Self::SnapshotData>,
         _cancel: impl std::future::Future<Output = openraft::errors::ReplicationClosed>
             + OptionalSend
             + 'static,
         _option: RPCOption,
     ) -> Result<SnapshotResponse<TypeConfig>, openraft::errors::StreamingError<TypeConfig>> {
-        Err(openraft::errors::StreamingError::Unreachable(
-            openraft::errors::Unreachable::from_string("snapshot transfer not enabled"),
-        ))
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut snapshot.snapshot, &mut data).map_err(|err| {
+            openraft::errors::StreamingError::Unreachable(
+                openraft::errors::Unreachable::from_string(format!("read local snapshot: {err}")),
+            )
+        })?;
+        let request = RpcRequest::Snapshot(SnapshotRpc {
+            vote,
+            meta: snapshot.meta,
+            data,
+        });
+        let resp = self.call(&request).await.map_err(|err| {
+            openraft::errors::StreamingError::Unreachable(
+                openraft::errors::Unreachable::from_string(format!("snapshot rpc: {err}")),
+            )
+        })?;
+        match resp {
+            RpcResponse::Snapshot(Ok(response)) => Ok(response),
+            RpcResponse::Snapshot(Err(err)) => Err(openraft::errors::StreamingError::Unreachable(
+                openraft::errors::Unreachable::from_string(format!(
+                    "install snapshot rejected: {err}"
+                )),
+            )),
+            _ => Err(openraft::errors::StreamingError::Unreachable(
+                openraft::errors::Unreachable::from_string("unexpected snapshot response"),
+            )),
+        }
     }
 }
 
@@ -863,6 +904,17 @@ async fn handle(mut stream: TcpStream, raft: Raft) -> std::io::Result<()> {
                     .map(|_| ())
                     .map_err(|e| e.to_string()),
             ),
+            RpcRequest::Snapshot(req) => {
+                let snapshot = openraft::storage::Snapshot {
+                    meta: req.meta,
+                    snapshot: Cursor::new(req.data),
+                };
+                RpcResponse::Snapshot(
+                    raft.install_full_snapshot(req.vote, snapshot)
+                        .await
+                        .map_err(|e| e.to_string()),
+                )
+            }
         };
         let payload = encode_rpc(&resp)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -1119,6 +1171,17 @@ impl MessageRaft {
         self.raft
             .trigger()
             .snapshot()
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// Purge raft logs up to `upto` that are already covered by a snapshot.
+    /// Used by tests and by operators forcing a lagging replica to catch up
+    /// through snapshot transfer.
+    pub async fn purge_log_upto(&self, upto: u64) -> Result<(), String> {
+        self.raft
+            .trigger()
+            .purge_log(upto)
             .await
             .map_err(|e| e.to_string())
     }
@@ -1534,6 +1597,87 @@ mod tests {
             "fourth node removed after shrink"
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn lagging_node_catches_up_via_snapshot() {
+        let mut ports = Vec::new();
+        for _ in 0..3 {
+            ports.push(free_port().await);
+        }
+        let peers: Vec<(u64, String)> = ports
+            .iter()
+            .enumerate()
+            .map(|(i, p)| ((i + 1) as u64, format!("127.0.0.1:{p}")))
+            .collect();
+        // Start two of the three voters: enough for a quorum, so the third one
+        // will be far behind when it eventually starts.
+        let mut nodes = Vec::new();
+        for (i, port) in ports.iter().enumerate().take(2) {
+            nodes.push(
+                MessageRaft::start((i + 1) as u64, &format!("127.0.0.1:{port}"), peers.clone())
+                    .await
+                    .unwrap(),
+            );
+        }
+        let mut leader = None;
+        for _ in 0..100 {
+            if let Some(index) = nodes.iter().position(|node| node.is_leader()) {
+                leader = Some(index);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let leader = leader.expect("leader elected");
+        let mut commands = Vec::new();
+        for seq in 0..5 {
+            let command = MessageCommand {
+                topic: "snap-test".into(),
+                queue_id: 0,
+                msg_id: format!("snap-{seq}"),
+                body: vec![seq as u8],
+                properties: String::new(),
+                deliver_at_ms: None,
+                tx_id: None,
+                tx_kind: None,
+            };
+            let mut wrote = false;
+            for _ in 0..100 {
+                if nodes[leader].write(command.clone()).await.is_ok() {
+                    wrote = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert!(wrote, "leader accepted write {seq}");
+            commands.push(command);
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+
+        // Snapshot and purge the log so the late node cannot catch up through
+        // AppendEntries and must receive a full snapshot instead.
+        let applied = nodes[leader].last_applied().expect("applied index");
+        nodes[leader].snapshot_now().await.unwrap();
+        nodes[leader].purge_log_upto(applied).await.unwrap();
+
+        let node3 = MessageRaft::start(3, &format!("127.0.0.1:{}", ports[2]), peers.clone())
+            .await
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let messages = node3.messages().await;
+            if messages.len() >= commands.len() {
+                assert_eq!(messages, commands, "snapshot restored the messages");
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "lagging node did not catch up via snapshot ({} of {} messages)",
+                messages.len(),
+                commands.len()
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

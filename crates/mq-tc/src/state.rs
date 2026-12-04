@@ -184,11 +184,17 @@ impl RaftStateMachine<TypeConfig> for StatusSM {
         meta: &SnapshotMetaOf<TypeConfig>,
         snapshot: Self::SnapshotData,
     ) -> Result<(), io::Error> {
-        let restored: HashMap<String, String> = serde_json::from_slice(&snapshot.into_inner())
+        let body = snapshot.into_inner();
+        let restored: HashMap<String, String> = serde_json::from_slice(&body)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
         *self.status.write().await = restored;
         *self.applied.write().await = meta.last_log_id;
         *self.membership.write().await = meta.last_membership.clone();
+        // A node that just caught up must be able to relay the snapshot too.
+        *self.current.write().await = Some(SnapshotOf::<TypeConfig, Self::SnapshotData> {
+            meta: meta.clone(),
+            snapshot: Cursor::new(body),
+        });
         if let Some(path) = &self.snapshot_path {
             let file = SnapshotFile {
                 last_log_id: meta.last_log_id,
