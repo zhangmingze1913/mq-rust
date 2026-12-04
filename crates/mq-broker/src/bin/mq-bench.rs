@@ -1,8 +1,15 @@
-//! Local store microbenchmark. This measures BrokerStore append/read in one
-//! process; it is not a replacement for the Kiri full-link matrix.
+//! Local store microbenchmark and a Remoting end-to-end mode.
+//!
+//! Without `--addr` this measures `BrokerStore` append/read in one process.
+//! With `--addr` it drives a running broker over the Remoting protocol:
+//! `--messages` synchronous sends followed by pulls that drain the queue.
+//! It is not a replacement for the Kiri full-link matrix.
 
 use clap::Parser;
 use mq_protocol::message::StoredMessage;
+use mq_protocol::{decode_frame, request_code, RemotingCommand};
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -15,6 +22,13 @@ struct Args {
     payload: usize,
     #[arg(long, default_value = "mq-bench")]
     topic: String,
+    /// Broker Remoting address; when set, run the network benchmark instead of
+    /// the in-process store one.
+    #[arg(long)]
+    addr: Option<String>,
+    /// Pull batch size for the network benchmark.
+    #[arg(long, default_value_t = 32)]
+    batch: i32,
 }
 
 fn percentile(sorted: &[u128], pct: f64) -> u128 {
@@ -25,9 +39,117 @@ fn percentile(sorted: &[u128], pct: f64) -> u128 {
     sorted[index.min(sorted.len() - 1)]
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args = Args::parse();
+fn call(stream: &mut TcpStream, command: RemotingCommand) -> RemotingCommand {
+    stream.write_all(&command.encode().unwrap()).unwrap();
+    let mut buffer = bytes::BytesMut::new();
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        let read = stream.read(&mut chunk).expect("read response");
+        assert!(read > 0, "broker closed the connection");
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Some(frame) = decode_frame(&mut buffer).unwrap() {
+            return RemotingCommand::decode(frame).unwrap();
+        }
+    }
+}
+
+fn network_bench(args: &Args, addr: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut stream = TcpStream::connect(addr)?;
+    stream.set_nodelay(true)?;
+    let body = vec![b'x'; args.payload.max(1)];
+
+    let mut send_latencies = Vec::with_capacity(args.messages);
+    let send_start = Instant::now();
+    for index in 0..args.messages {
+        let mut command = RemotingCommand::request(request_code::SEND_MESSAGE, index as i32);
+        command.put_ext("producerGroup", "bench-producer");
+        command.put_ext("topic", &args.topic);
+        command.put_ext("queueId", "0");
+        command.put_ext("sysFlag", "0");
+        command.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        command.put_ext("flag", "0");
+        command.body = bytes::Bytes::from(body.clone());
+        let op = Instant::now();
+        let response = call(&mut stream, command);
+        send_latencies.push(op.elapsed().as_nanos());
+        assert_eq!(response.code, 0, "send failed: {:?}", response.remark);
+    }
+    let send_elapsed = send_start.elapsed();
+
+    let mut pull_latencies = Vec::new();
+    let mut pulled = 0usize;
+    let pull_start = Instant::now();
+    let mut offset = 0i64;
+    while pulled < args.messages {
+        let mut command = RemotingCommand::request(request_code::PULL_MESSAGE, 1);
+        command.put_ext("consumerGroup", "bench-consumer");
+        command.put_ext("topic", &args.topic);
+        command.put_ext("queueId", "0");
+        command.put_ext("queueOffset", offset.to_string());
+        command.put_ext("maxMsgNums", args.batch.to_string());
+        command.put_ext("sysFlag", "0");
+        command.put_ext("commitOffset", "0");
+        command.put_ext("suspendTimeoutMillis", "0");
+        command.put_ext("subscription", "*");
+        command.put_ext("subVersion", "0");
+        command.put_ext("expressionType", "TAG");
+        let op = Instant::now();
+        let response = call(&mut stream, command);
+        pull_latencies.push(op.elapsed().as_nanos());
+        if response.code == mq_protocol::response_code::PULL_NOT_FOUND {
+            // The consume queue is dispatched asynchronously; wait for it.
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            continue;
+        }
+        if response.code == mq_protocol::response_code::PULL_RETRY_IMMEDIATELY {
+            continue;
+        }
+        assert_eq!(response.code, 0, "pull failed: {:?}", response.remark);
+        let count = count_messages(&response.body);
+        pulled += count;
+        offset = response
+            .ext("nextBeginOffset")
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(offset);
+    }
+    let pull_elapsed = pull_start.elapsed();
+
+    send_latencies.sort_unstable();
+    pull_latencies.sort_unstable();
+    println!(
+        "NET messages={} payload={} sent={} pulled={} send_elapsed_ms={} send_ops_per_sec={:.0} send_p50_us={:.1} send_p99_us={:.1} pull_elapsed_ms={} pull_ops_per_sec={:.0} pull_p50_us={:.1} pull_p99_us={:.1}",
+        args.messages,
+        args.payload,
+        args.messages,
+        pulled,
+        send_elapsed.as_millis(),
+        args.messages as f64 / send_elapsed.as_secs_f64(),
+        percentile(&send_latencies, 0.50) as f64 / 1_000.0,
+        percentile(&send_latencies, 0.99) as f64 / 1_000.0,
+        pull_elapsed.as_millis(),
+        pulled as f64 / pull_elapsed.as_secs_f64(),
+        percentile(&pull_latencies, 0.50) as f64 / 1_000.0,
+        percentile(&pull_latencies, 0.99) as f64 / 1_000.0,
+    );
+    Ok(())
+}
+
+fn count_messages(body: &bytes::Bytes) -> usize {
+    let mut count = 0;
+    let mut rest = body.as_ref();
+    while rest.len() >= 4 {
+        // StoredMessage::encode prefixes a total size that includes the field.
+        let size = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
+        if size < 4 || size > rest.len() {
+            break;
+        }
+        rest = &rest[size..];
+        count += 1;
+    }
+    count
+}
+
+fn store_bench(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let store = Arc::new(mq_broker::store::BrokerStore::new(1));
     let body = vec![b'x'; args.payload.max(1)];
     let now = mq_common::now_ms();
@@ -72,4 +194,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         percentile(&latencies, 0.99) as f64 / 1_000.0,
     );
     Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args = Args::parse();
+    match &args.addr {
+        Some(addr) => network_bench(&args, addr),
+        None => store_bench(&args),
+    }
 }
