@@ -58,6 +58,7 @@
 - 4.9.8 SLAVE 角色：`MQ_BROKER_ROLE=slave` 时写请求返回 `SLAVE_NOT_AVAILABLE(11)`；未开 `slaveReadEnable` 时拉取返回 `PULL_RETRY_IMMEDIATELY(20)` 且 `suggestWhichBrokerId=0`。
 - 角色配置进 CLI：`--broker-role`（async-master/sync-master/slave，带校验）、`--slave-read-enable`、`--which-broker-when-consume-slowly` 取代同名 `MQ_*` 环境变量，`BrokerConfig` 增加对应字段。
 - 配置文件：新增 `--config-file`，解析 RocketMQ properties 子集（brokerRole/slaveReadEnable/whichBrokerWhenConsumeSlowly/flushDiskType），优先级 CLI > 文件 > 默认。
+- 配置扩展：`listenPort`/`storePathRootDir`/`namesrvAddr`/`defaultTopicQueueNums` 也可由配置文件提供；`--listen`/`--store-root`/`--namesrv`/`--queues` 改为可选并计算生效值。
 
 ### 环境
 
@@ -65,7 +66,7 @@
 
 ### 质量
 
-- Rust 218 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 220 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
