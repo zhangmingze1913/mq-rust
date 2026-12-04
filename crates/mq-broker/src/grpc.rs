@@ -96,6 +96,15 @@ pub struct MessagingSvc {
     auth: Option<Arc<crate::grpc_auth::GrpcAuth>>,
 }
 
+/// Long-polling window for gRPC `ReceiveMessage`; 0 disables holding. Read on
+/// every call so tests can vary it per broker process.
+fn grpc_long_poll_ms() -> u64 {
+    std::env::var("MQ_GRPC_LONG_POLL_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(15_000)
+}
+
 fn duration_ms(value: &Option<prost_types::Duration>, default: u64) -> u64 {
     match value {
         Some(duration) => {
@@ -592,40 +601,50 @@ impl MessagingService for MessagingSvc {
             return Ok(Response::new(tokio_stream::iter(vec![Ok(frame)])));
         }
         let batch = request.batch_size.clamp(1, 32) as usize;
-        let offset = self.store.query_offset(&group, &topic, queue.id);
         let invisible_for = duration_ms(&request.invisible_duration, 60_000);
-        let now = std::time::Instant::now();
+        // 5.x clients expect the broker to hold a receive until a message shows
+        // up or the subscription's long-polling window expires.
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_millis(grpc_long_poll_ms());
         let mut delivered = Vec::new();
-        {
-            let mut invisible = self.invisible.lock().unwrap();
-            invisible.retain(|entry| entry.visible_at > now);
-            let blocked: std::collections::HashSet<i64> = invisible
-                .iter()
-                .filter(|entry| {
-                    entry.group == group && entry.topic == topic && entry.queue_id == queue.id
-                })
-                .map(|entry| entry.offset)
-                .collect();
-            let (messages, _, _) = self
-                .store
-                .read(&topic, queue.id, offset, (batch * 2).min(64))
-                .map_err(|err| Status::internal(err.to_string()))?;
-            for message in messages {
-                if delivered.len() >= batch {
-                    break;
+        loop {
+            let offset = self.store.query_offset(&group, &topic, queue.id);
+            let now = std::time::Instant::now();
+            {
+                let mut invisible = self.invisible.lock().unwrap();
+                invisible.retain(|entry| entry.visible_at > now);
+                let blocked: std::collections::HashSet<i64> = invisible
+                    .iter()
+                    .filter(|entry| {
+                        entry.group == group && entry.topic == topic && entry.queue_id == queue.id
+                    })
+                    .map(|entry| entry.offset)
+                    .collect();
+                let (messages, _, _) = self
+                    .store
+                    .read(&topic, queue.id, offset, (batch * 2).min(64))
+                    .map_err(|err| Status::internal(err.to_string()))?;
+                for message in messages {
+                    if delivered.len() >= batch {
+                        break;
+                    }
+                    if blocked.contains(&message.queue_offset) {
+                        continue;
+                    }
+                    invisible.push(InvisibleEntry {
+                        group: group.clone(),
+                        topic: topic.clone(),
+                        queue_id: queue.id,
+                        offset: message.queue_offset,
+                        visible_at: now + std::time::Duration::from_millis(invisible_for),
+                    });
+                    delivered.push(message);
                 }
-                if blocked.contains(&message.queue_offset) {
-                    continue;
-                }
-                invisible.push(InvisibleEntry {
-                    group: group.clone(),
-                    topic: topic.clone(),
-                    queue_id: queue.id,
-                    offset: message.queue_offset,
-                    visible_at: now + std::time::Duration::from_millis(invisible_for),
-                });
-                delivered.push(message);
             }
+            if !delivered.is_empty() || std::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         let mut frames: Vec<messaging::ReceiveMessageResponse> = delivered
             .into_iter()

@@ -121,6 +121,8 @@ fn spawn_broker_with_env(
         .arg(dir.join("inbox.log"))
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // Keep empty-queue receives fast in tests; individual tests override it.
+    command.env("MQ_GRPC_LONG_POLL_MS", "200");
     for (key, value) in extra_env {
         command.env(key, value);
     }
@@ -2963,6 +2965,187 @@ fn grpc_receive_always_ends_with_status() {
         last_status.is_some(),
         "receive stream must end with a Status frame for 5.x clients"
     );
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_receive_long_polls_until_a_message_arrives() {
+    let dir = temp_dir("grpc-long-poll");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) =
+        spawn_broker_retry(&dir, &[("MQ_GRPC_LONG_POLL_MS", "3000")]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut receiver = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect receiver");
+    let mut sender = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect sender");
+
+    let receive = ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-long-poll-group".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-long-poll-topic".into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 8,
+        invisible_duration: None,
+        auto_renew: false,
+    };
+    let started = std::time::Instant::now();
+    let handle = runtime.spawn(async move {
+        let stream = receiver
+            .receive_message(receive)
+            .await
+            .expect("receive")
+            .into_inner();
+        let mut stream = stream;
+        let mut frames = Vec::new();
+        while let Some(frame) = stream.message().await.expect("stream") {
+            frames.push(frame);
+        }
+        frames
+    });
+
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let sent = runtime
+        .block_on(sender.send_message(SendMessageRequest {
+            messages: vec![Message {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "grpc-long-poll-topic".into(),
+                }),
+                body: b"long-poll-body".to_vec(),
+                system_properties: Some(SystemProperties {
+                    message_id: "long-poll-msg".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        }))
+        .expect("send")
+        .into_inner();
+    assert_eq!(
+        sent.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    let frames = runtime.block_on(handle).expect("join receive");
+    let elapsed = started.elapsed();
+    let mut messages = 0;
+    let mut status = None;
+    for frame in frames {
+        match frame.content {
+            Some(Content::Message(_)) => messages += 1,
+            Some(Content::Status(value)) => status = Some(value),
+            _ => {}
+        }
+    }
+    assert_eq!(
+        messages, 1,
+        "the parked receive must return the new message"
+    );
+    assert_eq!(status.expect("status frame").code, Code::Ok as i32);
+    assert!(
+        elapsed >= std::time::Duration::from_millis(250),
+        "receive returned before the message existed: {elapsed:?}"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "receive waited for the full window instead of returning early: {elapsed:?}"
+    );
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_receive_long_poll_times_out_on_empty_queue() {
+    let dir = temp_dir("grpc-long-poll-empty");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[("MQ_GRPC_LONG_POLL_MS", "300")]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let receive = ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-long-empty-group".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-long-empty-topic".into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 8,
+        invisible_duration: None,
+        auto_renew: false,
+    };
+    let started = std::time::Instant::now();
+    let frames = runtime.block_on(async move {
+        let mut stream = client
+            .receive_message(receive)
+            .await
+            .expect("receive")
+            .into_inner();
+        let mut frames = Vec::new();
+        while let Some(frame) = stream.message().await.expect("stream") {
+            frames.push(frame);
+        }
+        frames
+    });
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= std::time::Duration::from_millis(250),
+        "empty receive must hold for the window: {elapsed:?}"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "empty receive overran the window: {elapsed:?}"
+    );
+    let mut messages = 0;
+    let mut status = None;
+    for frame in frames {
+        match frame.content {
+            Some(Content::Message(_)) => messages += 1,
+            Some(Content::Status(value)) => status = Some(value),
+            _ => {}
+        }
+    }
+    assert_eq!(messages, 0);
+    assert_eq!(status.expect("status frame").code, Code::Ok as i32);
 
     let _ = child.kill();
     let _ = child.wait();
