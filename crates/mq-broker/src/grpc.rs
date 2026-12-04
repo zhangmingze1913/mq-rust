@@ -295,11 +295,21 @@ impl MessagingService for MessagingSvc {
                 body: bytes::Bytes::from(message.body),
                 properties,
             };
-            match self.store.append(stored) {
+            let is_transaction = system.message_type == messaging::MessageType::Transaction as i32;
+            let saved = if is_transaction {
+                self.store.prepare_half(stored)
+            } else {
+                self.store.append(stored)
+            };
+            match saved {
                 Ok(saved) => entries.push(messaging::SendResultEntry {
                     status: Some(status_ok()),
+                    transaction_id: if is_transaction {
+                        saved.msg_id.clone()
+                    } else {
+                        String::new()
+                    },
                     message_id: saved.msg_id,
-                    transaction_id: String::new(),
                     offset: saved.queue_offset,
                 }),
                 Err(err) => entries.push(messaging::SendResultEntry {
@@ -595,6 +605,50 @@ impl MessagingService for MessagingSvc {
         // always OK so clients can shut down cleanly.
         Ok(Response::new(messaging::NotifyClientTerminationResponse {
             status: Some(status_ok()),
+        }))
+    }
+
+    async fn end_transaction(
+        &self,
+        request: Request<messaging::EndTransactionRequest>,
+    ) -> Result<Response<messaging::EndTransactionResponse>, Status> {
+        let request = request.into_inner();
+        if request.message_id.is_empty() && request.transaction_id.is_empty() {
+            return Ok(Response::new(messaging::EndTransactionResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "message_id or transaction_id is required",
+                )),
+            }));
+        }
+        let status = match request.resolution {
+            value if value == messaging::TransactionResolution::Commit as i32 => {
+                match self
+                    .store
+                    .commit_half(&request.transaction_id, &request.message_id)
+                {
+                    Ok(Some(_)) => status_ok(),
+                    Ok(None) => grpc_status(messaging::Code::NotFound, "half message not found"),
+                    Err(err) => grpc_status(messaging::Code::InternalServerError, err.to_string()),
+                }
+            }
+            value if value == messaging::TransactionResolution::Rollback as i32 => {
+                if self
+                    .store
+                    .rollback_half(&request.transaction_id, &request.message_id)
+                {
+                    status_ok()
+                } else {
+                    grpc_status(messaging::Code::NotFound, "half message not found")
+                }
+            }
+            _ => grpc_status(
+                messaging::Code::BadRequest,
+                "resolution must be COMMIT or ROLLBACK",
+            ),
+        };
+        Ok(Response::new(messaging::EndTransactionResponse {
+            status: Some(status),
         }))
     }
 }

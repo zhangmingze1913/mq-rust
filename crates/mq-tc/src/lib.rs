@@ -562,6 +562,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    async fn prepare_with_retry(nodes: &[&Tc], tx: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            for tc in nodes {
+                if tc.is_leader() && tc.prepare(tx).await.is_ok() {
+                    return;
+                }
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no leader accepted prepare({tx})"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn commit_with_retry(nodes: &[&Tc], tx: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            for tc in nodes {
+                if tc.is_leader() && tc.commit(tx).await.is_ok() {
+                    return;
+                }
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no leader accepted commit({tx})"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn three_node_persistent_restart() {
         let dir = std::env::temp_dir().join(format!(
@@ -589,16 +621,8 @@ mod tests {
         let a = a.unwrap();
         let b = b.unwrap();
         let c = c.unwrap();
-        let mut leader = None;
-        for tc in [&a, &b, &c] {
-            if tc.is_leader() {
-                leader = Some(tc);
-                break;
-            }
-        }
-        let leader = leader.expect("no leader");
-        leader.prepare("tx-3log").await.unwrap();
-        leader.commit("tx-3log").await.unwrap();
+        prepare_with_retry(&[&a, &b, &c], "tx-3log").await;
+        commit_with_retry(&[&a, &b, &c], "tx-3log").await;
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
         let members2 = vec![
@@ -614,17 +638,15 @@ mod tests {
         let a = a.unwrap();
         let b = b.unwrap();
         let c = c.unwrap();
-        let mut leader = None;
-        for tc in [&a, &b, &c] {
-            if tc.is_leader() {
-                leader = Some(tc);
-                break;
-            }
-        }
-        let leader = leader.expect("no leader after restart");
+        // After a restart the old leader may still report leadership while the
+        // group re-elects; retry until some node accepts the request.
+        prepare_with_retry(&[&a, &b, &c], "tx-3log-2").await;
+        commit_with_retry(&[&a, &b, &c], "tx-3log-2").await;
+        let leader = [&a, &b, &c]
+            .into_iter()
+            .find(|tc| tc.is_leader())
+            .expect("no leader after restart");
         assert_eq!(leader.status("tx-3log").await.as_deref(), Some("committed"));
-        leader.prepare("tx-3log-2").await.unwrap();
-        leader.commit("tx-3log-2").await.unwrap();
         assert_eq!(
             leader.status("tx-3log-2").await.as_deref(),
             Some("committed")

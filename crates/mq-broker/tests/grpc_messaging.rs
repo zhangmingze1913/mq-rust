@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 use mq_broker::grpc::messaging::messaging_service_client::MessagingServiceClient;
 use mq_broker::grpc::messaging::{
     receive_message_response::Content, AckMessageEntry, AckMessageRequest,
-    ChangeInvisibleDurationRequest, ClientType, Code, HeartbeatRequest, Message, MessageQueue,
-    NotifyClientTerminationRequest, Permission, QueryAssignmentRequest, QueryRouteRequest,
-    ReceiveMessageRequest, Resource, SendMessageRequest, Settings, SystemProperties,
-    TelemetryCommand,
+    ChangeInvisibleDurationRequest, ClientType, Code, EndTransactionRequest, HeartbeatRequest,
+    Message, MessageQueue, MessageType, NotifyClientTerminationRequest, Permission,
+    QueryAssignmentRequest, QueryRouteRequest, ReceiveMessageRequest, Resource, SendMessageRequest,
+    Settings, SystemProperties, TelemetryCommand, TransactionResolution, TransactionSource,
 };
 use mq_client::Consumer;
 
@@ -643,6 +643,118 @@ fn grpc_telemetry_and_client_termination() {
         .expect("notify termination")
         .into_inner();
     assert_eq!(terminated.status.unwrap().code, Code::Ok as i32);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_end_transaction_commits_and_rolls_back() {
+    let dir = temp_dir("grpc-txn");
+    std::fs::create_dir_all(&dir).unwrap();
+    let remoting = free_port();
+    let grpc = free_port();
+    let mut child = spawn_broker(&dir, remoting, grpc);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let send = |msg_id: &str, body: &str| SendMessageRequest {
+        messages: vec![Message {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "tx-grpc-topic".into(),
+            }),
+            body: body.as_bytes().to_vec(),
+            system_properties: Some(SystemProperties {
+                message_id: msg_id.into(),
+                message_type: MessageType::Transaction as i32,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }],
+    };
+
+    let committed = runtime
+        .block_on(client.send_message(send("tx-msg-1", "tx-commit")))
+        .expect("send transactional")
+        .into_inner();
+    let entry = &committed.entries[0];
+    assert_eq!(entry.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert_eq!(entry.transaction_id, "tx-msg-1");
+
+    let consumer =
+        Consumer::new("tx-grpc-consumer", vec![]).with_broker(format!("127.0.0.1:{remoting}"));
+    let before = runtime
+        .block_on(consumer.pull("tx-grpc-topic", 0, 0, 32))
+        .expect("pull before commit");
+    assert!(
+        before.messages.is_empty(),
+        "half messages must stay invisible"
+    );
+
+    let end = |msg_id: &str, resolution: TransactionResolution| EndTransactionRequest {
+        topic: Some(Resource {
+            resource_namespace: String::new(),
+            name: "tx-grpc-topic".into(),
+        }),
+        message_id: msg_id.into(),
+        transaction_id: msg_id.into(),
+        resolution: resolution as i32,
+        source: TransactionSource::SourceClient as i32,
+        trace_context: String::new(),
+    };
+    let commit_request = end("tx-msg-1", TransactionResolution::Commit);
+    let commit = runtime
+        .block_on(client.end_transaction(commit_request))
+        .expect("commit")
+        .into_inner();
+    assert_eq!(commit.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let delivered = loop {
+        let result = runtime
+            .block_on(consumer.pull("tx-grpc-topic", 0, 0, 32))
+            .expect("pull after commit");
+        if !result.messages.is_empty() {
+            break result.messages;
+        }
+        assert!(Instant::now() < deadline, "committed message not visible");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(delivered[0].body, b"tx-commit");
+
+    runtime
+        .block_on(client.send_message(send("tx-msg-2", "tx-rollback")))
+        .expect("send rolled back");
+    let rollback_request = end("tx-msg-2", TransactionResolution::Rollback);
+    let rollback = runtime
+        .block_on(client.end_transaction(rollback_request))
+        .expect("rollback")
+        .into_inner();
+    assert_eq!(rollback.status.as_ref().unwrap().code, Code::Ok as i32);
+    let after = runtime
+        .block_on(consumer.pull("tx-grpc-topic", 0, 1, 32))
+        .expect("pull after rollback");
+    assert!(
+        after.messages.is_empty(),
+        "rolled back message must not be visible"
+    );
+
+    let unknown_request = end("tx-missing", TransactionResolution::Commit);
+    let unknown = runtime
+        .block_on(client.end_transaction(unknown_request))
+        .expect("commit unknown")
+        .into_inner();
+    assert_eq!(unknown.status.as_ref().unwrap().code, Code::NotFound as i32);
 
     let _ = child.kill();
     let _ = child.wait();

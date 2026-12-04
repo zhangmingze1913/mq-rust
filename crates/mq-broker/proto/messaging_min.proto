@@ -16,6 +16,8 @@ enum Code {
   ILLEGAL_TOPIC = 40002;
   ILLEGAL_MESSAGE_ID = 40009;
   MESSAGE_BODY_TOO_LARGE = 41301;
+  NOT_FOUND = 40400;
+  MESSAGE_NOT_FOUND = 40401;
   INTERNAL_ERROR = 50000;
   INTERNAL_SERVER_ERROR = 50001;
   HA_NOT_AVAILABLE = 50002;
@@ -271,6 +273,31 @@ message TelemetryCommand {
   }
 }
 
+enum TransactionResolution {
+  TRANSACTION_RESOLUTION_UNSPECIFIED = 0;
+  COMMIT = 1;
+  ROLLBACK = 2;
+}
+
+enum TransactionSource {
+  SOURCE_UNSPECIFIED = 0;
+  SOURCE_CLIENT = 1;
+  SOURCE_SERVER_CHECK = 2;
+}
+
+message EndTransactionRequest {
+  Resource topic = 1;
+  string message_id = 2;
+  string transaction_id = 3;
+  TransactionResolution resolution = 4;
+  TransactionSource source = 5;
+  string trace_context = 6;
+}
+
+message EndTransactionResponse {
+  Status status = 1;
+}
+
 service MessagingService {
   rpc SendMessage(SendMessageRequest) returns (SendMessageResponse) {}
   rpc ReceiveMessage(ReceiveMessageRequest) returns (stream ReceiveMessageResponse) {}
@@ -281,4 +308,5 @@ service MessagingService {
   rpc ChangeInvisibleDuration(ChangeInvisibleDurationRequest) returns (ChangeInvisibleDurationResponse) {}
   rpc Telemetry(stream TelemetryCommand) returns (stream TelemetryCommand) {}
   rpc NotifyClientTermination(NotifyClientTerminationRequest) returns (NotifyClientTerminationResponse) {}
+  rpc EndTransaction(EndTransactionRequest) returns (EndTransactionResponse) {}
 }
