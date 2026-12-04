@@ -987,6 +987,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         broker_is_slave: broker_role == "slave",
         slave_read_enable: args.slave_read_enable.unwrap_or(false),
         which_broker_when_consume_slowly: args.which_broker_when_consume_slowly.unwrap_or(1),
+        rebalance_locks: mq_broker::server::new_rebalance_locks(),
     };
     tracing::info!(namesrv = %namesrv, "broker configured (static route in R1)");
     if args.leader_lease {

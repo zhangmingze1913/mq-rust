@@ -79,6 +79,25 @@ pub fn raft_apply_stats() -> (u64, u64, u64) {
     )
 }
 
+/// 4.9.8 `RebalanceLockManager`: `(topic, queueId) -> (clientId, expireAtMs)`.
+pub type RebalanceLocks =
+    std::sync::Arc<std::sync::Mutex<std::collections::HashMap<(String, i32), (String, i64)>>>;
+
+pub fn new_rebalance_locks() -> RebalanceLocks {
+    std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Broker-side lock TTL; 4.9.8 `RebalanceLockManager` keeps a lock for 30s.
+fn rebalance_lock_ttl_ms() -> i64 {
+    static TTL: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *TTL.get_or_init(|| {
+        std::env::var("MQ_LOCK_TIMEOUT_MS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(30_000)
+    })
+}
+
 #[derive(Clone)]
 pub struct BrokerConfig {
     pub listen: SocketAddr,
@@ -108,6 +127,8 @@ pub struct BrokerConfig {
     pub slave_read_enable: bool,
     /// `SubscriptionGroupConfig.whichBrokerWhenConsumeSlowly`.
     pub which_broker_when_consume_slowly: i64,
+    /// Orderly-consumption batch locks (`LOCK_BATCH_MQ`).
+    pub rebalance_locks: RebalanceLocks,
 }
 
 static INFLIGHT_SENDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1470,20 +1491,87 @@ async fn handle_command(
         request_code::LOCK_BATCH_MQ => {
             let body: serde_json::Value =
                 serde_json::from_slice(&cmd.body).unwrap_or(serde_json::Value::Null);
-            let mq_set = body
+            let client_id = body
+                .get("clientId")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string();
+            let mq_set: Vec<serde_json::Value> = body
                 .get("mqSet")
+                .and_then(|value| value.as_array())
                 .cloned()
-                .unwrap_or_else(|| serde_json::json!([]));
-            let response = serde_json::json!({ "lockOKMQSet": mq_set }).to_string();
+                .unwrap_or_default();
+            let now = mq_common::now_ms();
+            let ttl = rebalance_lock_ttl_ms();
+            let mut locks = config.rebalance_locks.lock().unwrap();
+            // Expire stale locks first, so a dead consumer cannot hold a queue.
+            locks.retain(|_, (_, expire_at)| *expire_at > now);
+            let mut locked = Vec::new();
+            for mq in &mq_set {
+                let topic = mq
+                    .get("topic")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let queue_id = mq.get("queueId").and_then(|value| value.as_i64());
+                let Some(queue_id) = queue_id else { continue };
+                let key = (topic.clone(), queue_id as i32);
+                let available = locks
+                    .get(&key)
+                    .map(|(holder, _)| holder == &client_id)
+                    .unwrap_or(true);
+                if available {
+                    locks.insert(key, (client_id.clone(), now + ttl));
+                    locked.push(serde_json::json!({
+                        "topic": topic,
+                        "brokerName": config.broker_name,
+                        "queueId": queue_id,
+                    }));
+                }
+            }
+            drop(locks);
+            let response = serde_json::json!({ "lockOKMQSet": locked }).to_string();
             Ok(Some(
                 RemotingCommand::response(response_code::SUCCESS, opaque)
                     .with_body(bytes::Bytes::from(response)),
             ))
         }
-        request_code::UNLOCK_BATCH_MQ => Ok(Some(RemotingCommand::response(
-            response_code::SUCCESS,
-            opaque,
-        ))),
+        request_code::UNLOCK_BATCH_MQ => {
+            let body: serde_json::Value =
+                serde_json::from_slice(&cmd.body).unwrap_or(serde_json::Value::Null);
+            let client_id = body
+                .get("clientId")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string();
+            let mq_set = body
+                .get("mqSet")
+                .and_then(|value| value.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let mut locks = config.rebalance_locks.lock().unwrap();
+            for mq in &mq_set {
+                let topic = mq
+                    .get("topic")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let queue_id = mq.get("queueId").and_then(|value| value.as_i64());
+                if let Some(queue_id) = queue_id {
+                    let key = (topic.to_string(), queue_id as i32);
+                    if locks
+                        .get(&key)
+                        .map(|(holder, _)| holder == &client_id)
+                        .unwrap_or(false)
+                    {
+                        locks.remove(&key);
+                    }
+                }
+            }
+            Ok(Some(RemotingCommand::response(
+                response_code::SUCCESS,
+                opaque,
+            )))
+        }
         request_code::CHECK_CLIENT_CONFIG => {
             let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
             resp.version = 409;
