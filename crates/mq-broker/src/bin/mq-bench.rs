@@ -29,6 +29,9 @@ struct Args {
     /// Pull batch size for the network benchmark.
     #[arg(long, default_value_t = 32)]
     batch: i32,
+    /// Concurrent sender connections for the network benchmark.
+    #[arg(long, default_value_t = 1)]
+    concurrency: usize,
 }
 
 fn percentile(sorted: &[u128], pct: f64) -> u128 {
@@ -53,17 +56,21 @@ fn call(stream: &mut TcpStream, command: RemotingCommand) -> RemotingCommand {
     }
 }
 
-fn network_bench(args: &Args, addr: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn send_batch(
+    addr: &str,
+    topic: &str,
+    payload: usize,
+    count: usize,
+) -> Result<(Vec<u128>, std::time::Duration), Box<dyn std::error::Error + Send + Sync>> {
     let mut stream = TcpStream::connect(addr)?;
     stream.set_nodelay(true)?;
-    let body = vec![b'x'; args.payload.max(1)];
-
-    let mut send_latencies = Vec::with_capacity(args.messages);
-    let send_start = Instant::now();
-    for index in 0..args.messages {
+    let body = vec![b'x'; payload.max(1)];
+    let mut latencies = Vec::with_capacity(count);
+    let start = Instant::now();
+    for index in 0..count {
         let mut command = RemotingCommand::request(request_code::SEND_MESSAGE, index as i32);
         command.put_ext("producerGroup", "bench-producer");
-        command.put_ext("topic", &args.topic);
+        command.put_ext("topic", topic);
         command.put_ext("queueId", "0");
         command.put_ext("sysFlag", "0");
         command.put_ext("bornTimestamp", mq_common::now_ms().to_string());
@@ -71,10 +78,38 @@ fn network_bench(args: &Args, addr: &str) -> Result<(), Box<dyn std::error::Erro
         command.body = bytes::Bytes::from(body.clone());
         let op = Instant::now();
         let response = call(&mut stream, command);
-        send_latencies.push(op.elapsed().as_nanos());
+        latencies.push(op.elapsed().as_nanos());
         assert_eq!(response.code, 0, "send failed: {:?}", response.remark);
     }
-    let send_elapsed = send_start.elapsed();
+    Ok((latencies, start.elapsed()))
+}
+
+fn network_bench(args: &Args, addr: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let concurrency = args.concurrency.max(1);
+    let per_thread = args.messages / concurrency;
+    let mut handles = Vec::with_capacity(concurrency);
+    let overall_start = Instant::now();
+    for thread in 0..concurrency {
+        let count = if thread == 0 {
+            per_thread + args.messages % concurrency
+        } else {
+            per_thread
+        };
+        let addr = addr.to_string();
+        let topic = args.topic.clone();
+        let payload = args.payload;
+        handles.push(std::thread::spawn(move || {
+            send_batch(&addr, &topic, payload, count)
+        }));
+    }
+    let mut send_latencies = Vec::with_capacity(args.messages);
+    for handle in handles {
+        let (latencies, _) = handle.join().expect("sender thread panicked")?;
+        send_latencies.extend(latencies);
+    }
+    let send_elapsed = overall_start.elapsed();
+    let mut stream = TcpStream::connect(addr)?;
+    stream.set_nodelay(true)?;
 
     let mut pull_latencies = Vec::new();
     let mut pulled = 0usize;
@@ -117,9 +152,10 @@ fn network_bench(args: &Args, addr: &str) -> Result<(), Box<dyn std::error::Erro
     send_latencies.sort_unstable();
     pull_latencies.sort_unstable();
     println!(
-        "NET messages={} payload={} sent={} pulled={} send_elapsed_ms={} send_ops_per_sec={:.0} send_p50_us={:.1} send_p99_us={:.1} pull_elapsed_ms={} pull_ops_per_sec={:.0} pull_p50_us={:.1} pull_p99_us={:.1}",
+        "NET messages={} payload={} concurrency={} sent={} pulled={} send_elapsed_ms={} send_ops_per_sec={:.0} send_p50_us={:.1} send_p99_us={:.1} pull_elapsed_ms={} pull_ops_per_sec={:.0} pull_p50_us={:.1} pull_p99_us={:.1}",
         args.messages,
         args.payload,
+        concurrency,
         args.messages,
         pulled,
         send_elapsed.as_millis(),
@@ -149,7 +185,7 @@ fn count_messages(body: &bytes::Bytes) -> usize {
     count
 }
 
-fn store_bench(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
+fn store_bench(args: &Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let store = Arc::new(mq_broker::store::BrokerStore::new(1));
     let body = vec![b'x'; args.payload.max(1)];
     let now = mq_common::now_ms();
@@ -197,7 +233,7 @@ fn store_bench(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args = Args::parse();
     match &args.addr {
         Some(addr) => network_bench(&args, addr),
