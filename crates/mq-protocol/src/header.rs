@@ -248,9 +248,85 @@ impl GetMaxOffsetRequest {
     }
 }
 
+/// `SEARCH_OFFSET_BY_TIMESTAMP` (29) request header (RocketMQ
+/// `SearchOffsetRequestHeader`).
+#[derive(Clone, Debug)]
+pub struct SearchOffsetRequest {
+    pub topic: String,
+    pub queue_id: i32,
+    pub timestamp: i64,
+}
+
+impl SearchOffsetRequest {
+    pub fn from_ext(ext: Ext<'_>) -> Result<Self> {
+        Ok(Self {
+            topic: get(ext, "topic")?.to_string(),
+            queue_id: get_i32(ext, "queueId")?,
+            timestamp: get_i64(ext, "timestamp")?,
+        })
+    }
+}
+
+/// `SEARCH_OFFSET_BY_TIMESTAMP` response header: the queue offset of the first
+/// message whose store time is >= the requested timestamp.
+#[derive(Clone, Debug, Default)]
+pub struct SearchOffsetResponse {
+    pub offset: i64,
+}
+
+impl SearchOffsetResponse {
+    pub fn apply(&self, cmd: &mut super::RemotingCommand) {
+        cmd.put_ext("offset", self.offset.to_string());
+    }
+}
+
+/// `GET_EARLIEST_MSG_STORETIME` (32) request header.
+#[derive(Clone, Debug)]
+pub struct EarliestStoreTimeRequest {
+    pub topic: String,
+    pub queue_id: i32,
+}
+
+impl EarliestStoreTimeRequest {
+    pub fn from_ext(ext: Ext<'_>) -> Result<Self> {
+        Ok(Self {
+            topic: get(ext, "topic")?.to_string(),
+            queue_id: get_i32(ext, "queueId")?,
+        })
+    }
+}
+
+/// `GET_EARLIEST_MSG_STORETIME` response header; `-1` means "no message".
+#[derive(Clone, Debug, Default)]
+pub struct EarliestStoreTimeResponse {
+    pub timestamp: i64,
+}
+
+impl EarliestStoreTimeResponse {
+    pub fn apply(&self, cmd: &mut super::RemotingCommand) {
+        cmd.put_ext("timestamp", self.timestamp.to_string());
+    }
+}
+
+/// `VIEW_MESSAGE_BY_ID` (33) request header. 4.9.x sends the message's physical
+/// commitlog offset (`MixAll.decodeMessageId` of the offset msgId).
+#[derive(Clone, Debug)]
+pub struct ViewMessageRequest {
+    pub offset: i64,
+}
+
+impl ViewMessageRequest {
+    pub fn from_ext(ext: Ext<'_>) -> Result<Self> {
+        Ok(Self {
+            offset: get_i64(ext, "offset")?,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{response_code, RemotingCommand};
 
     fn v2_map() -> BTreeMap<String, String> {
         [
@@ -297,5 +373,44 @@ mod tests {
         let req = SendMessageRequest::from_ext(Some(&m), false).unwrap();
         assert_eq!(req.topic, "orders");
         assert_eq!(req.queue_id, 1);
+    }
+
+    fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn parses_search_offset_request() {
+        let m = map(&[
+            ("topic", "orders"),
+            ("queueId", "3"),
+            ("timestamp", "1700000000123"),
+        ]);
+        let req = SearchOffsetRequest::from_ext(Some(&m)).unwrap();
+        assert_eq!(req.topic, "orders");
+        assert_eq!(req.queue_id, 3);
+        assert_eq!(req.timestamp, 1_700_000_000_123);
+        let mut cmd = RemotingCommand::response(response_code::SUCCESS, 7);
+        SearchOffsetResponse { offset: 42 }.apply(&mut cmd);
+        assert_eq!(cmd.ext("offset"), Some("42"));
+    }
+
+    #[test]
+    fn parses_earliest_store_time_and_view_message() {
+        let m = map(&[("topic", "orders"), ("queueId", "0")]);
+        let req = EarliestStoreTimeRequest::from_ext(Some(&m)).unwrap();
+        assert_eq!((req.topic.as_str(), req.queue_id), ("orders", 0));
+        let mut cmd = RemotingCommand::response(response_code::SUCCESS, 1);
+        EarliestStoreTimeResponse { timestamp: -1 }.apply(&mut cmd);
+        assert_eq!(cmd.ext("timestamp"), Some("-1"));
+
+        let m = map(&[("offset", "1234567890")]);
+        assert_eq!(
+            ViewMessageRequest::from_ext(Some(&m)).unwrap().offset,
+            1_234_567_890
+        );
     }
 }

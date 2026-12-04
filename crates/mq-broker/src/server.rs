@@ -8,8 +8,10 @@
 use bytes::BytesMut;
 use mq_common::{MqError, Result as MqResult};
 use mq_protocol::header::{
-    GetMaxOffsetRequest, PullMessageRequest, PullMessageResponse, QueryConsumerOffsetRequest,
-    QueryMessageRequest, QueryMessageResponse, SendMessageRequest, SendMessageResponse,
+    EarliestStoreTimeRequest, EarliestStoreTimeResponse, GetMaxOffsetRequest, PullMessageRequest,
+    PullMessageResponse, QueryConsumerOffsetRequest, QueryMessageRequest, QueryMessageResponse,
+    SearchOffsetRequest, SearchOffsetResponse, SendMessageRequest, SendMessageResponse,
+    ViewMessageRequest,
 };
 use mq_protocol::message::{new_msg_id, StoredMessage};
 use mq_protocol::request_code;
@@ -505,6 +507,9 @@ async fn handle_command(
             | request_code::SEND_BATCH_MESSAGE => Some("WRITE"),
             request_code::PULL_MESSAGE => Some("READ"),
             request_code::QUERY_MESSAGE => Some("READ"),
+            request_code::SEARCH_OFFSET_BY_TIMESTAMP => Some("READ"),
+            request_code::GET_EARLIEST_MSG_STORETIME => Some("READ"),
+            request_code::VIEW_MESSAGE_BY_ID => Some("READ"),
             _ => None,
         };
         if let Some(action) = action {
@@ -1246,6 +1251,45 @@ async fn handle_command(
             let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
             resp.put_ext("offset", offset.to_string());
             Ok(Some(resp))
+        }
+        // RocketMQ routes 29/32 to AdminBrokerProcessor; the request/response
+        // headers are the same flat extFields map.
+        request_code::SEARCH_OFFSET_BY_TIMESTAMP => {
+            let req = SearchOffsetRequest::from_ext(ext)?;
+            let offset = config
+                .store
+                .offset_by_timestamp(&req.topic, req.queue_id, req.timestamp);
+            tracing::debug!(
+                topic = %req.topic,
+                queue = req.queue_id,
+                timestamp = req.timestamp,
+                offset,
+                "search offset by timestamp"
+            );
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            SearchOffsetResponse { offset }.apply(&mut resp);
+            Ok(Some(resp))
+        }
+        request_code::GET_EARLIEST_MSG_STORETIME => {
+            let req = EarliestStoreTimeRequest::from_ext(ext)?;
+            let timestamp = config.store.earliest_store_time(&req.topic, req.queue_id);
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            EarliestStoreTimeResponse { timestamp }.apply(&mut resp);
+            Ok(Some(resp))
+        }
+        request_code::VIEW_MESSAGE_BY_ID => {
+            let req = ViewMessageRequest::from_ext(ext)?;
+            match config.store.find_by_physical(req.offset) {
+                Some(msg) => Ok(Some(
+                    RemotingCommand::response(response_code::SUCCESS, opaque)
+                        .with_body(bytes::Bytes::from(msg.encode())),
+                )),
+                None => Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque).with_remark(
+                        format!("can not find message by the offset, {}", req.offset),
+                    ),
+                )),
+            }
         }
         request_code::GET_CONSUMER_LIST_BY_GROUP => {
             let group = get(ext, "consumerGroup")?;

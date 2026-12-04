@@ -2602,6 +2602,61 @@ impl BrokerStore {
             .unwrap_or(0)
     }
 
+    /// `MessageStore#getOffsetInQueueByTime`: queue offset of the first message
+    /// whose store timestamp is >= `timestamp_ms`. A negative timestamp means
+    /// "current max offset"; an empty/unknown queue yields the queue's min
+    /// offset; a timestamp past the last message yields the max offset.
+    pub fn offset_by_timestamp(&self, topic: &str, queue_id: i32, timestamp_ms: i64) -> i64 {
+        if timestamp_ms < 0 {
+            return self.max_offset(topic, queue_id);
+        }
+        let topic_lock = self.topics.read().unwrap().get(topic).cloned();
+        let Some(topic_lock) = topic_lock else {
+            return 0;
+        };
+        let topic = topic_lock.read().unwrap();
+        let Some(queue_lock) = topic.queues.get(queue_id as usize) else {
+            return 0;
+        };
+        let queue = queue_lock.read().unwrap();
+        let Some(first) = queue.messages.first() else {
+            return queue.base_offset;
+        };
+        if timestamp_ms <= first.store_timestamp {
+            return first.queue_offset;
+        }
+        for msg in &queue.messages {
+            if msg.store_timestamp >= timestamp_ms {
+                return msg.queue_offset;
+            }
+        }
+        queue.base_offset + queue.messages.len() as i64
+    }
+
+    /// `MessageStore#getEarliestMessageTime`: `-1` when the queue has no data.
+    pub fn earliest_store_time(&self, topic: &str, queue_id: i32) -> i64 {
+        let topic_lock = self.topics.read().unwrap().get(topic).cloned();
+        let Some(topic_lock) = topic_lock else {
+            return -1;
+        };
+        let topic = topic_lock.read().unwrap();
+        let Some(queue_lock) = topic.queues.get(queue_id as usize) else {
+            return -1;
+        };
+        let queue = queue_lock.read().unwrap();
+        queue
+            .messages
+            .first()
+            .map(|msg| msg.store_timestamp)
+            .unwrap_or(-1)
+    }
+
+    /// `VIEW_MESSAGE_BY_ID` (33): the message stored at a commitlog physical
+    /// offset. RocketMQ's admin tool decodes an offset msgId into this offset.
+    pub fn find_by_physical(&self, physical_offset: i64) -> Option<StoredMessage> {
+        self.message_by_physical(physical_offset)
+    }
+
     pub fn consumer_progress(&self, group: &str) -> Vec<(String, i32, i64, i64)> {
         let entries: Vec<(String, i32, i64)> = self
             .offsets
@@ -3369,6 +3424,35 @@ mod tests {
         let recovered: Vec<i64> = messages.iter().map(|m| m.physical_offset).collect();
         assert_eq!(recovered, offsets);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn timestamp_queries_and_physical_lookup() {
+        let store = BrokerStore::new(1);
+        for (index, timestamp) in [1_000i64, 2_000, 3_000].iter().enumerate() {
+            let mut msg = sample("tsq", 0);
+            msg.msg_id = format!("TSQ-{index}");
+            msg.store_timestamp = *timestamp;
+            store.append(msg).unwrap();
+        }
+        // GET_EARLIEST_MSG_STORETIME (32)
+        assert_eq!(store.earliest_store_time("tsq", 0), 1_000);
+        assert_eq!(store.earliest_store_time("missing", 0), -1);
+        // SEARCH_OFFSET_BY_TIMESTAMP (29)
+        assert_eq!(store.offset_by_timestamp("tsq", 0, 500), 0);
+        assert_eq!(store.offset_by_timestamp("tsq", 0, 1_000), 0);
+        assert_eq!(store.offset_by_timestamp("tsq", 0, 2_000), 1);
+        assert_eq!(store.offset_by_timestamp("tsq", 0, 2_500), 2);
+        assert_eq!(store.offset_by_timestamp("tsq", 0, 9_000), 3);
+        // Negative timestamps mean "current max offset".
+        assert_eq!(store.offset_by_timestamp("tsq", 0, -1), 3);
+        assert_eq!(store.offset_by_timestamp("missing", 0, 100), 0);
+
+        // VIEW_MESSAGE_BY_ID (33) resolves a physical offset.
+        let by_msg_id = store.find_by_msg_id("TSQ-1").unwrap();
+        let by_physical = store.find_by_physical(by_msg_id.physical_offset).unwrap();
+        assert_eq!(by_physical.msg_id, "TSQ-1");
+        assert!(store.find_by_physical(-42).is_none());
     }
 
     #[test]
