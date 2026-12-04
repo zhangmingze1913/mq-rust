@@ -170,3 +170,43 @@ fn consumer_ids_change_is_pushed_to_group_members() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn consumer_disconnect_notifies_group_members() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-notify-drop-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir);
+    let mut consumer_a = Conn::connect(port);
+    let mut consumer_b = Conn::connect(port);
+
+    consumer_a.send(heartbeat("client-a"));
+    assert_eq!(consumer_a.read().code, 0);
+    consumer_b.send(heartbeat("client-b"));
+    assert_eq!(consumer_b.read().code, 0);
+    assert_eq!(
+        consumer_a.read().code,
+        request_code::NOTIFY_CONSUMER_IDS_CHANGED
+    );
+
+    // Close B's socket without UNREGISTER_CLIENT: the broker must clean the
+    // entry up and notify the remaining member.
+    drop(consumer_b);
+    let notify = consumer_a.read();
+    assert_eq!(
+        notify.code,
+        request_code::NOTIFY_CONSUMER_IDS_CHANGED,
+        "disconnect must notify the group"
+    );
+    assert_eq!(notify.ext("consumerGroup"), Some("notify-group"));
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

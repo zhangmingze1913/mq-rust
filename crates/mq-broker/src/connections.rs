@@ -94,6 +94,23 @@ impl ConsumerConnections {
         groups
     }
 
+    /// Remove every entry whose sender matches `sender`; returns the removed
+    /// `(group, clientId)` pairs (used when a connection closes without
+    /// UNREGISTER_CLIENT).
+    pub fn remove_sender(
+        &self,
+        sender: &UnboundedSender<RemotingCommand>,
+    ) -> Vec<(String, String)> {
+        let mut map = self.inner.write().unwrap();
+        let removed: Vec<(String, String)> = map
+            .iter()
+            .filter(|(_, entry)| entry.same_channel(sender))
+            .map(|(key, _)| key.clone())
+            .collect();
+        map.retain(|_, entry| !entry.same_channel(sender));
+        removed
+    }
+
     /// Senders of every other member of `group` (excluding `client_id`).
     pub fn others(&self, group: &str, client_id: &str) -> Vec<UnboundedSender<RemotingCommand>> {
         let map = self.inner.read().unwrap();

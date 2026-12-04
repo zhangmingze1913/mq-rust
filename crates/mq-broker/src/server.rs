@@ -461,6 +461,22 @@ fn build_tls_acceptor_paths(
     Ok(tokio_rustls::TlsAcceptor::from(Arc::new(server)))
 }
 
+/// A consumer connection closed without UNREGISTER_CLIENT: drop its entries and
+/// tell the rest of each group that a rebalance is due.
+fn cleanup_consumer_connection(
+    config: &BrokerConfig,
+    sender: &tokio::sync::mpsc::UnboundedSender<RemotingCommand>,
+) {
+    for (group, client_id) in config.consumers.remove_sender(sender) {
+        let mut notify = RemotingCommand::request(request_code::NOTIFY_CONSUMER_IDS_CHANGED, 0);
+        notify.put_ext("consumerGroup", &group);
+        for other in config.consumers.others(&group, &client_id) {
+            let _ = other.send(notify.clone());
+        }
+        tracing::info!(group, client_id, "consumer ids changed (disconnect)");
+    }
+}
+
 async fn handle_connection<S>(
     stream: S,
     config: Arc<BrokerConfig>,
@@ -486,8 +502,16 @@ where
 
     let mut buf = BytesMut::with_capacity(16 * 1024);
     loop {
-        let n = read_half.read_buf(&mut buf).await?;
+        let n = match read_half.read_buf(&mut buf).await {
+            Ok(n) => n,
+            Err(err) => {
+                cleanup_consumer_connection(&config, &tx);
+                writer.abort();
+                return Err(err);
+            }
+        };
         if n == 0 {
+            cleanup_consumer_connection(&config, &tx);
             writer.abort();
             return Ok(());
         }
