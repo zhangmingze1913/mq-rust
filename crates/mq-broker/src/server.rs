@@ -461,6 +461,17 @@ fn build_tls_acceptor_paths(
     Ok(tokio_rustls::TlsAcceptor::from(Arc::new(server)))
 }
 
+/// Release every `LOCK_BATCH_MQ` lock held by `client_id`.
+fn release_client_locks(config: &BrokerConfig, client_id: &str) {
+    let mut locks = config.rebalance_locks.lock().unwrap();
+    let before = locks.len();
+    locks.retain(|_, (holder, _)| holder != client_id);
+    let released = before - locks.len();
+    if released > 0 {
+        tracing::info!(client_id, released, "released rebalance locks");
+    }
+}
+
 /// A consumer connection closed without UNREGISTER_CLIENT: drop its entries and
 /// tell the rest of each group that a rebalance is due.
 fn cleanup_consumer_connection(
@@ -468,6 +479,7 @@ fn cleanup_consumer_connection(
     sender: &tokio::sync::mpsc::UnboundedSender<RemotingCommand>,
 ) {
     for (group, client_id) in config.consumers.remove_sender(sender) {
+        release_client_locks(config, &client_id);
         let mut notify = RemotingCommand::request(request_code::NOTIFY_CONSUMER_IDS_CHANGED, 0);
         notify.put_ext("consumerGroup", &group);
         for other in config.consumers.others(&group, &client_id) {
@@ -1933,6 +1945,7 @@ async fn handle_command(
             };
             if let Some(client_id) = client_id.as_deref() {
                 config.store.unregister_client(client_id);
+                release_client_locks(config, client_id);
                 for group in config.consumers.remove_client(client_id) {
                     let mut notify =
                         RemotingCommand::request(request_code::NOTIFY_CONSUMER_IDS_CHANGED, 0);

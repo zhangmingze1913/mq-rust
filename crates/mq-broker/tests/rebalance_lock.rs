@@ -81,6 +81,7 @@ fn connect(port: u16) -> TcpStream {
 }
 
 fn call(stream: &mut TcpStream, cmd: RemotingCommand) -> RemotingCommand {
+    let opaque = cmd.opaque;
     stream.write_all(&cmd.encode().unwrap()).unwrap();
     let mut buf = BytesMut::new();
     let mut chunk = [0u8; 16 * 1024];
@@ -88,8 +89,12 @@ fn call(stream: &mut TcpStream, cmd: RemotingCommand) -> RemotingCommand {
         let n = stream.read(&mut chunk).expect("read response");
         assert!(n > 0, "broker closed the connection");
         buf.extend_from_slice(&chunk[..n]);
-        if let Some(frame) = decode_frame(&mut buf).unwrap() {
-            return RemotingCommand::decode(frame).unwrap();
+        while let Some(frame) = decode_frame(&mut buf).unwrap() {
+            let response = RemotingCommand::decode(frame).unwrap();
+            // Code 40 notifications arrive unsolicited; skip until our response.
+            if response.is_response() && response.opaque == opaque {
+                return response;
+            }
         }
     }
 }
@@ -103,6 +108,30 @@ fn mq_set(queues: &[i64]) -> serde_json::Value {
             "queueId": queue_id,
         }))
         .collect::<Vec<_>>())
+}
+
+fn heartbeat(stream: &mut TcpStream, client_id: &str) {
+    let body = serde_json::json!({
+        "clientID": client_id,
+        "consumerDataSet": [{
+            "groupName": "lock-group",
+            "messageModel": "CLUSTERING",
+            "consumeType": "CONSUME_PASSIVELY",
+            "subscriptionDataSet": [{
+                "topic": "lock-topic",
+                "subString": "*",
+                "expressionType": "TAG",
+                "classFilterMode": false,
+                "tagsSet": [],
+                "codeSet": [],
+                "subVersion": 1
+            }]
+        }]
+    });
+    let mut cmd = RemotingCommand::request(request_code::HEART_BEAT, 9);
+    cmd.body = bytes::Bytes::from(serde_json::to_vec(&body).unwrap());
+    let resp = call(stream, cmd);
+    assert_eq!(resp.code, 0, "heartbeat failed: {:?}", resp.remark);
 }
 
 fn lock(stream: &mut TcpStream, client_id: &str, queues: &[i64]) -> usize {
@@ -170,6 +199,45 @@ fn batch_lock_is_exclusive_per_queue() {
         0,
         "A must not get queue 0 back while B holds it"
     );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn disconnect_releases_client_locks() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-lock-drop-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir);
+    let mut client_a = connect(port);
+    let mut client_b = connect(port);
+    heartbeat(&mut client_a, "client-a");
+    heartbeat(&mut client_b, "client-b");
+
+    assert_eq!(lock(&mut client_a, "client-a", &[0]), 1);
+    assert_eq!(lock(&mut client_b, "client-b", &[0]), 0);
+
+    // Dropping A's socket must release its lock immediately (not after the TTL).
+    drop(client_a);
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        if lock(&mut client_b, "client-b", &[0]) == 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            std::time::Instant::now() < deadline,
+            "lock was not released on disconnect"
+        );
+    }
 
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
