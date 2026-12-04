@@ -306,6 +306,30 @@ fn status_pull_frame(
 
 impl MessagingSvc {
     #[allow(clippy::result_large_err)]
+    fn authorize_group<T>(
+        &self,
+        request: &Request<T>,
+        topic: &str,
+        group: &str,
+    ) -> Result<(), Status> {
+        let Some(auth) = &self.auth else {
+            return Ok(());
+        };
+        let Some(access_key) = request.extensions().get::<crate::grpc_auth::AccessKey>() else {
+            return Err(Status::unauthenticated(
+                "x-mq-authorization metadata is missing",
+            ));
+        };
+        if auth.allows_group(&access_key.0, topic, group, "READ") {
+            Ok(())
+        } else {
+            Err(Status::permission_denied(format!(
+                "access key is not allowed to read group {group} on topic {topic}"
+            )))
+        }
+    }
+
+    #[allow(clippy::result_large_err)]
     fn authorize<T>(&self, request: &Request<T>, topic: &str, action: &str) -> Result<(), Status> {
         let Some(auth) = &self.auth else {
             return Ok(());
@@ -455,6 +479,15 @@ impl MessagingService for MessagingSvc {
                 .unwrap_or_default();
             if !topic.is_empty() {
                 self.authorize(&request, topic, "READ")?;
+            }
+            let group = request
+                .get_ref()
+                .group
+                .as_ref()
+                .map(|group| group.name.as_str())
+                .unwrap_or_default();
+            if !topic.is_empty() && !group.is_empty() {
+                self.authorize_group(&request, topic, group)?;
             }
         }
         let request = request.into_inner();
@@ -1282,6 +1315,28 @@ pub struct MessagingAdminSvc {
     store: Arc<BrokerStore>,
     advertise: Arc<String>,
     clients: ClientRegistry,
+    auth: Option<Arc<crate::grpc_auth::GrpcAuth>>,
+}
+
+impl MessagingAdminSvc {
+    #[allow(clippy::result_large_err)]
+    fn authorize_admin<T>(&self, request: &Request<T>) -> Result<(), Status> {
+        let Some(auth) = &self.auth else {
+            return Ok(());
+        };
+        let Some(access_key) = request.extensions().get::<crate::grpc_auth::AccessKey>() else {
+            return Err(Status::unauthenticated(
+                "x-mq-authorization metadata is missing",
+            ));
+        };
+        if auth.is_admin(&access_key.0) {
+            Ok(())
+        } else {
+            Err(Status::permission_denied(
+                "access key is not allowed to perform administrative operations",
+            ))
+        }
+    }
 }
 
 #[tonic::async_trait]
@@ -1636,6 +1691,7 @@ impl MqAdmin for MessagingAdminSvc {
         &self,
         request: Request<messaging::ResetGroupOffsetRequest>,
     ) -> Result<Response<messaging::ResetGroupOffsetResponse>, Status> {
+        self.authorize_admin(&request)?;
         let request = request.into_inner();
         let group = request.group.map(|group| group.name).unwrap_or_default();
         let topic = request.topic.map(|topic| topic.name).unwrap_or_default();
@@ -1856,6 +1912,7 @@ impl MqAdmin for MessagingAdminSvc {
         &self,
         request: Request<messaging::DeleteSubscriptionRequest>,
     ) -> Result<Response<messaging::DeleteSubscriptionResponse>, Status> {
+        self.authorize_admin(&request)?;
         let request = request.into_inner();
         let group = request.group.map(|group| group.name).unwrap_or_default();
         let topic = request.topic.map(|topic| topic.name).unwrap_or_default();
@@ -2020,6 +2077,7 @@ impl MqAdmin for MessagingAdminSvc {
         &self,
         request: Request<messaging::ChangeLogLevelRequest>,
     ) -> Result<Response<messaging::ChangeLogLevelResponse>, Status> {
+        self.authorize_admin(&request)?;
         let level = match request.into_inner().level {
             value if value == messaging::change_log_level_request::Level::Trace as i32 => "trace",
             value if value == messaging::change_log_level_request::Level::Debug as i32 => "debug",
@@ -2087,6 +2145,7 @@ pub async fn serve(
         store: Arc::clone(&store),
         advertise: Arc::clone(&advertise),
         clients: Arc::clone(&clients),
+        auth: auth.clone(),
     };
     let messaging = MessagingSvc {
         store,

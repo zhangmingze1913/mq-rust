@@ -2580,3 +2580,164 @@ fn grpc_topic_authorization() {
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn grpc_admin_and_group_authorization() {
+    let dir = temp_dir("grpc-admin-authz");
+    std::fs::create_dir_all(&dir).unwrap();
+    let acl_path = dir.join("acl.json");
+    std::fs::write(
+        &acl_path,
+        r#"{"accounts":[
+            {"accessKey":"admin","secretKey":"admin-secret","permissions":[{"topic":"*","perm":"ANY"}]},
+            {"accessKey":"writer","secretKey":"writer-secret","permissions":[{"topic":"write-topic","perm":"WRITE"}]},
+            {"accessKey":"grouped","secretKey":"grouped-secret","permissions":[{"topic":"write-topic","group":"allowed-group","perm":"READ"}]}
+        ]}"#,
+    )
+    .unwrap();
+    let acl = acl_path.to_str().unwrap().to_string();
+    let (mut child, _remoting, grpc) =
+        spawn_broker_retry(&dir, &[("MQ_GRPC_ACL_FILE", acl.as_str())]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let address = format!("http://127.0.0.1:{grpc}");
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(address.clone()))
+        .expect("connect messaging");
+    let mut admin = runtime
+        .block_on(AdminClient::connect(address))
+        .expect("connect admin");
+
+    fn signed<T>(header: String, request: &mut tonic::Request<T>) {
+        request.metadata_mut().insert(
+            "x-mq-authorization",
+            header.parse().expect("metadata value"),
+        );
+    }
+
+    let mut send = tonic::Request::new(SendMessageRequest {
+        messages: vec![Message {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "write-topic".into(),
+            }),
+            body: b"admin-authz".to_vec(),
+            system_properties: Some(SystemProperties {
+                message_id: "admin-authz-msg".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }],
+    });
+    signed(auth_header("writer", "writer-secret", "a1"), &mut send);
+    runtime
+        .block_on(client.send_message(send))
+        .expect("writer send");
+
+    let level = || ChangeLogLevelRequest {
+        level: mq_broker::grpc::messaging::change_log_level_request::Level::Debug as i32,
+    };
+    let mut denied_log = tonic::Request::new(level());
+    signed(
+        auth_header("writer", "writer-secret", "a2"),
+        &mut denied_log,
+    );
+    let denied = runtime
+        .block_on(admin.change_log_level(denied_log))
+        .expect_err("writer must not change log level");
+    assert_eq!(denied.code(), tonic::Code::PermissionDenied);
+
+    let mut allowed_log = tonic::Request::new(level());
+    signed(auth_header("admin", "admin-secret", "a3"), &mut allowed_log);
+    let changed = runtime
+        .block_on(admin.change_log_level(allowed_log))
+        .expect("admin can change log level")
+        .into_inner();
+    assert!(changed.remark.contains("debug"));
+
+    let delete = || DeleteSubscriptionRequest {
+        deployment_name: None,
+        topic: Some(Resource {
+            resource_namespace: String::new(),
+            name: "write-topic".into(),
+        }),
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "write-group".into(),
+        }),
+        expression: None,
+    };
+    let mut denied_delete = tonic::Request::new(delete());
+    signed(
+        auth_header("writer", "writer-secret", "a4"),
+        &mut denied_delete,
+    );
+    let denied = runtime
+        .block_on(admin.delete_subscription(denied_delete))
+        .expect_err("writer must not delete subscriptions");
+    assert_eq!(denied.code(), tonic::Code::PermissionDenied);
+
+    let mut allowed_delete = tonic::Request::new(delete());
+    signed(
+        auth_header("admin", "admin-secret", "a5"),
+        &mut allowed_delete,
+    );
+    let deleted = runtime
+        .block_on(admin.delete_subscription(allowed_delete))
+        .expect("admin can delete subscriptions")
+        .into_inner();
+    assert_eq!(deleted.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let receive = |group: &str| ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: group.into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "write-topic".into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 8,
+        invisible_duration: None,
+        auto_renew: false,
+    };
+
+    let mut denied_receive = tonic::Request::new(receive("denied-group"));
+    signed(
+        auth_header("grouped", "grouped-secret", "a6"),
+        &mut denied_receive,
+    );
+    let denied = runtime
+        .block_on(client.receive_message(denied_receive))
+        .expect_err("group without permission must be rejected");
+    assert_eq!(denied.code(), tonic::Code::PermissionDenied);
+
+    let mut allowed_receive = tonic::Request::new(receive("allowed-group"));
+    signed(
+        auth_header("grouped", "grouped-secret", "a7"),
+        &mut allowed_receive,
+    );
+    let mut stream = runtime
+        .block_on(client.receive_message(allowed_receive))
+        .expect("group can consume")
+        .into_inner();
+    let mut delivered = 0;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(_)) = frame.content {
+            delivered += 1;
+        }
+    }
+    assert_eq!(delivered, 1);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}

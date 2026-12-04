@@ -99,6 +99,11 @@ impl GrpcAuth {
         self.policy
             .allows_group(access_key, topic, group, action, "")
     }
+
+    /// Administrative keys are accounts with an `ANY`/`ALL` permission on `*`.
+    pub fn is_admin(&self, access_key: &str) -> bool {
+        self.policy.allows(access_key, "*", "ANY", "")
+    }
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
