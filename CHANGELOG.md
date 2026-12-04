@@ -73,6 +73,7 @@
 - 命令错误响应：`handle_command` 的 `Invalid`/`Protocol` → `MESSAGE_ILLEGAL`，`NotFound` → `QUERY_NOT_FOUND`，其余 → `SYSTEM_ERROR`，普通路径与长轮询 PULL 异步路径都回响应而非断连。
 - SDK 冒烟入口：`scripts/sdk-smoke.sh [4x|5x|all]` 一条命令构建、起 namesrv/broker、跑官方 4.9.8 SDK（3 发 3 收）并汇总；5.x 通道如实报 fail。
 - **5.x SDK 收发通过**：Telemetry 对客户端 Settings 回声 `Settings` 命令（否则 `settingsInitFuture` 超时导致路由/发送取消）；`ReceiveMessage` 流末尾补 `Status OK` 帧（否则客户端报 `status was not set by server`）。官方 `rocketmq-client-java:5.2.2` 3 发 3 收。
+- **Settings/CRC32 收尾**：按上游 `definition.proto` 补全 `Settings`/`Publishing`/`Subscription`/`RetryPolicy` 等字段；服务端回包改为服务端视图（producer 4 MiB 上限 + 指数退避、consumer 批次/长轮询）；消费消息补 CRC32 `body_digest`。5.x 客户端日志 ERROR=0。
 
 ### 环境
 
