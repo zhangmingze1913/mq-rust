@@ -381,7 +381,7 @@ fn grpc_receive_and_ack_advance_the_consumer_offset() {
 fn grpc_route_assignment_and_heartbeat() {
     let dir = temp_dir("grpc-route");
     std::fs::create_dir_all(&dir).unwrap();
-    let (mut child, remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -416,7 +416,7 @@ fn grpc_route_assignment_and_heartbeat() {
         let endpoints = broker.endpoints.as_ref().expect("endpoints");
         let address = endpoints.addresses.first().expect("address");
         assert_eq!(address.host, "127.0.0.1");
-        assert_eq!(address.port, i32::from(remoting));
+        assert_eq!(address.port, i32::from(grpc));
     }
 
     let assignment = runtime
@@ -831,7 +831,7 @@ fn grpc_admin_service_queries_and_sends() {
         .into_inner();
     assert_eq!(stats.status.as_ref().unwrap().code, Code::Ok as i32);
     assert!(!stats.version.is_empty());
-    assert_eq!(stats.proxy_name, format!("127.0.0.1:{remoting}"));
+    assert_eq!(stats.proxy_name, format!("127.0.0.1:{grpc}"));
 
     let sent = runtime
         .block_on(admin.admin_send_message(AdminSendMessageRequest {
@@ -914,7 +914,7 @@ fn grpc_admin_service_queries_and_sends() {
     assert!(route.topic_route_data.contains("\"brokerDatas\""));
     assert!(route
         .topic_route_data
-        .contains(&format!("127.0.0.1:{remoting}")));
+        .contains(&format!("127.0.0.1:{grpc}")));
 
     let _ = child.kill();
     let _ = child.wait();

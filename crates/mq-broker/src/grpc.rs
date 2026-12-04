@@ -355,7 +355,7 @@ impl MessagingService for MessagingSvc {
     type ReceiveMessageStream =
         tokio_stream::Iter<std::vec::IntoIter<Result<messaging::ReceiveMessageResponse, Status>>>;
     type TelemetryStream =
-        tokio_stream::Iter<std::vec::IntoIter<Result<messaging::TelemetryCommand, Status>>>;
+        tokio_stream::wrappers::ReceiverStream<Result<messaging::TelemetryCommand, Status>>;
     type PullMessageStream =
         tokio_stream::Iter<std::vec::IntoIter<Result<messaging::PullMessageResponse, Status>>>;
 
@@ -1113,33 +1113,41 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<tonic::Streaming<messaging::TelemetryCommand>>,
     ) -> Result<Response<Self::TelemetryStream>, Status> {
-        // The first client command is Settings; acknowledge it (and validate the
-        // client type) so 5.x clients consider the session established.
+        // Acknowledge every client command and keep the session open: the 5.x
+        // SDK treats a closed telemetry stream as a broken session.
         let mut inbound = request.into_inner();
-        let mut status = status_ok();
-        if let Some(command) = inbound.message().await? {
-            match command.command {
-                Some(messaging::telemetry_command::Command::Settings(settings)) => {
-                    if settings.client_type.unwrap_or(0)
-                        == messaging::ClientType::Unspecified as i32
-                    {
-                        status = grpc_status(
-                            messaging::Code::BadRequest,
-                            "client_type is required in settings",
-                        );
+        let (tx, rx) = tokio::sync::mpsc::channel(16);
+        tokio::spawn(async move {
+            while let Ok(Some(command)) = inbound.message().await {
+                let status = match command.command {
+                    Some(messaging::telemetry_command::Command::Settings(settings)) => {
+                        if settings.client_type.unwrap_or(0)
+                            == messaging::ClientType::Unspecified as i32
+                        {
+                            grpc_status(
+                                messaging::Code::BadRequest,
+                                "client_type is required in settings",
+                            )
+                        } else {
+                            status_ok()
+                        }
                     }
-                }
-                None => {
-                    status =
-                        grpc_status(messaging::Code::BadRequest, "telemetry command is required");
+                    None => {
+                        grpc_status(messaging::Code::BadRequest, "telemetry command is required")
+                    }
+                };
+                let reply = messaging::TelemetryCommand {
+                    status: Some(status),
+                    command: None,
+                };
+                if tx.send(Ok(reply)).await.is_err() {
+                    break;
                 }
             }
-        }
-        let reply = messaging::TelemetryCommand {
-            status: Some(status),
-            command: None,
-        };
-        Ok(Response::new(tokio_stream::iter(vec![Ok(reply)])))
+        });
+        Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
+            rx,
+        )))
     }
 
     async fn notify_client_termination(

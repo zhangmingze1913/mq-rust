@@ -58,6 +58,9 @@ struct Args {
     admin_listen: String,
     #[arg(long)]
     grpc_listen: Option<std::net::SocketAddr>,
+    /// Address embedded in QueryRoute broker endpoints (defaults to grpc-listen).
+    #[arg(long)]
+    grpc_advertise: Option<String>,
     #[arg(long)]
     grpc_tls_cert: Option<String>,
     #[arg(long)]
@@ -1018,7 +1021,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     if let Some(addr) = args.grpc_listen {
-        let advertise = advertise_addr.clone();
+        let advertise = args
+            .grpc_advertise
+            .clone()
+            .unwrap_or_else(|| addr.to_string());
         let store = std::sync::Arc::clone(&config.store);
         let metrics = std::sync::Arc::clone(&config.metrics);
         let tls = match (&args.grpc_tls_cert, &args.grpc_tls_key) {
