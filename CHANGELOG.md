@@ -34,6 +34,7 @@
 - 5.x gRPC 数据面起步：vendor `apache/rocketmq-apis` v2 子集（`Message`/`SystemProperties`/`SendMessage*`，字段号一致），`tonic-build` 生成客户端/服务端，`MessagingService.SendMessage` 与 Admin 同端口提供；gRPC 写入的消息可被 Remoting 拉取读取。构建需 `protoc`。
 - 5.x gRPC 消费链路：`ReceiveMessage`（服务端流，receipt handle 编码 group/topic/queue/offset）+ `AckMessage`（推进与 Remoting 共用的消费位点）；无消息返回单帧 `Status(OK)`。
 - 5.x gRPC 路由与保活：`QueryRoute`（队列 + broker 端点）、`QueryAssignment`（队列分配）、`Heartbeat`（校验 client_type）；`grpc::serve` 新增 advertise 参数。
+- 5.x gRPC 不可见时长：`ReceiveMessage` 维护投递窗口（默认 60s，可请求指定），窗口内不重投；`AckMessage` 移除窗口项且位点不回退；新增 `ChangeInvisibleDuration`（时长 0 立即重投）。
 
 ### 环境
 
@@ -41,7 +42,7 @@
 
 ### 质量
 
-- Rust 187 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 188 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
