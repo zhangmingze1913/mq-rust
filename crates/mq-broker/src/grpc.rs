@@ -482,6 +482,86 @@ impl MessagingService for MessagingSvc {
         }))
     }
 
+    async fn forward_message_to_dead_letter_queue(
+        &self,
+        request: Request<messaging::ForwardMessageToDeadLetterQueueRequest>,
+    ) -> Result<Response<messaging::ForwardMessageToDeadLetterQueueResponse>, Status> {
+        let request = request.into_inner();
+        let Some((handle_group, handle_topic, queue_id, offset)) =
+            decode_receipt(&request.receipt_handle)
+        else {
+            return Ok(Response::new(
+                messaging::ForwardMessageToDeadLetterQueueResponse {
+                    status: Some(grpc_status(
+                        messaging::Code::BadRequest,
+                        "invalid receipt handle",
+                    )),
+                },
+            ));
+        };
+        let group = request
+            .group
+            .map(|group| group.name)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(handle_group);
+        let topic = request
+            .topic
+            .map(|topic| topic.name)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(handle_topic);
+        let (messages, _, _) = self
+            .store
+            .read(&topic, queue_id, offset, 1)
+            .map_err(|err| Status::internal(err.to_string()))?;
+        let Some(mut message) = messages
+            .into_iter()
+            .find(|message| message.queue_offset == offset)
+        else {
+            return Ok(Response::new(
+                messaging::ForwardMessageToDeadLetterQueueResponse {
+                    status: Some(grpc_status(
+                        messaging::Code::NotFound,
+                        "message not found at the receipt handle offset",
+                    )),
+                },
+            ));
+        };
+        let dlq_topic = format!("%DLQ%{group}");
+        message.properties.push_str(&format!(
+            "REAL_TOPIC\u{1}{topic}\u{2}REAL_QUEUE_ID\u{1}{queue_id}\u{2}REAL_QUEUE_OFFSET\u{1}{offset}\u{2}"
+        ));
+        message.topic = dlq_topic;
+        message.queue_id = 0;
+        message.queue_offset = 0;
+        message.physical_offset = 0;
+        let saved = self
+            .store
+            .append(message)
+            .map_err(|err| Status::internal(err.to_string()))?;
+        tracing::info!(
+            group,
+            topic,
+            dlq_offset = saved.queue_offset,
+            "message forwarded to dead letter queue"
+        );
+        self.invisible.lock().unwrap().retain(|entry| {
+            !(entry.group == group
+                && entry.topic == topic
+                && entry.queue_id == queue_id
+                && entry.offset == offset)
+        });
+        let committed = self.store.query_offset(&group, &topic, queue_id);
+        if offset >= committed {
+            self.store
+                .update_offset(&group, &topic, queue_id, offset.saturating_add(1));
+        }
+        Ok(Response::new(
+            messaging::ForwardMessageToDeadLetterQueueResponse {
+                status: Some(status_ok()),
+            },
+        ))
+    }
+
     async fn query_route(
         &self,
         request: Request<messaging::QueryRouteRequest>,

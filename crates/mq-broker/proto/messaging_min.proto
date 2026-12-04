@@ -540,6 +540,20 @@ service Admin {
   rpc ResetGroupOffset(ResetGroupOffsetRequest) returns (ResetGroupOffsetResponse) {}
 }
 
+message ForwardMessageToDeadLetterQueueRequest {
+  Resource group = 1;
+  Resource topic = 2;
+  string receipt_handle = 3;
+  string message_id = 4;
+  int32 delivery_attempt = 5;
+  int32 max_delivery_attempts = 6;
+  optional string lite_topic = 7;
+}
+
+message ForwardMessageToDeadLetterQueueResponse {
+  Status status = 1;
+}
+
 service MessagingService {
   rpc SendMessage(SendMessageRequest) returns (SendMessageResponse) {}
   rpc ReceiveMessage(ReceiveMessageRequest) returns (stream ReceiveMessageResponse) {}
@@ -551,4 +565,5 @@ service MessagingService {
   rpc Telemetry(stream TelemetryCommand) returns (stream TelemetryCommand) {}
   rpc NotifyClientTermination(NotifyClientTerminationRequest) returns (NotifyClientTerminationResponse) {}
   rpc EndTransaction(EndTransactionRequest) returns (EndTransactionResponse) {}
+  rpc ForwardMessageToDeadLetterQueue(ForwardMessageToDeadLetterQueueRequest) returns (ForwardMessageToDeadLetterQueueResponse) {}
 }

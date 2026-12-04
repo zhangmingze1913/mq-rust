@@ -14,12 +14,13 @@ use mq_broker::grpc::messaging::{
     receive_message_response::Content, AckMessageEntry, AckMessageRequest, AdminSendMessageRequest,
     ChangeInvisibleDurationRequest, ChangeLogLevelRequest, ClientType, Code,
     DescribeGroupAccumulationRequest, DescribeTopicStatusRequest, EndTransactionRequest,
-    GetConsumerRunningInfoRequest, GetProxyRuntimeStatsRequest, GetTopicRouteRequest,
-    HeartbeatRequest, ListConsumerConnectionRequest, ListMessageRequest, ListSubscriptionRequest,
-    Message, MessageQueue, MessageType, NotifyClientTerminationRequest, Permission,
-    QueryAssignmentRequest, QueryRouteRequest, ReceiveMessageRequest, ResetGroupOffsetRequest,
-    Resource, SendMessageRequest, Settings, SystemProperties, TelemetryCommand,
-    TransactionResolution, TransactionSource,
+    ForwardMessageToDeadLetterQueueRequest, GetConsumerRunningInfoRequest,
+    GetProxyRuntimeStatsRequest, GetTopicRouteRequest, HeartbeatRequest,
+    ListConsumerConnectionRequest, ListMessageRequest, ListSubscriptionRequest, Message,
+    MessageQueue, MessageType, NotifyClientTerminationRequest, Permission, QueryAssignmentRequest,
+    QueryRouteRequest, ReceiveMessageRequest, ResetGroupOffsetRequest, Resource,
+    SendMessageRequest, Settings, SystemProperties, TelemetryCommand, TransactionResolution,
+    TransactionSource,
 };
 use mq_client::Consumer;
 
@@ -44,8 +45,22 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
     dir
 }
 
-fn spawn_broker(dir: &std::path::Path, remoting: u16, grpc: u16) -> Child {
-    spawn_broker_with_env(dir, remoting, grpc, &[])
+fn spawn_broker_retry(dir: &std::path::Path, extra_env: &[(&str, &str)]) -> (Child, u16, u16) {
+    for _ in 0..5 {
+        let remoting = free_port();
+        let grpc = free_port();
+        let mut child = spawn_broker_with_env(dir, remoting, grpc, extra_env);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if TcpStream::connect(("127.0.0.1", grpc)).is_ok() {
+                return (child, remoting, grpc);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    panic!("could not start a broker on ephemeral ports");
 }
 
 fn spawn_broker_with_env(
@@ -100,9 +115,7 @@ fn spawn_broker_with_env(
 fn grpc_send_message_stores_the_message() {
     let dir = temp_dir("grpc-messaging");
     std::fs::create_dir_all(&dir).unwrap();
-    let remoting = free_port();
-    let grpc = free_port();
-    let mut child = spawn_broker(&dir, remoting, grpc);
+    let (mut child, remoting, grpc) = spawn_broker_retry(&dir, &[]);
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -197,9 +210,7 @@ fn grpc_send_message_stores_the_message() {
 fn grpc_receive_and_ack_advance_the_consumer_offset() {
     let dir = temp_dir("grpc-receive");
     std::fs::create_dir_all(&dir).unwrap();
-    let remoting = free_port();
-    let grpc = free_port();
-    let mut child = spawn_broker(&dir, remoting, grpc);
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -343,9 +354,7 @@ fn grpc_receive_and_ack_advance_the_consumer_offset() {
 fn grpc_route_assignment_and_heartbeat() {
     let dir = temp_dir("grpc-route");
     std::fs::create_dir_all(&dir).unwrap();
-    let remoting = free_port();
-    let grpc = free_port();
-    let mut child = spawn_broker(&dir, remoting, grpc);
+    let (mut child, remoting, grpc) = spawn_broker_retry(&dir, &[]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -439,9 +448,7 @@ fn grpc_route_assignment_and_heartbeat() {
 fn grpc_invisible_duration_controls_redelivery() {
     let dir = temp_dir("grpc-invisible");
     std::fs::create_dir_all(&dir).unwrap();
-    let remoting = free_port();
-    let grpc = free_port();
-    let mut child = spawn_broker(&dir, remoting, grpc);
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -601,9 +608,7 @@ fn grpc_invisible_duration_controls_redelivery() {
 fn grpc_telemetry_and_client_termination() {
     let dir = temp_dir("grpc-telemetry");
     std::fs::create_dir_all(&dir).unwrap();
-    let remoting = free_port();
-    let grpc = free_port();
-    let mut child = spawn_broker(&dir, remoting, grpc);
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -670,9 +675,7 @@ fn grpc_telemetry_and_client_termination() {
 fn grpc_end_transaction_commits_and_rolls_back() {
     let dir = temp_dir("grpc-txn");
     std::fs::create_dir_all(&dir).unwrap();
-    let remoting = free_port();
-    let grpc = free_port();
-    let mut child = spawn_broker(&dir, remoting, grpc);
+    let (mut child, remoting, grpc) = spawn_broker_retry(&dir, &[]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -782,9 +785,7 @@ fn grpc_end_transaction_commits_and_rolls_back() {
 fn grpc_admin_service_queries_and_sends() {
     let dir = temp_dir("grpc-admin");
     std::fs::create_dir_all(&dir).unwrap();
-    let remoting = free_port();
-    let grpc = free_port();
-    let mut child = spawn_broker(&dir, remoting, grpc);
+    let (mut child, remoting, grpc) = spawn_broker_retry(&dir, &[]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -895,9 +896,7 @@ fn grpc_admin_service_queries_and_sends() {
 fn grpc_admin_accumulation_and_subscriptions() {
     let dir = temp_dir("grpc-admin-acc");
     std::fs::create_dir_all(&dir).unwrap();
-    let remoting = free_port();
-    let grpc = free_port();
-    let mut child = spawn_broker(&dir, remoting, grpc);
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -1058,9 +1057,7 @@ fn grpc_admin_accumulation_and_subscriptions() {
 fn grpc_admin_query_message_and_reset_offset() {
     let dir = temp_dir("grpc-admin-query");
     std::fs::create_dir_all(&dir).unwrap();
-    let remoting = free_port();
-    let grpc = free_port();
-    let mut child = spawn_broker(&dir, remoting, grpc);
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -1203,9 +1200,7 @@ fn grpc_admin_query_message_and_reset_offset() {
 fn grpc_admin_change_log_level() {
     let dir = temp_dir("grpc-log-level");
     std::fs::create_dir_all(&dir).unwrap();
-    let remoting = free_port();
-    let grpc = free_port();
-    let mut child = spawn_broker(&dir, remoting, grpc);
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -1270,9 +1265,7 @@ fn grpc_admin_change_log_level() {
 fn grpc_admin_client_connection_tracking() {
     let dir = temp_dir("grpc-clients");
     std::fs::create_dir_all(&dir).unwrap();
-    let remoting = free_port();
-    let grpc = free_port();
-    let mut child = spawn_broker(&dir, remoting, grpc);
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -1368,10 +1361,7 @@ fn grpc_admin_client_connection_tracking() {
 fn grpc_admin_client_ttl_and_running_tables() {
     let dir = temp_dir("grpc-clients-ttl");
     std::fs::create_dir_all(&dir).unwrap();
-    let remoting = free_port();
-    let grpc = free_port();
-    let mut child =
-        spawn_broker_with_env(&dir, remoting, grpc, &[("MQ_GRPC_CLIENT_TTL_MS", "400")]);
+    let (mut child, remoting, grpc) = spawn_broker_retry(&dir, &[("MQ_GRPC_CLIENT_TTL_MS", "400")]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -1500,6 +1490,158 @@ fn grpc_admin_client_ttl_and_running_tables() {
     );
     let item = &info.message_queue_table[0];
     assert!(item.process_queue_info.as_ref().unwrap().locked);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_forward_to_dead_letter_queue() {
+    let dir = temp_dir("grpc-dlq");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let address = format!("http://127.0.0.1:{grpc}");
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(address.clone()))
+        .expect("connect messaging");
+
+    let sent = runtime
+        .block_on(client.send_message(SendMessageRequest {
+            messages: vec![Message {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "dlq-topic".into(),
+                }),
+                body: b"dlq-hello".to_vec(),
+                system_properties: Some(SystemProperties {
+                    message_id: "dlq-msg-1".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        }))
+        .expect("send")
+        .into_inner();
+    assert_eq!(
+        sent.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    let receive = |batch: i32| ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "dlq-group".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "dlq-topic".into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: batch,
+        invisible_duration: None,
+        auto_renew: false,
+    };
+    let mut stream = runtime
+        .block_on(client.receive_message(receive(1)))
+        .expect("receive")
+        .into_inner();
+    let mut delivered = Vec::new();
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            delivered.push(message);
+        }
+    }
+    assert_eq!(delivered.len(), 1);
+    let system = delivered[0].system_properties.as_ref().unwrap();
+    let receipt = system.receipt_handle.clone().expect("receipt handle");
+
+    let bad = runtime
+        .block_on(client.forward_message_to_dead_letter_queue(
+            ForwardMessageToDeadLetterQueueRequest {
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "dlq-group".into(),
+                }),
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "dlq-topic".into(),
+                }),
+                receipt_handle: "invalid-receipt".into(),
+                message_id: "dlq-msg-1".into(),
+                delivery_attempt: 3,
+                max_delivery_attempts: 2,
+                lite_topic: None,
+            },
+        ))
+        .expect("forward invalid")
+        .into_inner();
+    assert_eq!(bad.status.as_ref().unwrap().code, Code::BadRequest as i32);
+
+    let forwarded = runtime
+        .block_on(client.forward_message_to_dead_letter_queue(
+            ForwardMessageToDeadLetterQueueRequest {
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "dlq-group".into(),
+                }),
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "dlq-topic".into(),
+                }),
+                receipt_handle: receipt,
+                message_id: "dlq-msg-1".into(),
+                delivery_attempt: 3,
+                max_delivery_attempts: 2,
+                lite_topic: None,
+            },
+        ))
+        .expect("forward")
+        .into_inner();
+    assert_eq!(forwarded.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let consumer =
+        Consumer::new("dlq-consumer", vec![]).with_broker(format!("127.0.0.1:{remoting}"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let dlq_messages = loop {
+        let result = runtime
+            .block_on(consumer.pull("%DLQ%dlq-group", 0, 0, 32))
+            .expect("pull dlq");
+        if !result.messages.is_empty() {
+            break result.messages;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "message not found in the dead letter queue"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(dlq_messages[0].body, b"dlq-hello");
+    assert!(dlq_messages[0]
+        .properties
+        .contains("REAL_TOPIC\u{1}dlq-topic"));
+    assert!(dlq_messages[0].properties.contains("REAL_QUEUE_ID\u{1}0"));
+
+    let mut stream = runtime
+        .block_on(client.receive_message(receive(8)))
+        .expect("receive after forward")
+        .into_inner();
+    let mut remaining = 0;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(_)) = frame.content {
+            remaining += 1;
+        }
+    }
+    assert_eq!(remaining, 0, "forwarded message must not be redelivered");
 
     let _ = child.kill();
     let _ = child.wait();
