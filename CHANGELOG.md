@@ -72,6 +72,7 @@
 - 非法 queueId：`SEND_MESSAGE`/`SEND_MESSAGE_V2` 越界时返回 `MESSAGE_ILLEGAL` 响应（remark 带 topic/queues）并保持连接，不再让 4.9.8 客户端等到 send 超时。
 - 命令错误响应：`handle_command` 的 `Invalid`/`Protocol` → `MESSAGE_ILLEGAL`，`NotFound` → `QUERY_NOT_FOUND`，其余 → `SYSTEM_ERROR`，普通路径与长轮询 PULL 异步路径都回响应而非断连。
 - SDK 冒烟入口：`scripts/sdk-smoke.sh [4x|5x|all]` 一条命令构建、起 namesrv/broker、跑官方 4.9.8 SDK（3 发 3 收）并汇总；5.x 通道如实报 fail。
+- **5.x SDK 收发通过**：Telemetry 对客户端 Settings 回声 `Settings` 命令（否则 `settingsInitFuture` 超时导致路由/发送取消）；`ReceiveMessage` 流末尾补 `Status OK` 帧（否则客户端报 `status was not set by server`）。官方 `rocketmq-client-java:5.2.2` 3 发 3 收。
 
 ### 环境
 
@@ -79,7 +80,7 @@
 
 ### 质量
 
-- Rust 230 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 231 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
