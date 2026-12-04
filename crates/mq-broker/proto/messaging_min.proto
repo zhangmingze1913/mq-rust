@@ -298,13 +298,22 @@ message EndTransactionResponse {
   Status status = 1;
 }
 
+enum MessageModel {
+  MESSAGE_MODEL_UNSPECIFIED = 0;
+  CLUSTERING = 1;
+  BROADCASTING = 2;
+  LITE_SELECTIVE = 3;
+}
+
 message AdminSendMessageRequest {
-  Resource topic = 1;
-  optional string tag = 2;
-  optional string key = 3;
-  bytes body = 4;
-  map<string, string> user_properties = 5;
-  optional SystemProperties system_properties = 6;
+  optional string deployment_name = 1;
+  Resource topic = 2;
+  optional string tag = 3;
+  optional string key = 4;
+  bytes body = 5;
+  map<string, string> user_properties = 6;
+  optional SystemProperties system_properties = 7;
+  map<string, string> ext_info = 8;
 }
 
 message AdminSendMessageResponse {
@@ -313,7 +322,8 @@ message AdminSendMessageResponse {
 }
 
 message DescribeTopicStatusRequest {
-  Resource topic = 1;
+  optional string deployment_name = 1;
+  Resource topic = 2;
 }
 
 message DescribeTopicStatusResponse {
@@ -324,18 +334,60 @@ message DescribeTopicStatusResponse {
   map<string, string> tags = 5;
 }
 
+message SubscriptionInfo {
+  Resource group = 1;
+  Resource topic = 2;
+  FilterExpression expression = 3;
+  bool online = 4;
+  google.protobuf.Timestamp last_update_timestamp = 5;
+  MessageModel message_model = 6;
+  bool subscription_consistency = 7;
+}
+
+message ListSubscriptionRequest {
+  optional string deployment_name = 1;
+  optional Resource topic = 2;
+  optional Resource group = 3;
+}
+
+message ListSubscriptionResponse {
+  Status status = 1;
+  repeated SubscriptionInfo subscription_info = 2;
+}
+
+message DescribeGroupAccumulationRequest {
+  optional string deployment_name = 1;
+  Resource group = 2;
+  repeated Resource topics = 3;
+  optional string lite_topic = 4;
+}
+
+message DescribeGroupAccumulationResponse {
+  message GroupAccumulation {
+    int64 inflight_messages = 1;
+    int64 ready_messages = 2;
+    int64 accumulation = 3;
+    google.protobuf.Duration deliver_delay_time = 4;
+    int64 last_consume_timestamp = 5;
+  }
+  Status status = 1;
+  GroupAccumulation accumulation = 2;
+  map<string, GroupAccumulation> topic_accumulation = 3;
+  map<string, GroupAccumulation> lite_topic_accumulation = 4;
+}
+
 message GetTopicRouteRequest {
   enum NetworkType {
-    NETWORK_TYPE_UNSPECIFIED = 0;
+    INTERNAL = 0;
     INTERNET = 1;
     INTRANET = 2;
-    VIP = 3;
   }
-  Resource topic = 1;
-  NetworkType network_type = 2;
-  string protocol_type = 3;
-  bool stream_request_type = 4;
-  string client_address = 5;
+  optional string deployment_name = 1;
+  Resource topic = 2;
+  NetworkType network_type = 3;
+  string protocol_type = 4;
+  bool stream_request_type = 5;
+  string client_address = 6;
 }
 
 message GetTopicRouteResponse {
@@ -361,6 +413,8 @@ service Admin {
   rpc DescribeTopicStatus(DescribeTopicStatusRequest) returns (DescribeTopicStatusResponse) {}
   rpc GetTopicRoute(GetTopicRouteRequest) returns (GetTopicRouteResponse) {}
   rpc GetProxyRuntimeStats(GetProxyRuntimeStatsRequest) returns (GetProxyRuntimeStatsResponse) {}
+  rpc ListSubscription(ListSubscriptionRequest) returns (ListSubscriptionResponse) {}
+  rpc DescribeGroupAccumulation(DescribeGroupAccumulationRequest) returns (DescribeGroupAccumulationResponse) {}
 }
 
 service MessagingService {

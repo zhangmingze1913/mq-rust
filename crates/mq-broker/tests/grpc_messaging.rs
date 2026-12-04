@@ -12,11 +12,12 @@ use mq_broker::grpc::messaging::admin_client::AdminClient;
 use mq_broker::grpc::messaging::messaging_service_client::MessagingServiceClient;
 use mq_broker::grpc::messaging::{
     receive_message_response::Content, AckMessageEntry, AckMessageRequest, AdminSendMessageRequest,
-    ChangeInvisibleDurationRequest, ClientType, Code, DescribeTopicStatusRequest,
-    EndTransactionRequest, GetProxyRuntimeStatsRequest, GetTopicRouteRequest, HeartbeatRequest,
-    Message, MessageQueue, MessageType, NotifyClientTerminationRequest, Permission,
-    QueryAssignmentRequest, QueryRouteRequest, ReceiveMessageRequest, Resource, SendMessageRequest,
-    Settings, SystemProperties, TelemetryCommand, TransactionResolution, TransactionSource,
+    ChangeInvisibleDurationRequest, ClientType, Code, DescribeGroupAccumulationRequest,
+    DescribeTopicStatusRequest, EndTransactionRequest, GetProxyRuntimeStatsRequest,
+    GetTopicRouteRequest, HeartbeatRequest, ListSubscriptionRequest, Message, MessageQueue,
+    MessageType, NotifyClientTerminationRequest, Permission, QueryAssignmentRequest,
+    QueryRouteRequest, ReceiveMessageRequest, Resource, SendMessageRequest, Settings,
+    SystemProperties, TelemetryCommand, TransactionResolution, TransactionSource,
 };
 use mq_client::Consumer;
 
@@ -790,6 +791,7 @@ fn grpc_admin_service_queries_and_sends() {
 
     let sent = runtime
         .block_on(admin.admin_send_message(AdminSendMessageRequest {
+            deployment_name: None,
             topic: Some(Resource {
                 resource_namespace: String::new(),
                 name: "admin-grpc-topic".into(),
@@ -799,6 +801,7 @@ fn grpc_admin_service_queries_and_sends() {
             body: b"admin-hello".to_vec(),
             user_properties: std::collections::HashMap::new(),
             system_properties: None,
+            ext_info: std::collections::HashMap::new(),
         }))
         .expect("admin send")
         .into_inner();
@@ -823,6 +826,7 @@ fn grpc_admin_service_queries_and_sends() {
 
     let described = runtime
         .block_on(admin.describe_topic_status(DescribeTopicStatusRequest {
+            deployment_name: None,
             topic: Some(Resource {
                 resource_namespace: String::new(),
                 name: "admin-grpc-topic".into(),
@@ -835,6 +839,7 @@ fn grpc_admin_service_queries_and_sends() {
 
     let missing = runtime
         .block_on(admin.describe_topic_status(DescribeTopicStatusRequest {
+            deployment_name: None,
             topic: Some(Resource {
                 resource_namespace: String::new(),
                 name: String::new(),
@@ -849,6 +854,7 @@ fn grpc_admin_service_queries_and_sends() {
 
     let route = runtime
         .block_on(admin.get_topic_route(GetTopicRouteRequest {
+            deployment_name: None,
             topic: Some(Resource {
                 resource_namespace: String::new(),
                 name: "admin-grpc-topic".into(),
@@ -865,6 +871,169 @@ fn grpc_admin_service_queries_and_sends() {
     assert!(route
         .topic_route_data
         .contains(&format!("127.0.0.1:{remoting}")));
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_admin_accumulation_and_subscriptions() {
+    let dir = temp_dir("grpc-admin-acc");
+    std::fs::create_dir_all(&dir).unwrap();
+    let remoting = free_port();
+    let grpc = free_port();
+    let mut child = spawn_broker(&dir, remoting, grpc);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut admin = runtime
+        .block_on(AdminClient::connect(format!("http://127.0.0.1:{grpc}")))
+        .expect("connect admin");
+
+    for seq in 0..2 {
+        let sent = runtime
+            .block_on(admin.admin_send_message(AdminSendMessageRequest {
+                deployment_name: None,
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "acc-topic".into(),
+                }),
+                tag: None,
+                key: None,
+                body: format!("acc-{seq}").into_bytes(),
+                user_properties: std::collections::HashMap::new(),
+                system_properties: None,
+                ext_info: std::collections::HashMap::new(),
+            }))
+            .expect("admin send")
+            .into_inner();
+        assert_eq!(sent.status.as_ref().unwrap().code, Code::Ok as i32);
+    }
+
+    let request = || DescribeGroupAccumulationRequest {
+        deployment_name: None,
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "acc-group".into(),
+        }),
+        topics: vec![Resource {
+            resource_namespace: String::new(),
+            name: "acc-topic".into(),
+        }],
+        lite_topic: None,
+    };
+    let accumulated = runtime
+        .block_on(admin.describe_group_accumulation(request()))
+        .expect("accumulation")
+        .into_inner();
+    assert_eq!(accumulated.status.as_ref().unwrap().code, Code::Ok as i32);
+    let total = accumulated.accumulation.as_ref().expect("total");
+    assert_eq!(total.ready_messages, 2);
+    assert_eq!(total.accumulation, 2);
+    let per_topic = accumulated
+        .topic_accumulation
+        .get("acc-topic")
+        .expect("topic");
+    assert_eq!(per_topic.accumulation, 2);
+
+    // Consume and ack the first message: the committed offset moves to 1.
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect messaging");
+    let receive = ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "acc-group".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "acc-topic".into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 1,
+        invisible_duration: None,
+        auto_renew: false,
+    };
+    let mut stream = runtime
+        .block_on(client.receive_message(receive))
+        .expect("receive")
+        .into_inner();
+    let mut delivered = Vec::new();
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            delivered.push(message);
+        }
+    }
+    assert_eq!(delivered.len(), 1);
+    let system = delivered[0].system_properties.as_ref().unwrap();
+    let ack = runtime
+        .block_on(client.ack_message(AckMessageRequest {
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "acc-group".into(),
+            }),
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "acc-topic".into(),
+            }),
+            entries: vec![AckMessageEntry {
+                message_id: system.message_id.clone(),
+                receipt_handle: system.receipt_handle.clone().unwrap_or_default(),
+            }],
+        }))
+        .expect("ack")
+        .into_inner();
+    assert_eq!(
+        ack.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    let after = runtime
+        .block_on(admin.describe_group_accumulation(request()))
+        .expect("accumulation after ack")
+        .into_inner();
+    assert_eq!(after.accumulation.as_ref().unwrap().accumulation, 1);
+
+    let empty_group = runtime
+        .block_on(
+            admin.describe_group_accumulation(DescribeGroupAccumulationRequest {
+                deployment_name: None,
+                group: None,
+                topics: Vec::new(),
+                lite_topic: None,
+            }),
+        )
+        .expect("empty group")
+        .into_inner();
+    assert_eq!(
+        empty_group.status.as_ref().unwrap().code,
+        Code::BadRequest as i32
+    );
+
+    // No Remoting heartbeats were sent, so the subscription table is empty but
+    // the RPC still succeeds.
+    let subscriptions = runtime
+        .block_on(admin.list_subscription(ListSubscriptionRequest {
+            deployment_name: None,
+            topic: None,
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "acc-group".into(),
+            }),
+        }))
+        .expect("list subscription")
+        .into_inner();
+    assert_eq!(subscriptions.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert!(subscriptions.subscription_info.is_empty());
 
     let _ = child.kill();
     let _ = child.wait();

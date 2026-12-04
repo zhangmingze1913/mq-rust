@@ -954,6 +954,114 @@ impl MqAdmin for MessagingAdminSvc {
             consumers: 0,
         }))
     }
+
+    async fn list_subscription(
+        &self,
+        request: Request<messaging::ListSubscriptionRequest>,
+    ) -> Result<Response<messaging::ListSubscriptionResponse>, Status> {
+        let request = request.into_inner();
+        let topic_filter = request.topic.map(|topic| topic.name).unwrap_or_default();
+        let group_filter = request.group.map(|group| group.name).unwrap_or_default();
+        let subscriptions = self
+            .store
+            .subscriptions()
+            .into_iter()
+            .filter(|(group, topic, _, _)| {
+                (group_filter.is_empty() || *group == group_filter)
+                    && (topic_filter.is_empty() || *topic == topic_filter)
+            })
+            .map(
+                |(group, topic, _, expression)| messaging::SubscriptionInfo {
+                    group: Some(messaging::Resource {
+                        resource_namespace: String::new(),
+                        name: group,
+                    }),
+                    topic: Some(messaging::Resource {
+                        resource_namespace: String::new(),
+                        name: topic,
+                    }),
+                    expression: Some(messaging::FilterExpression {
+                        r#type: messaging::FilterType::Tag as i32,
+                        expression,
+                    }),
+                    online: false,
+                    last_update_timestamp: None,
+                    message_model: messaging::MessageModel::Clustering as i32,
+                    subscription_consistency: true,
+                },
+            )
+            .collect();
+        Ok(Response::new(messaging::ListSubscriptionResponse {
+            status: Some(status_ok()),
+            subscription_info: subscriptions,
+        }))
+    }
+
+    async fn describe_group_accumulation(
+        &self,
+        request: Request<messaging::DescribeGroupAccumulationRequest>,
+    ) -> Result<Response<messaging::DescribeGroupAccumulationResponse>, Status> {
+        let request = request.into_inner();
+        let group = request.group.map(|group| group.name).unwrap_or_default();
+        if group.is_empty() {
+            return Ok(Response::new(
+                messaging::DescribeGroupAccumulationResponse {
+                    status: Some(grpc_status(
+                        messaging::Code::BadRequest,
+                        "group is required",
+                    )),
+                    ..Default::default()
+                },
+            ));
+        }
+        let topics: Vec<String> = if request.topics.is_empty() {
+            self.store.topic_names()
+        } else {
+            request
+                .topics
+                .into_iter()
+                .map(|topic| topic.name)
+                .filter(|name| !name.is_empty())
+                .collect()
+        };
+        let mut total_ready = 0i64;
+        let mut per_topic = std::collections::HashMap::new();
+        for topic in topics {
+            let mut ready = 0i64;
+            for queue_id in 0..self.store.queue_nums().max(1) {
+                let max = self.store.max_offset(&topic, queue_id);
+                let committed = self.store.query_offset(&group, &topic, queue_id);
+                ready += (max - committed).max(0);
+            }
+            total_ready += ready;
+            per_topic.insert(
+                topic,
+                messaging::describe_group_accumulation_response::GroupAccumulation {
+                    inflight_messages: 0,
+                    ready_messages: ready,
+                    accumulation: ready,
+                    deliver_delay_time: None,
+                    last_consume_timestamp: 0,
+                },
+            );
+        }
+        Ok(Response::new(
+            messaging::DescribeGroupAccumulationResponse {
+                status: Some(status_ok()),
+                accumulation: Some(
+                    messaging::describe_group_accumulation_response::GroupAccumulation {
+                        inflight_messages: 0,
+                        ready_messages: total_ready,
+                        accumulation: total_ready,
+                        deliver_delay_time: None,
+                        last_consume_timestamp: 0,
+                    },
+                ),
+                topic_accumulation: per_topic,
+                lite_topic_accumulation: std::collections::HashMap::new(),
+            },
+        ))
+    }
 }
 
 pub struct GrpcTls {

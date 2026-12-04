@@ -3012,6 +3012,18 @@ impl BrokerStore {
         self.persist_admin_meta();
     }
 
+    /// Every (group, topic, sub, expression) subscription record.
+    pub fn subscriptions(&self) -> Vec<(String, String, String, String)> {
+        self.subscriptions
+            .read()
+            .unwrap()
+            .iter()
+            .map(|((group, topic), (sub, expr))| {
+                (group.clone(), topic.clone(), sub.clone(), expr.clone())
+            })
+            .collect()
+    }
+
     pub fn subscriptions_for_group(&self, group: &str) -> Vec<(String, String, String)> {
         self.subscriptions
             .read()
