@@ -37,3 +37,4 @@ path = "src/bin/mq-bench.rs"
 
 [dev-dependencies]
 mq-client = { path = "../mq-client" }
+mq-namesrv = { path = "../mq-namesrv" }
