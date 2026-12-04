@@ -60,6 +60,9 @@ pub struct IndexFile {
     map: MmapMut,
     slot_count: u32,
     index_count: u32,
+    /// Number of non-empty hash slots: RocketMQ's `hashSlotCount` header field
+    /// (the historical mq-rust header stored the slot *capacity* here instead).
+    used_slots: u32,
     entry_capacity: u32,
     begin_timestamp_ms: i64,
     end_timestamp_ms: i64,
@@ -112,17 +115,43 @@ impl IndexFile {
             entries,
         ) = header;
         if slots == 0 {
-            write_header(&mut map, 0, 0, 0, 0, slot_count, 0);
+            write_header(&mut map, 0, 0, 0, 0, 0, 0);
             map.flush()?;
-        } else if slots != slot_count {
-            return Err(MqError::Store(format!(
-                "index slot capacity mismatch: file={slots}, expected={slot_count}"
-            )));
         }
         if entries > index_count {
             return Err(MqError::Store(format!(
                 "index entry count exceeds capacity: {entries} > {index_count}"
             )));
+        }
+        // RocketMQ stores the number of *used* hash slots in the header; older
+        // mq-rust files stored the slot capacity there and kept time diffs in
+        // milliseconds. Detect that layout and migrate it in place.
+        let used_slots = count_used_slots(&map, slot_count);
+        let legacy_ms_layout = slots == slot_count && used_slots != slot_count;
+        if slots > slot_count {
+            return Err(MqError::Store(format!(
+                "index hash-slot count exceeds capacity: {slots} > {slot_count}"
+            )));
+        }
+        if legacy_ms_layout {
+            for position in 0..entries {
+                let entry_pos = (HEADER_LEN
+                    + slot_count as u64 * SLOT_LEN
+                    + position as u64 * ENTRY_LEN) as usize;
+                let diff_pos = entry_pos + 12;
+                let diff_ms = u32::from_be_bytes(map[diff_pos..diff_pos + 4].try_into().unwrap());
+                map[diff_pos..diff_pos + 4].copy_from_slice(&(diff_ms / 1000).to_be_bytes());
+            }
+            write_header(
+                &mut map,
+                begin_timestamp_ms,
+                end_timestamp_ms,
+                begin_phy_offset,
+                end_phy_offset,
+                used_slots,
+                entries,
+            );
+            map.flush()?;
         }
         let slot_end = HEADER_LEN as usize + slot_count as usize * SLOT_LEN as usize;
         #[cfg(unix)]
@@ -145,6 +174,7 @@ impl IndexFile {
             map,
             slot_count,
             index_count: entries,
+            used_slots,
             entry_capacity: index_count,
             begin_timestamp_ms,
             end_timestamp_ms,
@@ -172,6 +202,11 @@ impl IndexFile {
 
     pub fn capacity(&self) -> (u32, u32) {
         (self.slot_count, self.entry_capacity)
+    }
+
+    /// Number of non-empty hash slots (RocketMQ `hashSlotCount`).
+    pub fn used_slots(&self) -> u32 {
+        self.used_slots
     }
 
     pub fn put(&mut self, key: &str, phy_offset: i64, timestamp_ms: i64) -> Result<()> {
@@ -206,12 +241,17 @@ impl IndexFile {
         let position = self.index_count as u64;
         let entry_pos =
             (HEADER_LEN + self.slot_count as u64 * SLOT_LEN + position * ENTRY_LEN) as usize;
-        let diff = (timestamp_ms - self.begin_timestamp_ms).clamp(0, u32::MAX as i64) as u32;
+        // RocketMQ stores `(storeTime - beginTimestamp) / 1000` (seconds).
+        let diff = ((timestamp_ms - self.begin_timestamp_ms).clamp(0, i64::from(u32::MAX) * 1000)
+            / 1000) as u32;
         self.map[entry_pos..entry_pos + 4].copy_from_slice(&(hash as u32).to_be_bytes());
         self.map[entry_pos + 4..entry_pos + 12].copy_from_slice(&phy_offset.to_be_bytes());
         self.map[entry_pos + 12..entry_pos + 16].copy_from_slice(&diff.to_be_bytes());
         self.map[entry_pos + 16..entry_pos + 20].copy_from_slice(&next.to_be_bytes());
         self.map[slot_pos..slot_pos + 4].copy_from_slice(&(self.index_count + 1).to_be_bytes());
+        if next == 0 {
+            self.used_slots += 1;
+        }
         self.index_count += 1;
         self.end_timestamp_ms = self.end_timestamp_ms.max(timestamp_ms);
         self.end_phy_offset = phy_offset;
@@ -227,7 +267,7 @@ impl IndexFile {
             self.end_timestamp_ms,
             begin_phy_offset,
             self.end_phy_offset,
-            self.slot_count,
+            self.used_slots,
             self.index_count,
         );
     }
@@ -255,7 +295,7 @@ impl IndexFile {
             if stored_hash == hash as u32 {
                 out.push(IndexHit {
                     phy_offset,
-                    timestamp_ms: self.begin_timestamp_ms + diff,
+                    timestamp_ms: self.begin_timestamp_ms + diff * 1000,
                 });
             }
             pos = next;
@@ -314,13 +354,25 @@ impl IndexFile {
             i64::from_be_bytes(self.map[entry_pos + 4..entry_pos + 12].try_into().unwrap());
         let diff =
             u32::from_be_bytes(self.map[entry_pos + 12..entry_pos + 16].try_into().unwrap()) as i64;
-        (phy_offset, self.begin_timestamp_ms + diff)
+        (phy_offset, self.begin_timestamp_ms + diff * 1000)
     }
 
     pub fn sync(&mut self) -> Result<()> {
         self.map.flush()?;
         Ok(())
     }
+}
+
+fn count_used_slots(map: &MmapMut, slot_count: u32) -> u32 {
+    let mut used = 0u32;
+    let slot_base = HEADER_LEN as usize;
+    for slot in 0..slot_count as usize {
+        let pos = slot_base + slot * SLOT_LEN as usize;
+        if map[pos..pos + 4] != [0, 0, 0, 0] {
+            used += 1;
+        }
+    }
+    used
 }
 
 fn write_header(
@@ -376,9 +428,12 @@ mod tests {
     #[test]
     fn put_get_survives_reopen_with_collisions() {
         let path = temp_path("reopen");
+        let base = 1_700_000_000_000i64;
         let mut index = IndexFile::open_with_capacity(&path, 4, 64).unwrap();
         for i in 0..20i64 {
-            index.put(&format!("key-{i}"), i * 100, 1_000 + i).unwrap();
+            index
+                .put(&format!("key-{i}"), i * 100, base + i * 1_000)
+                .unwrap();
         }
         assert_eq!(index.len(), 20);
         for i in 0..20i64 {
@@ -391,18 +446,25 @@ mod tests {
         assert_eq!(reopened.len(), 20);
         let hits = reopened.get("key-7", 8).unwrap();
         assert!(hits.iter().any(|hit| hit.phy_offset == 700));
-        assert_eq!(reopened.query_by_time(1_000, 1_005, 100).unwrap().len(), 6);
+        assert_eq!(
+            reopened
+                .query_by_time(base, base + 5_500, 100)
+                .unwrap()
+                .len(),
+            6
+        );
         let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn put_many_reads_back_every_key() {
         let path = temp_path("put-many");
+        let base = 1_700_000_000_000i64;
         let mut index = IndexFile::open_with_capacity(&path, 4, 64).unwrap();
         let entries = vec![
-            ("alpha".to_string(), 100, 1_000),
-            ("beta".to_string(), 200, 1_005),
-            ("gamma".to_string(), 300, 1_010),
+            ("alpha".to_string(), 100, base),
+            ("beta".to_string(), 200, base + 5_000),
+            ("gamma".to_string(), 300, base + 10_000),
         ];
         index.put_many(&entries).unwrap();
         assert_eq!(index.len(), 3);
@@ -410,7 +472,7 @@ mod tests {
             let hits = index.get(key, 8).unwrap();
             assert!(hits.iter().any(|hit| hit.phy_offset == *offset));
         }
-        assert_eq!(index.last_update(), (300, 1_010));
+        assert_eq!(index.last_update(), (300, base + 10_000));
         drop(index);
         let reopened = IndexFile::open_with_capacity(&path, 4, 64).unwrap();
         assert_eq!(reopened.len(), 3);
@@ -428,27 +490,103 @@ mod tests {
     #[test]
     fn time_query_dedups_multiple_keys_for_same_message() {
         let path = temp_path("dedup");
+        let base = 1_700_000_000_000i64;
         let mut index = IndexFile::open_with_capacity(&path, 8, 32).unwrap();
-        index.put("topic#K1", 100, 1_000).unwrap();
-        index.put("topic#K2", 100, 1_000).unwrap();
-        index.put("topic#K3", 200, 1_000).unwrap();
-        assert_eq!(index.query_by_time(1_000, 1_000, 100).unwrap().len(), 2);
+        index.put("topic#K1", 100, base).unwrap();
+        index.put("topic#K2", 100, base).unwrap();
+        index.put("topic#K3", 200, base).unwrap();
+        assert_eq!(index.query_by_time(base, base + 999, 100).unwrap().len(), 2);
         let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn time_query_uses_timestamp_bounds() {
         let path = temp_path("time-bounds");
+        let base = 1_700_000_000_000i64;
         let mut index = IndexFile::open_with_capacity(&path, 8, 32).unwrap();
-        index.put("topic#A", 100, 1_000).unwrap();
-        index.put("topic#B", 200, 2_000).unwrap();
-        index.put("topic#C", 300, 3_000).unwrap();
-        let hits = index.query_by_time(1_500, 2_500, 10).unwrap();
+        index.put("topic#A", 100, base).unwrap();
+        index.put("topic#B", 200, base + 1_000).unwrap();
+        index.put("topic#C", 300, base + 2_000).unwrap();
+        let hits = index.query_by_time(base + 500, base + 1_500, 10).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].phy_offset, 200);
-        assert_eq!(index.query_by_time(2_500, 3_500, 10).unwrap().len(), 1);
-        assert!(index.query_by_time(4_000, 5_000, 10).unwrap().is_empty());
-        assert_eq!(index.last_update(), (300, 3_000));
+        assert_eq!(
+            index
+                .query_by_time(base + 1_500, base + 2_500, 10)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(index
+            .query_by_time(base + 3_000, base + 4_000, 10)
+            .unwrap()
+            .is_empty());
+        assert_eq!(index.last_update(), (300, base + 2_000));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn header_matches_rocketmq_field_semantics() {
+        let path = temp_path("header");
+        let base = 1_700_000_000_000i64;
+        let (slot_count, entry_capacity) = (4u32, 64u32);
+        let mut index = IndexFile::open_with_capacity(&path, slot_count, entry_capacity).unwrap();
+        index.put("a", 10, base).unwrap();
+        index.put("b", 20, base + 3_000).unwrap();
+        index.put("c", 30, base + 7_000).unwrap();
+        let used = index.used_slots();
+        assert!((1..=3).contains(&used));
+        drop(index);
+        let bytes = std::fs::read(&path).unwrap();
+        let header_used = u32::from_be_bytes(bytes[32..36].try_into().unwrap());
+        let header_entries = u32::from_be_bytes(bytes[36..40].try_into().unwrap());
+        assert_eq!(header_used, used, "hashSlotCount holds used slots");
+        assert_ne!(header_used, slot_count, "not the slot capacity");
+        assert_eq!(header_entries, 3, "indexCount counts written entries");
+        let entry0 = HEADER_LEN as usize + slot_count as usize * 4;
+        let diff0 = u32::from_be_bytes(bytes[entry0 + 12..entry0 + 16].try_into().unwrap());
+        let diff1 = u32::from_be_bytes(
+            bytes[entry0 + 20 + 12..entry0 + 20 + 16]
+                .try_into()
+                .unwrap(),
+        );
+        assert_eq!(diff0, 0, "timeDiff is seconds");
+        assert_eq!(diff1, 3, "3s after begin timestamp");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn legacy_millisecond_index_is_migrated_on_open() {
+        let path = temp_path("legacy-ms");
+        let base = 1_700_000_000_000i64;
+        let (slot_count, entry_capacity) = (8u32, 32u32);
+        let mut index = IndexFile::open_with_capacity(&path, slot_count, entry_capacity).unwrap();
+        index.put("x", 1, base).unwrap();
+        index.put("y", 2, base + 4_000).unwrap();
+        index.sync().unwrap();
+        drop(index);
+
+        // Rewrite the file the way the pre-R583 code stored it: capacity in the
+        // hash-slot field and millisecond diffs.
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[32..36].copy_from_slice(&slot_count.to_be_bytes());
+        let entry0 = HEADER_LEN as usize + slot_count as usize * 4;
+        for position in 0..2usize {
+            let diff_pos = entry0 + position * 20 + 12;
+            let secs = u32::from_be_bytes(bytes[diff_pos..diff_pos + 4].try_into().unwrap());
+            bytes[diff_pos..diff_pos + 4].copy_from_slice(&(secs * 1000).to_be_bytes());
+        }
+        std::fs::write(&path, &bytes).unwrap();
+
+        let reopened = IndexFile::open_with_capacity(&path, slot_count, entry_capacity).unwrap();
+        assert_eq!(reopened.len(), 2);
+        let bytes = std::fs::read(&path).unwrap();
+        let diff1 = u32::from_be_bytes(
+            bytes[entry0 + 20 + 12..entry0 + 20 + 16]
+                .try_into()
+                .unwrap(),
+        );
+        assert_eq!(diff1, 4, "millisecond diffs were converted to seconds");
         let _ = std::fs::remove_file(path);
     }
 
