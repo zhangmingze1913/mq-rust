@@ -529,6 +529,21 @@ fn pull_response(
     resp
 }
 
+/// RocketMQ re-delivers `%RETRY%` messages with `delayLevel = 3 +
+/// reconsumeTimes`; `MQ_RETRY_DELAY_MS` overrides the table for tests and
+/// operational tuning.
+fn retry_delay_ms(next_retry: i32) -> i64 {
+    static OVERRIDE: std::sync::OnceLock<Option<i64>> = std::sync::OnceLock::new();
+    if let Some(ms) = *OVERRIDE.get_or_init(|| {
+        std::env::var("MQ_RETRY_DELAY_MS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+    }) {
+        return ms.max(0);
+    }
+    delay_level_ms(3 + next_retry.clamp(0, 15)).unwrap_or(0)
+}
+
 /// RocketMQ answers `FLUSH_DISK_TIMEOUT(10)` when a SYNC-flush append waited
 /// longer than `syncFlushTimeout`; the message may still end up stored.
 fn flush_timeout_exceeded(sync: bool, elapsed_ms: u64, timeout_ms: u64) -> bool {
@@ -1941,7 +1956,11 @@ async fn handle_command(
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(16);
             tracing::info!(group, origin_msg_id, max, "send-back parsed");
-            if let Some(origin) = config.store.find_by_msg_id(origin_msg_id) {
+            let origin = config.store.find_by_msg_id(origin_msg_id).or_else(|| {
+                parse_offset_msg_id(origin_msg_id)
+                    .and_then(|offset| config.store.find_by_physical(offset))
+            });
+            if let Some(origin) = origin {
                 let next_retry = config
                     .store
                     .next_retry_times(origin_msg_id, origin.reconsume_times);
@@ -1969,13 +1988,23 @@ async fn handle_command(
                 retry.store_timestamp = mq_common::now_ms();
                 retry.store_host = [127, 0, 0, 1];
                 retry.store_port = config.store_port;
-                let saved = config.store.append(retry)?;
+                let (queue_offset, delay_ms) = if is_dlq {
+                    let saved = config.store.append(retry)?;
+                    (Some(saved.queue_offset), 0)
+                } else {
+                    // 4.9.8 delays retries through delayLevel = 3 + reconsumeTimes.
+                    let delay_ms = retry_delay_ms(next_retry);
+                    let at = mq_common::now_ms() + delay_ms;
+                    config.store.schedule_delay(retry, at);
+                    (None, delay_ms)
+                };
                 tracing::info!(
                     group,
                     origin_msg_id,
                     retry_topic = %topic,
                     reconsume_times = next_retry,
-                    queue_offset = saved.queue_offset,
+                    ?queue_offset,
+                    delay_ms,
                     dlq = is_dlq,
                     "message sent back"
                 );
@@ -2045,6 +2074,17 @@ fn delay_level_ms(level: i32) -> Option<i64> {
 fn offset_msg_id(port: u16, offset: u64) -> String {
     // 4-byte IPv4 + 4-byte port + 8-byte commitLog offset, hex encoded.
     format!("7F000001{:08X}{:016X}", port, offset)
+}
+
+/// Decode the commitLog offset from a 4.9.8-style msgId so a consumer's
+/// `CONSUMER_SEND_MSG_BACK` (which carries the offset-based id, not `UNIQ_KEY`)
+/// can still find the stored message.
+fn parse_offset_msg_id(msg_id: &str) -> Option<i64> {
+    if msg_id.len() != 32 || !msg_id.starts_with("7F000001") {
+        return None;
+    }
+    let offset = u64::from_str_radix(&msg_id[16..], 16).ok()?;
+    Some(offset as i64)
 }
 
 fn get<'a>(
