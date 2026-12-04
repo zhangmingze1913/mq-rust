@@ -80,12 +80,15 @@ fn call(stream: &mut TcpStream, cmd: RemotingCommand) -> RemotingCommand {
     }
 }
 
-fn register(stream: &mut TcpStream, broker: &str, addr: &str) {
+fn register(stream: &mut TcpStream, broker: &str, addr: &str, topic: &str) {
     let mut cmd = RemotingCommand::request(request_code::REGISTER_BROKER, 1);
     cmd.put_ext("clusterName", "DefaultCluster");
     cmd.put_ext("brokerName", broker);
     cmd.put_ext("brokerId", "0");
     cmd.put_ext("brokerAddr", addr);
+    cmd.body = bytes::Bytes::from(
+        serde_json::json!({ "topicConfigTable": { topic: { "topicName": topic } } }).to_string(),
+    );
     let resp = call(stream, cmd);
     assert_eq!(resp.code, 0, "register {broker}: {:?}", resp.remark);
 }
@@ -99,9 +102,9 @@ fn unregister(stream: &mut TcpStream, broker: &str) {
     assert_eq!(resp.code, 0, "unregister {broker}: {:?}", resp.remark);
 }
 
-fn route_brokers(stream: &mut TcpStream) -> Vec<String> {
+fn route_brokers(stream: &mut TcpStream, topic: &str) -> Vec<String> {
     let mut cmd = RemotingCommand::request(request_code::GET_ROUTEINFO_BY_TOPIC, 3);
-    cmd.put_ext("topic", "orders");
+    cmd.put_ext("topic", topic);
     let resp = call(stream, cmd);
     assert_eq!(resp.code, 0, "route lookup: {:?}", resp.remark);
     let value: serde_json::Value = serde_json::from_slice(&resp.body).expect("route json");
@@ -136,12 +139,14 @@ fn registered_brokers_survive_restart_and_unregister() {
     let mut namesrv = start(&dir, port, &route_file);
     {
         let mut stream = wait_ready(port);
-        register(&mut stream, "broker-a", "127.0.0.1:10911");
-        register(&mut stream, "broker-b", "127.0.0.1:10921");
-        let brokers = route_brokers(&mut stream);
-        assert_eq!(brokers.len(), 2, "expected two brokers, got {brokers:?}");
-        assert!(brokers.contains(&"broker-a".to_string()));
-        assert!(brokers.contains(&"broker-b".to_string()));
+        register(&mut stream, "broker-a", "127.0.0.1:10911", "orders");
+        register(&mut stream, "broker-b", "127.0.0.1:10921", "payments");
+        // Topic-scoped routing: each topic resolves to its owner only.
+        assert_eq!(route_brokers(&mut stream, "orders"), vec!["broker-a"]);
+        assert_eq!(route_brokers(&mut stream, "payments"), vec!["broker-b"]);
+        // An unknown topic (auto-create) sees every broker.
+        let all = route_brokers(&mut stream, "brand-new-topic");
+        assert_eq!(all.len(), 2, "expected two brokers, got {all:?}");
     }
 
     // SIGKILL, then restart on the same route file: the registry is reloaded.
@@ -151,12 +156,14 @@ fn registered_brokers_survive_restart_and_unregister() {
     let mut restarted = start(&dir, port2, &route_file);
     {
         let mut stream = wait_ready(port2);
-        let brokers = route_brokers(&mut stream);
-        assert_eq!(brokers.len(), 2, "routes lost across restart: {brokers:?}");
+        // Both the registration and its topic list survive the restart.
+        assert_eq!(route_brokers(&mut stream, "orders"), vec!["broker-a"]);
+        assert_eq!(route_brokers(&mut stream, "payments"), vec!["broker-b"]);
 
         unregister(&mut stream, "broker-b");
-        let brokers = route_brokers(&mut stream);
-        assert_eq!(brokers, vec!["broker-a".to_string()]);
+        assert_eq!(route_brokers(&mut stream, "orders"), vec!["broker-a"]);
+        let remaining = route_brokers(&mut stream, "brand-new-topic");
+        assert_eq!(remaining, vec!["broker-a"]);
     }
     restarted.child.kill().unwrap();
     let _ = restarted.child.wait();

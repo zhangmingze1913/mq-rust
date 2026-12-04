@@ -79,6 +79,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             broker_name: broker_name.to_string(),
                             broker_id: entry.get("brokerId").and_then(|v| v.as_u64()).unwrap_or(0),
                             addr: addr.to_string(),
+                            topics: entry
+                                .get("topics")
+                                .and_then(|v| v.as_array())
+                                .map(|list| {
+                                    list.iter()
+                                        .filter_map(|topic| topic.as_str().map(str::to_string))
+                                        .collect()
+                                })
+                                .unwrap_or_default(),
                             last_seen_ms: entry
                                 .get("lastSeenMs")
                                 .and_then(|v| v.as_i64())

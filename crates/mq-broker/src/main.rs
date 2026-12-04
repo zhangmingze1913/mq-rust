@@ -494,7 +494,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if args.register_interval_ms > 0 {
         // RocketMQ brokers re-register every 30s; the same request acts as the
         // NameServer heartbeat (there is no separate heartbeat to namesrv).
-        let namesrv = args.namesrv.clone();
+        // `--namesrv` accepts a comma-separated list so one broker can register
+        // with every namesrv in the cluster.
+        let namesrvs: Vec<String> = args
+            .namesrv
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_string)
+            .collect();
         let cluster = args.cluster.clone();
         let broker_name = args.broker_id.clone();
         let advertise = args
@@ -503,19 +511,30 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .unwrap_or_else(|| args.advertise_addr.clone());
         let broker_number = args.broker_number;
         let interval = args.register_interval_ms;
+        let topic_store = Arc::clone(&store);
         tokio::spawn(async move {
             loop {
-                match register_broker(&namesrv, &cluster, &broker_name, broker_number, &advertise)
+                let topics = topic_store.topic_names();
+                for namesrv in &namesrvs {
+                    match register_broker(
+                        namesrv,
+                        &cluster,
+                        &broker_name,
+                        broker_number,
+                        &advertise,
+                        &topics,
+                    )
                     .await
-                {
-                    Ok(0) => {
-                        tracing::debug!(%namesrv, %advertise, "broker registered with namesrv")
-                    }
-                    Ok(code) => {
-                        tracing::warn!(%namesrv, code, "namesrv rejected broker registration")
-                    }
-                    Err(err) => {
-                        tracing::warn!(%namesrv, %err, "namesrv registration failed")
+                    {
+                        Ok(0) => {
+                            tracing::debug!(%namesrv, %advertise, "broker registered with namesrv")
+                        }
+                        Ok(code) => {
+                            tracing::warn!(%namesrv, code, "namesrv rejected broker registration")
+                        }
+                        Err(err) => {
+                            tracing::warn!(%namesrv, %err, "namesrv registration failed")
+                        }
                     }
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(interval)).await;
@@ -980,13 +999,15 @@ fn promote(admin: &str, advertise: &str) {
 ///
 /// RocketMQ brokers call `registerBrokerAll` every 30s; that request doubles as
 /// the namesrv heartbeat, so a broker that stops registering is eventually
-/// pruned from the route table.
+/// pruned from the route table. The body carries the broker's topic list in the
+/// `topicConfigTable` shape so the namesrv can answer topic-scoped routes.
 async fn register_broker(
     namesrv: &str,
     cluster: &str,
     broker_name: &str,
     broker_id: u64,
     addr: &str,
+    topics: &[String],
 ) -> Result<i32, String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut stream = tokio::net::TcpStream::connect(namesrv)
@@ -998,6 +1019,17 @@ async fn register_broker(
     cmd.put_ext("brokerName", broker_name);
     cmd.put_ext("brokerId", broker_id.to_string());
     cmd.put_ext("brokerAddr", addr);
+    if !topics.is_empty() {
+        let table: serde_json::Map<String, serde_json::Value> = topics
+            .iter()
+            .map(|topic| (topic.clone(), serde_json::json!({ "topicName": topic })))
+            .collect();
+        let body = serde_json::json!({
+            "topicConfigTable": table,
+            "filterServerList": [],
+        });
+        cmd.body = bytes::Bytes::from(body.to_string());
+    }
     let bytes = cmd.encode().map_err(|err| err.to_string())?;
     stream
         .write_all(&bytes)

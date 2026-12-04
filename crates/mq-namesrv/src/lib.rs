@@ -24,6 +24,10 @@ pub struct BrokerRoute {
     pub broker_name: String,
     pub broker_id: u64,
     pub addr: String,
+    /// Topics the broker reported in its registration body. Empty means "not
+    /// reported" (older broker / pre-topic registration), which keeps route
+    /// lookups permissive.
+    pub topics: Vec<String>,
     /// Wall-clock milliseconds of the last register/heartbeat.
     pub last_seen_ms: i64,
 }
@@ -85,6 +89,43 @@ impl RouteTable {
         self.brokers.read().unwrap().values().cloned().collect()
     }
 
+    /// Update the topic list a broker reported (called on every registration).
+    pub fn set_topics(
+        &self,
+        cluster: &str,
+        broker_name: &str,
+        broker_id: u64,
+        topics: Vec<String>,
+    ) {
+        let mut brokers = self.brokers.write().unwrap();
+        if let Some(route) = brokers.get_mut(&key(cluster, broker_name, broker_id)) {
+            route.topics = topics;
+            route.last_seen_ms = mq_common::now_ms();
+        }
+    }
+
+    /// Brokers that reported `topic`. Brokers that reported no topics are not
+    /// counted as owners.
+    pub fn brokers_for_topic(&self, topic: &str) -> Vec<BrokerRoute> {
+        self.brokers
+            .read()
+            .unwrap()
+            .values()
+            .filter(|route| route.topics.iter().any(|candidate| candidate == topic))
+            .cloned()
+            .collect()
+    }
+
+    /// True when at least one broker reported a topic list (so filtering is
+    /// meaningful); false for legacy/empty registrations.
+    pub fn has_topic_reports(&self) -> bool {
+        self.brokers
+            .read()
+            .unwrap()
+            .values()
+            .any(|route| !route.topics.is_empty())
+    }
+
     pub fn len(&self) -> usize {
         self.brokers.read().unwrap().len()
     }
@@ -116,8 +157,24 @@ mod tests {
             broker_name: name.into(),
             broker_id: id,
             addr: addr.into(),
+            topics: Vec::new(),
             last_seen_ms: mq_common::now_ms(),
         }
+    }
+
+    #[test]
+    fn topic_ownership_filters_brokers() {
+        let t = RouteTable::default();
+        t.register(route("broker-a", 0, "127.0.0.1:10911")).unwrap();
+        t.register(route("broker-b", 0, "127.0.0.1:10921")).unwrap();
+        assert!(!t.has_topic_reports());
+        t.set_topics("DefaultCluster", "broker-a", 0, vec!["orders".into()]);
+        t.set_topics("DefaultCluster", "broker-b", 0, vec!["payments".into()]);
+        assert!(t.has_topic_reports());
+        let owners = t.brokers_for_topic("orders");
+        assert_eq!(owners.len(), 1);
+        assert_eq!(owners[0].broker_name, "broker-a");
+        assert!(t.brokers_for_topic("missing").is_empty());
     }
 
     #[test]

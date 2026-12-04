@@ -439,6 +439,30 @@ fn to_io(e: mq_common::MqError) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())
 }
 
+/// Topics carried by a `REGISTER_BROKER` body.
+///
+/// RocketMQ sends `RegisterBrokerBody {topicConfigTable, filterServerList}`;
+/// this also accepts a bare string array so tests (and future brokers) can send
+/// the short form.
+fn registration_topics(body: &[u8]) -> Vec<String> {
+    if body.is_empty() {
+        return Vec::new();
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return Vec::new();
+    };
+    if let Some(table) = value.get("topicConfigTable").and_then(|v| v.as_object()) {
+        return table.keys().cloned().collect();
+    }
+    if let Some(list) = value.as_array() {
+        return list
+            .iter()
+            .filter_map(|entry| entry.as_str().map(str::to_string))
+            .collect();
+    }
+    Vec::new()
+}
+
 /// Persist the registry (and the legacy broker_addr/epoch fields the native
 /// admin tooling reads) to `--route-file`, atomically.
 fn persist_routes(state: &NameServerConfig) {
@@ -459,6 +483,7 @@ fn persist_routes(state: &NameServerConfig) {
                 "brokerName": route.broker_name,
                 "brokerId": route.broker_id,
                 "addr": route.addr,
+                "topics": route.topics,
                 "lastSeenMs": route.last_seen_ms,
             })
         })
@@ -484,15 +509,36 @@ fn persist_routes(state: &NameServerConfig) {
 
 /// Build `TopicRouteData` from the live registry, falling back to the static
 /// single-broker route when no broker has registered.
-fn route_for(state: &NameServerConfig) -> TopicRouteData {
-    let groups = state.routes.groups();
-    if groups.is_empty() {
+///
+/// When brokers report topic lists, only owners of `topic` are returned. If no
+/// broker owns it (a topic the client is about to auto-create) the full registry
+/// is returned, matching the permissive `TBW102` behaviour of 4.9.x.
+fn route_for(state: &NameServerConfig, topic: &str) -> TopicRouteData {
+    let routes = state.routes.list();
+    if routes.is_empty() {
         return TopicRouteData::single_broker(
             state.cluster.clone(),
             state.broker_name.clone(),
             state.broker_addr.read().unwrap().clone(),
             state.queues,
         );
+    }
+    let selected: Vec<BrokerRoute> = if state.routes.has_topic_reports() {
+        let owners = state.routes.brokers_for_topic(topic);
+        if owners.is_empty() {
+            routes
+        } else {
+            owners
+        }
+    } else {
+        routes
+    };
+    let mut groups: BTreeMap<(String, String), BTreeMap<u64, String>> = BTreeMap::new();
+    for route in selected {
+        groups
+            .entry((route.cluster, route.broker_name))
+            .or_default()
+            .insert(route.broker_id, route.addr);
     }
     let mut queue_datas = Vec::with_capacity(groups.len());
     let mut broker_datas = Vec::with_capacity(groups.len());
@@ -578,7 +624,7 @@ fn handle_command(
             let topic = ext
                 .and_then(|m| m.get("topic"))
                 .ok_or_else(|| mq_common::MqError::Protocol("missing topic".into()))?;
-            let route = route_for(state);
+            let route = route_for(state, topic);
             state.topics.write().unwrap().insert(topic.to_string());
             tracing::info!(topic, brokers = state.routes.len(), "route lookup");
             resp = resp.with_body(route.to_json()?);
@@ -631,8 +677,15 @@ fn handle_command(
                         broker_name: broker_name.clone(),
                         broker_id,
                         addr: addr.to_string(),
+                        topics: Vec::new(),
                         last_seen_ms: mq_common::now_ms(),
                     })?;
+                    let topics = registration_topics(&cmd.body);
+                    if !topics.is_empty() {
+                        state
+                            .routes
+                            .set_topics(&cluster, &broker_name, broker_id, topics);
+                    }
                     // The static address backs the admin/fence endpoints. Let the
                     // first registered master (or this namesrv's configured
                     // broker) claim it; later masters must not hijack it.
@@ -844,7 +897,7 @@ mod tests {
         let resp = handle_command(cmd, &state).unwrap().unwrap();
         assert_eq!(resp.code, response_code::SUCCESS);
         assert_eq!(state.routes.len(), 1);
-        let route = route_for(&state);
+        let route = route_for(&state, "orders");
         assert_eq!(route.broker_datas.len(), 1);
         assert_eq!(route.broker_datas[0].broker_addrs.len(), 1);
     }
@@ -863,10 +916,35 @@ mod tests {
     #[test]
     fn empty_registry_falls_back_to_static_route() {
         let state = config();
-        let route = route_for(&state);
+        let route = route_for(&state, "orders");
         assert_eq!(route.broker_datas.len(), 1);
         assert_eq!(route.broker_datas[0].broker_name, "broker-a");
         assert_eq!(route.broker_datas[0].broker_addrs["0"], "127.0.0.1:10921");
+    }
+
+    #[test]
+    fn route_filters_by_reported_topics() {
+        let state = config();
+        for (broker, addr, topic) in [
+            ("broker-a", "127.0.0.1:10911", "orders"),
+            ("broker-b", "127.0.0.1:10921", "payments"),
+        ] {
+            let mut cmd = register_cmd(broker, 0, addr);
+            cmd.body = bytes::Bytes::from(
+                serde_json::json!({ "topicConfigTable": { topic: {} } }).to_string(),
+            );
+            handle_command(cmd, &state).unwrap();
+        }
+        let orders = route_for(&state, "orders");
+        assert_eq!(orders.broker_datas.len(), 1);
+        assert_eq!(orders.broker_datas[0].broker_name, "broker-a");
+        let payments = route_for(&state, "payments");
+        assert_eq!(payments.broker_datas.len(), 1);
+        assert_eq!(payments.broker_datas[0].broker_name, "broker-b");
+        // A topic nobody reported yet (auto-create) falls back to the full
+        // registry, matching TBW102 behaviour.
+        let unknown = route_for(&state, "brand-new-topic");
+        assert_eq!(unknown.broker_datas.len(), 2);
     }
 
     #[test]
