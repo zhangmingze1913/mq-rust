@@ -472,6 +472,21 @@ fn release_client_locks(config: &BrokerConfig, client_id: &str) {
     }
 }
 
+/// Turn a failed command into a normal response instead of closing the socket:
+/// 4.9.8 clients only learn about a rejected request from the response, and a
+/// dropped connection makes them wait for their request timeout.
+fn command_error_response(err: mq_common::MqError, opaque: i32) -> RemotingCommand {
+    let code = match &err {
+        mq_common::MqError::Invalid(_) | mq_common::MqError::Protocol(_) => {
+            response_code::MESSAGE_ILLEGAL
+        }
+        mq_common::MqError::NotFound(_) => response_code::QUERY_NOT_FOUND,
+        _ => response_code::SYSTEM_ERROR,
+    };
+    tracing::warn!(opaque, code, error = %err, "command failed, answering with an error");
+    RemotingCommand::response(code, opaque).with_remark(err.to_string())
+}
+
 /// A consumer connection closed without UNREGISTER_CLIENT: drop its entries and
 /// tell the rest of each group that a rebalance is due.
 fn cleanup_consumer_connection(
@@ -538,6 +553,7 @@ where
                 continue;
             }
             let oneway = cmd.is_oneway();
+            let opaque = cmd.opaque;
             if cmd.code == request_code::PULL_MESSAGE {
                 // Long-poll pulls can wait up to 1s. Run them off the
                 // connection loop so SEND/CONSUMER_SEND_MSG_BACK on the same
@@ -545,16 +561,23 @@ where
                 let config = Arc::clone(&config);
                 let tx = tx.clone();
                 tokio::spawn(async move {
-                    if let Ok(Some(mut resp)) = handle_command(cmd, &config, &tx, peer).await {
-                        resp.serialize_type = serialize_type;
-                        let _ = tx.send(resp);
+                    match handle_command(cmd, &config, &tx, peer).await {
+                        Ok(Some(mut resp)) => {
+                            resp.serialize_type = serialize_type;
+                            let _ = tx.send(resp);
+                        }
+                        Ok(None) => {}
+                        Err(err) => {
+                            let _ = tx.send(command_error_response(err, opaque));
+                        }
                     }
                 });
                 continue;
             }
-            let resp = handle_command(cmd, &config, &tx, peer)
-                .await
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+            let resp = match handle_command(cmd, &config, &tx, peer).await {
+                Ok(resp) => resp,
+                Err(err) => Some(command_error_response(err, opaque)),
+            };
             if !oneway {
                 if let Some(mut resp) = resp {
                     resp.serialize_type = serialize_type;

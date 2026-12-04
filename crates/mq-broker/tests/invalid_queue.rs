@@ -140,3 +140,50 @@ fn out_of_range_queue_returns_message_illegal_and_keeps_connection() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn malformed_send_is_answered_and_connection_survives() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-malformed-send-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    // SEND_MESSAGE_V2 expects the short header keys (a/b/e...); long keys are
+    // rejected while parsing, which used to close the connection.
+    let mut malformed = RemotingCommand::request(request_code::SEND_MESSAGE_V2, 7);
+    malformed.put_ext("producerGroup", "invalid-queue-producer");
+    malformed.put_ext("topic", "malformed-topic");
+    malformed.put_ext("queueId", "0");
+    malformed.body = bytes::Bytes::from_static(b"payload");
+    let rejected = call(&mut stream, malformed);
+    assert_eq!(
+        rejected.code,
+        response_code::MESSAGE_ILLEGAL,
+        "malformed request must be answered, got {} ({:?})",
+        rejected.code,
+        rejected.remark
+    );
+
+    let accepted = send(&mut stream, "malformed-topic", 0);
+    assert_eq!(
+        accepted.code,
+        response_code::SUCCESS,
+        "connection unusable after malformed request: {} ({:?})",
+        accepted.code,
+        accepted.remark
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
