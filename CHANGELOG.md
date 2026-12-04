@@ -74,6 +74,7 @@
 - SDK 冒烟入口：`scripts/sdk-smoke.sh [4x|5x|all]` 一条命令构建、起 namesrv/broker、跑官方 4.9.8 SDK（3 发 3 收）并汇总；5.x 通道如实报 fail。
 - **5.x SDK 收发通过**：Telemetry 对客户端 Settings 回声 `Settings` 命令（否则 `settingsInitFuture` 超时导致路由/发送取消）；`ReceiveMessage` 流末尾补 `Status OK` 帧（否则客户端报 `status was not set by server`）。官方 `rocketmq-client-java:5.2.2` 3 发 3 收。
 - **Settings/CRC32 收尾**：按上游 `definition.proto` 补全 `Settings`/`Publishing`/`Subscription`/`RetryPolicy` 等字段；服务端回包改为服务端视图（producer 4 MiB 上限 + 指数退避、consumer 批次/长轮询）；消费消息补 CRC32 `body_digest`。5.x 客户端日志 ERROR=0。
+- 长轮询：gRPC `ReceiveMessage` 在无消息时挂起到 `MQ_GRPC_LONG_POLL_MS`（默认 15s）或新消息到达即返回，避免客户端空转；测试覆盖提前返回与超时。
 
 ### 环境
 
@@ -81,7 +82,7 @@
 
 ### 质量
 
-- Rust 231 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 233 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
