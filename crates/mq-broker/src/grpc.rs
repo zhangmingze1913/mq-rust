@@ -363,6 +363,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::SendMessageRequest>,
     ) -> Result<Response<messaging::SendMessageResponse>, Status> {
+        tracing::debug!("grpc SendMessage");
         if self.auth.is_some() {
             for message in &request.get_ref().messages {
                 let topic = message
@@ -470,6 +471,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::ReceiveMessageRequest>,
     ) -> Result<Response<Self::ReceiveMessageStream>, Status> {
+        tracing::debug!("grpc ReceiveMessage");
         if self.auth.is_some() {
             let topic = request
                 .get_ref()
@@ -567,6 +569,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::AckMessageRequest>,
     ) -> Result<Response<messaging::AckMessageResponse>, Status> {
+        tracing::debug!("grpc AckMessage");
         if self.auth.is_some() {
             let topic = request
                 .get_ref()
@@ -957,6 +960,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::QueryRouteRequest>,
     ) -> Result<Response<messaging::QueryRouteResponse>, Status> {
+        tracing::debug!("grpc QueryRoute");
         let topic = request
             .into_inner()
             .topic
@@ -971,9 +975,26 @@ impl MessagingService for MessagingSvc {
                 message_queues: Vec::new(),
             }));
         }
+        let queues = self.queues_of(&topic);
+        if let Some(queue) = queues.first() {
+            if let Some(broker) = &queue.broker {
+                if let Some(endpoints) = &broker.endpoints {
+                    if let Some(address) = endpoints.addresses.first() {
+                        tracing::debug!(
+                            topic = %topic,
+                            queues = queues.len(),
+                            host = %address.host,
+                            port = address.port,
+                            broker = %broker.name,
+                            "grpc QueryRoute response"
+                        );
+                    }
+                }
+            }
+        }
         Ok(Response::new(messaging::QueryRouteResponse {
             status: Some(status_ok()),
-            message_queues: self.queues_of(&topic),
+            message_queues: queues,
         }))
     }
 
@@ -981,6 +1002,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::QueryAssignmentRequest>,
     ) -> Result<Response<messaging::QueryAssignmentResponse>, Status> {
+        tracing::debug!("grpc QueryAssignment");
         let request = request.into_inner();
         let topic = request.topic.map(|topic| topic.name).unwrap_or_default();
         let group = request.group.map(|group| group.name).unwrap_or_default();
@@ -1010,6 +1032,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::HeartbeatRequest>,
     ) -> Result<Response<messaging::HeartbeatResponse>, Status> {
+        tracing::debug!("grpc Heartbeat");
         // 5.x clients must be able to keep alive even before their group is
         // known; register-on-first-heartbeat semantics come with QueryAssignment.
         let client_id = request
@@ -1113,6 +1136,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<tonic::Streaming<messaging::TelemetryCommand>>,
     ) -> Result<Response<Self::TelemetryStream>, Status> {
+        tracing::debug!("grpc Telemetry");
         // Acknowledge every client command and keep the session open: the 5.x
         // SDK treats a closed telemetry stream as a broken session.
         let mut inbound = request.into_inner();

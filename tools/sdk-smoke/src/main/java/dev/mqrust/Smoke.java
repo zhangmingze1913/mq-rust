@@ -41,30 +41,48 @@ public final class Smoke {
         String group = args.length > 2 ? args[2] : "sdk-smoke-group";
         int count = args.length > 3 ? Integer.parseInt(args[3]) : 3;
 
+        System.out.println("STAGE provider t=" + System.currentTimeMillis());
         ClientServiceProvider provider = ClientServiceProvider.loadService();
         ClientConfiguration configuration = ClientConfiguration.newBuilder()
                 .setEndpoints(endpoints)
                 .setRequestTimeout(Duration.ofSeconds(10))
                 .build();
 
+        System.out.println("STAGE producer-build t=" + System.currentTimeMillis());
         Producer producer = provider.newProducerBuilder()
                 .setClientConfiguration(configuration)
                 .build();
         List<String> sent = new ArrayList<>();
+        System.out.println("STAGE send-loop t=" + System.currentTimeMillis());
+        System.out.println("STAGE send-first t=" + System.currentTimeMillis());
         for (int index = 0; index < count; index++) {
             Message message = provider.newMessageBuilder()
                     .setTopic(topic)
                     .setKeys("sdk-key-" + index)
                     .setBody(("sdk-body-" + index).getBytes(StandardCharsets.UTF_8))
                     .build();
-            SendReceipt receipt = producer.send(message);
+            long started = System.currentTimeMillis();
+            SendReceipt receipt;
+            try {
+                receipt = producer.send(message);
+            } catch (Throwable error) {
+                System.out.println("SEND_FAILED after " + (System.currentTimeMillis() - started) + "ms");
+                Throwable cause = error.getCause();
+                while (cause != null) {
+                    System.out.println("  cause: " + cause.getClass().getName() + ": " + cause.getMessage());
+                    cause = cause.getCause();
+                }
+                throw error;
+            }
             sent.add(receipt.getMessageId().toString());
             System.out.println("SENT " + receipt.getMessageId());
         }
+        System.out.println("STAGE producer-close");
         producer.close();
 
         Map<String, FilterExpression> subscription =
                 Collections.singletonMap(topic, new FilterExpression("*"));
+        System.out.println("STAGE consumer-build");
         SimpleConsumer consumer = provider.newSimpleConsumerBuilder()
                 .setClientConfiguration(configuration)
                 .setConsumerGroup(group)
@@ -72,6 +90,7 @@ public final class Smoke {
                 .setSubscriptionExpressions(subscription)
                 .build();
 
+        System.out.println("STAGE receive-loop");
         List<String> bodies = new ArrayList<>();
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
         while (bodies.size() < count && System.nanoTime() < deadline) {

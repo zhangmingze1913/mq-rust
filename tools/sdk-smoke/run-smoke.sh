@@ -21,7 +21,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
 
 cargo build -q -p mq-broker --bin mq-broker
 
-RUST_LOG=info,h2=debug,tonic=debug "$ROOT/target/debug/mq-broker" \
+RUST_LOG=info,mq_broker=debug,h2=debug "$ROOT/target/debug/mq-broker" \
     --listen "127.0.0.1:${PORT}" \
     --advertise-addr "127.0.0.1:${PORT}" \
     --store-root "$DIR" \
@@ -52,4 +52,4 @@ done
 cd "$ROOT/tools/sdk-smoke"
 mvn -q -DskipTests package dependency:build-classpath -Dmdep.outputFile=target/cp.txt
 CP="target/classes:$(cat target/cp.txt)"
-java -cp "$CP" dev.mqrust.Smoke "127.0.0.1:${GRPC_PORT}" sdk-smoke-topic sdk-smoke-group 3
+timeout 90 java -cp "$CP" dev.mqrust.Smoke "127.0.0.1:${GRPC_PORT}" sdk-smoke-topic sdk-smoke-group 3
