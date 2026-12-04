@@ -454,6 +454,26 @@ where
     }
 }
 
+/// Build a pull response with the four queue-offset ext fields RocketMQ
+/// clients read (`suggestWhichBrokerId`/`nextBeginOffset`/`minOffset`/`maxOffset`).
+fn pull_response(
+    code: i32,
+    opaque: i32,
+    next_begin: i64,
+    min_offset: i64,
+    max_offset: i64,
+) -> RemotingCommand {
+    let mut resp = RemotingCommand::response(code, opaque);
+    PullMessageResponse {
+        suggest_which_broker_id: 0,
+        next_begin_offset: next_begin,
+        min_offset,
+        max_offset,
+    }
+    .apply(&mut resp);
+    resp
+}
+
 async fn handle_command(
     cmd: RemotingCommand,
     config: &BrokerConfig,
@@ -1010,6 +1030,36 @@ async fn handle_command(
         request_code::PULL_MESSAGE => {
             let req = PullMessageRequest::from_ext(ext)?;
             let max = req.max_msg_nums.clamp(1, 1024) as usize;
+            // RocketMQ returns PULL_OFFSET_MOVED when the requested offset fell
+            // out of [minOffset, maxOffset] (retention trimmed it, or the client
+            // is far past the end); the client then resets to the returned
+            // nextBeginOffset. Asking exactly at maxOffset is a normal
+            // PULL_NOT_FOUND, matching PullMessageProcessor.
+            let min_offset = config.store.min_offset(&req.topic, req.queue_id);
+            let max_before = config.store.max_offset(&req.topic, req.queue_id);
+            if req.queue_offset < min_offset || req.queue_offset > max_before {
+                let next_begin = if req.queue_offset < min_offset {
+                    min_offset
+                } else {
+                    max_before
+                };
+                tracing::info!(
+                    topic = %req.topic,
+                    queue = req.queue_id,
+                    request_offset = req.queue_offset,
+                    next_begin,
+                    min_offset,
+                    max_offset = max_before,
+                    "pull offset moved"
+                );
+                return Ok(Some(pull_response(
+                    response_code::PULL_OFFSET_MOVED,
+                    opaque,
+                    next_begin,
+                    min_offset,
+                    max_before,
+                )));
+            }
             let (mut raw, mut next, mut max_offset) =
                 config
                     .store
@@ -1081,14 +1131,8 @@ async fn handle_command(
                     .deliver_messages
                     .fetch_add(msgs.len() as u64, std::sync::atomic::Ordering::Relaxed);
             }
-            let mut resp = RemotingCommand::response(code, opaque);
-            PullMessageResponse {
-                suggest_which_broker_id: 0,
-                next_begin_offset: next + raw_len as i64,
-                min_offset: 0,
-                max_offset,
-            }
-            .apply(&mut resp);
+            let mut resp =
+                pull_response(code, opaque, next + raw_len as i64, min_offset, max_offset);
             let mut body = Vec::new();
             for m in &msgs {
                 body.extend_from_slice(&m.encode());
@@ -1952,6 +1996,29 @@ mod tests {
         assert!(!tag_matches(props, Some("TagB")));
         assert!(!tag_matches("KEYS\u{1}k\u{2}", Some("TagA")));
         assert!(tag_matches("KEYS\u{1}k\u{2}", Some("*")));
+    }
+
+    #[test]
+    fn pull_response_carries_offset_fields() {
+        // A 4.9.8 client resets its offset from nextBeginOffset and uses
+        // minOffset/maxOffset for PULL_OFFSET_MOVED decisions.
+        let cmd = super::pull_response(
+            mq_protocol::response_code::PULL_OFFSET_MOVED,
+            9,
+            100,
+            100,
+            250,
+        );
+        assert_eq!(cmd.code, mq_protocol::response_code::PULL_OFFSET_MOVED);
+        assert_eq!(cmd.ext("nextBeginOffset"), Some("100"));
+        assert_eq!(cmd.ext("minOffset"), Some("100"));
+        assert_eq!(cmd.ext("maxOffset"), Some("250"));
+        assert_eq!(cmd.ext("suggestWhichBrokerId"), Some("0"));
+
+        let not_found =
+            super::pull_response(mq_protocol::response_code::PULL_NOT_FOUND, 9, 250, 100, 250);
+        assert_eq!(not_found.code, mq_protocol::response_code::PULL_NOT_FOUND);
+        assert_eq!(not_found.ext("nextBeginOffset"), Some("250"));
     }
 
     #[test]
