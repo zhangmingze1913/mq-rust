@@ -13,15 +13,16 @@ use mq_broker::grpc::messaging::messaging_service_client::MessagingServiceClient
 use mq_broker::grpc::messaging::{
     receive_message_response::Content, AckMessageEntry, AckMessageRequest, AdminSendMessageRequest,
     ChangeInvisibleDurationRequest, ChangeLogLevelRequest, ClientType, Code,
-    DescribeGroupAccumulationRequest, DescribeTopicStatusRequest, EndTransactionRequest,
-    ForwardMessageToDeadLetterQueueRequest, GetConsumerRunningInfoRequest, GetOffsetRequest,
-    GetProxyRuntimeStatsRequest, GetTopicRouteRequest, HeartbeatRequest,
-    ListConsumerConnectionRequest, ListMessageRequest, ListSubscriptionRequest, Message,
-    MessageQueue, MessageType, NotifyClientTerminationRequest, Permission, PullMessageRequest,
-    QueryAssignmentRequest, QueryOffsetPolicy, QueryOffsetRequest, QueryRouteRequest,
+    DeleteSubscriptionRequest, DescribeGroupAccumulationRequest, DescribeSubscriptionRequest,
+    DescribeTopicStatusRequest, EndTransactionRequest, ForwardMessageToDeadLetterQueueRequest,
+    GetConsumerRunningInfoRequest, GetOffsetRequest, GetProxyRuntimeStatsRequest,
+    GetTopicRouteRequest, HeartbeatRequest, ListConsumerConnectionRequest, ListMessageRequest,
+    ListSubscriptionRequest, Message, MessageQueue, MessageType, NotifyClientTerminationRequest,
+    Permission, PrintThreadStackTraceRequest, PullMessageRequest, QueryAssignmentRequest,
+    QueryOffsetPolicy, QueryOffsetRequest, QueryRouteRequest, QueryTimeSpanRequest,
     ReceiveMessageRequest, ResetGroupOffsetRequest, Resource, SendMessageRequest, Settings,
     SystemProperties, TelemetryCommand, TransactionResolution, TransactionSource,
-    UpdateOffsetRequest,
+    UpdateOffsetRequest, VerifyMessageRequest,
 };
 use mq_client::Consumer;
 
@@ -44,6 +45,35 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     dir
+}
+
+fn seed_remoting_subscription(remoting: u16, group: &str, topic: &str, expression: &str) {
+    use std::io::{Read, Write};
+    let mut stream =
+        std::net::TcpStream::connect(("127.0.0.1", remoting)).expect("connect remoting");
+    let body = serde_json::json!({
+        "clientID": format!("raw-{group}"),
+        "consumerDataSet": [{
+            "groupName": group,
+            "messageModel": "CLUSTERING",
+            "subscriptionDataSet": [{
+                "topic": topic,
+                "subString": expression,
+                "expressionType": "TAG",
+                "classFilterMode": false,
+                "tagsSet": [],
+                "codeSet": [],
+                "subVersion": 1
+            }]
+        }]
+    });
+    let mut command =
+        mq_protocol::RemotingCommand::request(mq_protocol::request_code::HEART_BEAT, 11);
+    command.body = bytes::Bytes::from(serde_json::to_vec(&body).unwrap());
+    stream.write_all(&command.encode().unwrap()).unwrap();
+    let mut buf = [0u8; 4096];
+    let read = stream.read(&mut buf).unwrap();
+    assert!(read > 0, "heartbeat response expected");
 }
 
 fn spawn_broker_retry(dir: &std::path::Path, extra_env: &[(&str, &str)]) -> (Child, u16, u16) {
@@ -1925,6 +1955,215 @@ fn grpc_pull_message_by_offset() {
         }
         _ => panic!("expected a status frame"),
     }
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_admin_subscription_and_time_span() {
+    let dir = temp_dir("grpc-admin-sub");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let address = format!("http://127.0.0.1:{grpc}");
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(address.clone()))
+        .expect("connect messaging");
+    let mut admin = runtime
+        .block_on(AdminClient::connect(address))
+        .expect("connect admin");
+
+    let first_id = runtime
+        .block_on(admin.admin_send_message(AdminSendMessageRequest {
+            deployment_name: None,
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "span-topic".into(),
+            }),
+            tag: Some("tagA".into()),
+            key: None,
+            body: b"span-body".to_vec(),
+            user_properties: std::collections::HashMap::new(),
+            system_properties: None,
+            ext_info: std::collections::HashMap::new(),
+        }))
+        .expect("send one")
+        .into_inner()
+        .message_id;
+    runtime
+        .block_on(admin.admin_send_message(AdminSendMessageRequest {
+            deployment_name: None,
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "span-topic".into(),
+            }),
+            tag: Some("tagB".into()),
+            key: None,
+            body: b"span-body-2".to_vec(),
+            user_properties: std::collections::HashMap::new(),
+            system_properties: None,
+            ext_info: std::collections::HashMap::new(),
+        }))
+        .expect("send two");
+
+    seed_remoting_subscription(remoting, "span-group", "span-topic", "tagA");
+    let mut heartbeat = tonic::Request::new(HeartbeatRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "span-group".into(),
+        }),
+        client_type: ClientType::PushConsumer as i32,
+    });
+    heartbeat
+        .metadata_mut()
+        .insert("x-mq-client-id", "span-client".parse().unwrap());
+    runtime
+        .block_on(client.heartbeat(heartbeat))
+        .expect("heartbeat");
+
+    let described = runtime
+        .block_on(admin.describe_subscription(DescribeSubscriptionRequest {
+            deployment_name: None,
+            topic: None,
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "span-group".into(),
+            }),
+        }))
+        .expect("describe subscription")
+        .into_inner();
+    assert_eq!(described.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert_eq!(described.client_subscription_info.len(), 1);
+    let info = &described.client_subscription_info[0];
+    assert_eq!(info.client_info.as_ref().unwrap().client_id, "span-client");
+    let subscription = info.subscription_info.as_ref().unwrap();
+    assert!(subscription.online);
+    assert_eq!(subscription.expression.as_ref().unwrap().expression, "tagA");
+
+    let span = runtime
+        .block_on(admin.query_time_span(QueryTimeSpanRequest {
+            deployment_name: None,
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "span-group".into(),
+            }),
+            topics: vec![Resource {
+                resource_namespace: String::new(),
+                name: "span-topic".into(),
+            }],
+        }))
+        .expect("time span")
+        .into_inner();
+    assert_eq!(span.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert!(!span.queue_time_span_list.is_empty());
+    let queue_span = &span.queue_time_span_list[0];
+    assert!(queue_span.max_timestamp > 0);
+    assert!(queue_span.delay_time_ms >= 0);
+
+    let trace = runtime
+        .block_on(
+            admin.print_thread_stack_trace(PrintThreadStackTraceRequest {
+                deployment_name: None,
+                client_id: "span-client".into(),
+                group: None,
+            }),
+        )
+        .expect("trace")
+        .into_inner();
+    assert_eq!(trace.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert!(trace.thread_stack_trace.unwrap().contains("span-client"));
+
+    let missing_trace = runtime
+        .block_on(
+            admin.print_thread_stack_trace(PrintThreadStackTraceRequest {
+                deployment_name: None,
+                client_id: "missing-client".into(),
+                group: None,
+            }),
+        )
+        .expect("trace missing")
+        .into_inner();
+    assert_eq!(
+        missing_trace.status.as_ref().unwrap().code,
+        Code::NotFound as i32
+    );
+
+    let verified = runtime
+        .block_on(admin.verify_message(VerifyMessageRequest {
+            deployment_name: None,
+            client_id: "span-client".into(),
+            group: None,
+            topic: None,
+            message_id: first_id.clone(),
+        }))
+        .expect("verify")
+        .into_inner();
+    assert_eq!(verified.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let missing_message = runtime
+        .block_on(admin.verify_message(VerifyMessageRequest {
+            deployment_name: None,
+            client_id: "span-client".into(),
+            group: None,
+            topic: None,
+            message_id: "no-such-message".into(),
+        }))
+        .expect("verify missing")
+        .into_inner();
+    assert_eq!(
+        missing_message.status.as_ref().unwrap().code,
+        Code::NotFound as i32
+    );
+
+    let deleted = runtime
+        .block_on(admin.delete_subscription(DeleteSubscriptionRequest {
+            deployment_name: None,
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "span-topic".into(),
+            }),
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "span-group".into(),
+            }),
+            expression: None,
+        }))
+        .expect("delete")
+        .into_inner();
+    assert_eq!(deleted.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let after = runtime
+        .block_on(admin.describe_subscription(DescribeSubscriptionRequest {
+            deployment_name: None,
+            topic: None,
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "span-group".into(),
+            }),
+        }))
+        .expect("describe after delete")
+        .into_inner();
+    assert!(after.client_subscription_info.is_empty());
+
+    let invalid = runtime
+        .block_on(admin.delete_subscription(DeleteSubscriptionRequest {
+            deployment_name: None,
+            topic: None,
+            group: None,
+            expression: None,
+        }))
+        .expect("delete invalid")
+        .into_inner();
+    assert_eq!(
+        invalid.status.as_ref().unwrap().code,
+        Code::BadRequest as i32
+    );
 
     let _ = child.kill();
     let _ = child.wait();

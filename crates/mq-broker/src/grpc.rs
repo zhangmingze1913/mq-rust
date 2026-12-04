@@ -57,6 +57,15 @@ fn client_ttl_ms() -> i64 {
         .unwrap_or(120_000)
 }
 
+fn filter_type(expression_type: &str) -> i32 {
+    if expression_type.eq_ignore_ascii_case("SQL92") || expression_type.eq_ignore_ascii_case("SQL")
+    {
+        messaging::FilterType::Sql as i32
+    } else {
+        messaging::FilterType::Tag as i32
+    }
+}
+
 fn prune_clients(registry: &ClientRegistry) {
     let ttl = client_ttl_ms();
     let now = mq_common::now_ms();
@@ -1308,7 +1317,7 @@ impl MqAdmin for MessagingAdminSvc {
                 (group_filter.is_empty() || *group == group_filter)
                     && (topic_filter.is_empty() || *topic == topic_filter)
             })
-            .map(|(group, topic, _, expression)| {
+            .map(|(group, topic, sub, expression_type)| {
                 let online = online_groups.contains(&group);
                 messaging::SubscriptionInfo {
                     group: Some(messaging::Resource {
@@ -1320,8 +1329,8 @@ impl MqAdmin for MessagingAdminSvc {
                         name: topic,
                     }),
                     expression: Some(messaging::FilterExpression {
-                        r#type: messaging::FilterType::Tag as i32,
-                        expression,
+                        r#type: filter_type(&expression_type),
+                        expression: sub,
                     }),
                     online,
                     last_update_timestamp: None,
@@ -1550,12 +1559,12 @@ impl MqAdmin for MessagingAdminSvc {
             .collect();
         let subscriptions = group_subscriptions
             .iter()
-            .map(|(topic, _, expression)| {
+            .map(|(topic, sub, expression_type)| {
                 (
                     topic.clone(),
                     messaging::FilterExpression {
-                        r#type: messaging::FilterType::Tag as i32,
-                        expression: expression.clone(),
+                        r#type: filter_type(expression_type),
+                        expression: sub.clone(),
                     },
                 )
             })
@@ -1611,6 +1620,234 @@ impl MqAdmin for MessagingAdminSvc {
                 message_queue_table,
                 consume_status_table,
             }),
+        }))
+    }
+
+    async fn describe_subscription(
+        &self,
+        request: Request<messaging::DescribeSubscriptionRequest>,
+    ) -> Result<Response<messaging::DescribeSubscriptionResponse>, Status> {
+        let request = request.into_inner();
+        let group_filter = request.group.map(|group| group.name).unwrap_or_default();
+        let topic_filter = request.topic.map(|topic| topic.name).unwrap_or_default();
+        if group_filter.is_empty() && topic_filter.is_empty() {
+            return Ok(Response::new(messaging::DescribeSubscriptionResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "group or topic is required",
+                )),
+                client_subscription_info: Vec::new(),
+            }));
+        }
+        prune_clients(&self.clients);
+        let clients = self.clients.lock().unwrap().clone();
+        let mut infos = Vec::new();
+        for (group, topic, sub, expression_type) in self.store.subscriptions() {
+            if (!group_filter.is_empty() && group != group_filter)
+                || (!topic_filter.is_empty() && topic != topic_filter)
+            {
+                continue;
+            }
+            for client in clients.iter().filter(|client| client.group == group) {
+                infos.push(
+                    messaging::describe_subscription_response::ClientSubscriptionInfo {
+                        client_info: Some(messaging::ClientInfo {
+                            client_id: client.client_id.clone(),
+                            version: env!("CARGO_PKG_VERSION").to_string(),
+                            language: "RUST".to_string(),
+                            hostname: String::new(),
+                            egress_ip: client.egress_ip.clone(),
+                            message_model: messaging::MessageModel::Clustering as i32,
+                        }),
+                        subscription_info: Some(messaging::SubscriptionInfo {
+                            group: Some(messaging::Resource {
+                                resource_namespace: String::new(),
+                                name: group.clone(),
+                            }),
+                            topic: Some(messaging::Resource {
+                                resource_namespace: String::new(),
+                                name: topic.clone(),
+                            }),
+                            expression: Some(messaging::FilterExpression {
+                                r#type: filter_type(&expression_type),
+                                expression: sub.clone(),
+                            }),
+                            online: true,
+                            last_update_timestamp: None,
+                            message_model: messaging::MessageModel::Clustering as i32,
+                            subscription_consistency: true,
+                        }),
+                    },
+                );
+            }
+        }
+        Ok(Response::new(messaging::DescribeSubscriptionResponse {
+            status: Some(status_ok()),
+            client_subscription_info: infos,
+        }))
+    }
+
+    async fn delete_subscription(
+        &self,
+        request: Request<messaging::DeleteSubscriptionRequest>,
+    ) -> Result<Response<messaging::DeleteSubscriptionResponse>, Status> {
+        let request = request.into_inner();
+        let group = request.group.map(|group| group.name).unwrap_or_default();
+        let topic = request.topic.map(|topic| topic.name).unwrap_or_default();
+        if group.is_empty() || topic.is_empty() {
+            return Ok(Response::new(messaging::DeleteSubscriptionResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "group and topic are required",
+                )),
+            }));
+        }
+        self.store.remove_subscription(&group, &topic);
+        Ok(Response::new(messaging::DeleteSubscriptionResponse {
+            status: Some(status_ok()),
+        }))
+    }
+
+    async fn query_time_span(
+        &self,
+        request: Request<messaging::QueryTimeSpanRequest>,
+    ) -> Result<Response<messaging::QueryTimeSpanResponse>, Status> {
+        let request = request.into_inner();
+        let group = request.group.map(|group| group.name).unwrap_or_default();
+        if group.is_empty() {
+            return Ok(Response::new(messaging::QueryTimeSpanResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "group is required",
+                )),
+                queue_time_span_list: Vec::new(),
+            }));
+        }
+        let mut topics: Vec<String> = request
+            .topics
+            .into_iter()
+            .map(|topic| topic.name)
+            .filter(|name| !name.is_empty())
+            .collect();
+        if topics.is_empty() {
+            topics = self
+                .store
+                .subscriptions_for_group(&group)
+                .into_iter()
+                .map(|(topic, _, _)| topic)
+                .collect();
+        }
+        let queues = self.store.queue_nums().max(1);
+        let mut list = Vec::new();
+        for topic in topics {
+            for queue_id in 0..queues {
+                let max = self.store.max_offset(&topic, queue_id);
+                let commit = self.store.query_offset(&group, &topic, queue_id).min(max);
+                let (min_timestamp, max_timestamp) = if max > 0 {
+                    let first = self
+                        .store
+                        .read(&topic, queue_id, 0, 1)
+                        .unwrap_or_default()
+                        .0
+                        .first()
+                        .map(|message| message.store_timestamp)
+                        .unwrap_or(0);
+                    let last = self
+                        .store
+                        .read(&topic, queue_id, max - 1, 1)
+                        .unwrap_or_default()
+                        .0
+                        .first()
+                        .map(|message| message.store_timestamp)
+                        .unwrap_or(0);
+                    (first, last)
+                } else {
+                    (0, 0)
+                };
+                let consume_timestamp = if commit < max {
+                    self.store
+                        .read(&topic, queue_id, commit, 1)
+                        .ok()
+                        .and_then(|(messages, _, _)| {
+                            messages.first().map(|message| message.store_timestamp)
+                        })
+                        .unwrap_or(0)
+                } else {
+                    mq_common::now_ms()
+                };
+                list.push(messaging::query_time_span_response::QueueTimeSpan {
+                    message_queue: Some(messaging::MessageQueue {
+                        topic: Some(messaging::Resource {
+                            resource_namespace: String::new(),
+                            name: topic.clone(),
+                        }),
+                        id: queue_id,
+                        ..Default::default()
+                    }),
+                    min_timestamp,
+                    max_timestamp,
+                    consume_timestamp,
+                    delay_time_ms: (max_timestamp - consume_timestamp).max(0),
+                });
+            }
+        }
+        Ok(Response::new(messaging::QueryTimeSpanResponse {
+            status: Some(status_ok()),
+            queue_time_span_list: list,
+        }))
+    }
+
+    async fn print_thread_stack_trace(
+        &self,
+        request: Request<messaging::PrintThreadStackTraceRequest>,
+    ) -> Result<Response<messaging::PrintThreadStackTraceResponse>, Status> {
+        let request = request.into_inner();
+        prune_clients(&self.clients);
+        let client = self
+            .clients
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|client| client.client_id == request.client_id)
+            .cloned();
+        let Some(client) = client else {
+            return Ok(Response::new(messaging::PrintThreadStackTraceResponse {
+                status: Some(grpc_status(
+                    messaging::Code::NotFound,
+                    "client is not connected",
+                )),
+                thread_stack_trace: None,
+            }));
+        };
+        Ok(Response::new(messaging::PrintThreadStackTraceResponse {
+            status: Some(status_ok()),
+            thread_stack_trace: Some(format!(
+                "thread stack traces are not collected by mq-rust; client {} (group {}) is connected",
+                client.client_id, client.group
+            )),
+        }))
+    }
+
+    async fn verify_message(
+        &self,
+        request: Request<messaging::VerifyMessageRequest>,
+    ) -> Result<Response<messaging::VerifyMessageResponse>, Status> {
+        let request = request.into_inner();
+        if request.client_id.is_empty() || request.message_id.is_empty() {
+            return Ok(Response::new(messaging::VerifyMessageResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "client_id and message_id are required",
+                )),
+            }));
+        }
+        if self.store.message_by_id(&request.message_id).is_none() {
+            return Ok(Response::new(messaging::VerifyMessageResponse {
+                status: Some(grpc_status(messaging::Code::NotFound, "message not found")),
+            }));
+        }
+        Ok(Response::new(messaging::VerifyMessageResponse {
+            status: Some(status_ok()),
         }))
     }
 

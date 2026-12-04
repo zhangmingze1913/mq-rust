@@ -443,6 +443,73 @@ message GetConsumerRunningInfoResponse {
   ConsumerRunningInfo consumer_running_info = 2;
 }
 
+message DescribeSubscriptionRequest {
+  optional string deployment_name = 1;
+  optional Resource topic = 2;
+  optional Resource group = 3;
+}
+
+message DescribeSubscriptionResponse {
+  message ClientSubscriptionInfo {
+    ClientInfo client_info = 1;
+    SubscriptionInfo subscription_info = 2;
+  }
+  Status status = 1;
+  repeated ClientSubscriptionInfo client_subscription_info = 2;
+}
+
+message DeleteSubscriptionRequest {
+  optional string deployment_name = 1;
+  Resource topic = 2;
+  Resource group = 3;
+  FilterExpression expression = 4;
+}
+
+message DeleteSubscriptionResponse {
+  Status status = 1;
+}
+
+message QueryTimeSpanRequest {
+  optional string deployment_name = 1;
+  Resource group = 2;
+  repeated Resource topics = 3;
+}
+
+message QueryTimeSpanResponse {
+  message QueueTimeSpan {
+    MessageQueue message_queue = 1;
+    int64 min_timestamp = 2;
+    int64 max_timestamp = 3;
+    int64 consume_timestamp = 4;
+    int64 delay_time_ms = 5;
+  }
+  Status status = 1;
+  repeated QueueTimeSpan queue_time_span_list = 2;
+}
+
+message PrintThreadStackTraceRequest {
+  optional string deployment_name = 1;
+  string client_id = 2;
+  Resource group = 3;
+}
+
+message PrintThreadStackTraceResponse {
+  Status status = 1;
+  optional string thread_stack_trace = 2;
+}
+
+message VerifyMessageRequest {
+  optional string deployment_name = 1;
+  string client_id = 2;
+  Resource group = 3;
+  Resource topic = 4;
+  string message_id = 5;
+}
+
+message VerifyMessageResponse {
+  Status status = 1;
+}
+
 message ChangeLogLevelRequest {
   enum Level {
     TRACE = 0;
@@ -537,6 +604,11 @@ service Admin {
   rpc ChangeLogLevel(ChangeLogLevelRequest) returns (ChangeLogLevelResponse) {}
   rpc ListConsumerConnection(ListConsumerConnectionRequest) returns (ListConsumerConnectionResponse) {}
   rpc GetConsumerRunningInfo(GetConsumerRunningInfoRequest) returns (GetConsumerRunningInfoResponse) {}
+  rpc DescribeSubscription(DescribeSubscriptionRequest) returns (DescribeSubscriptionResponse) {}
+  rpc DeleteSubscription(DeleteSubscriptionRequest) returns (DeleteSubscriptionResponse) {}
+  rpc QueryTimeSpan(QueryTimeSpanRequest) returns (QueryTimeSpanResponse) {}
+  rpc PrintThreadStackTrace(PrintThreadStackTraceRequest) returns (PrintThreadStackTraceResponse) {}
+  rpc VerifyMessage(VerifyMessageRequest) returns (VerifyMessageResponse) {}
   rpc ResetGroupOffset(ResetGroupOffsetRequest) returns (ResetGroupOffsetResponse) {}
 }
 

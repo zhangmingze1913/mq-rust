@@ -2473,6 +2473,15 @@ impl BrokerStore {
             .cloned()
     }
 
+    /// Remove the subscription of `group` on `topic`; returns the removed
+    /// filter expression when one existed.
+    pub fn remove_subscription(&self, group: &str, topic: &str) -> Option<(String, String)> {
+        self.subscriptions
+            .write()
+            .unwrap()
+            .remove(&(group.to_string(), topic.to_string()))
+    }
+
     pub fn register_consumer_model(&self, group: &str, model: &str) {
         if !group.is_empty() && !model.is_empty() {
             self.consumer_models
