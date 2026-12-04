@@ -121,6 +121,40 @@ fn long_poll_max_ms() -> u64 {
     })
 }
 
+/// 4.9.8 `slaveReadEnable`: when enabled, a master may answer a pull with the
+/// broker id a client should read from instead (normally a slave).
+static SLAVE_READ_ENABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+fn slave_read_enable() -> bool {
+    *SLAVE_READ_ENABLE.get_or_init(|| {
+        std::env::var("MQ_SLAVE_READ_ENABLE")
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+    })
+}
+
+/// `SubscriptionGroupConfig.whichBrokerWhenConsumeSlowly` (4.9.8 default 1).
+static WHICH_BROKER_WHEN_CONSUME_SLOWLY: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+
+fn which_broker_when_consume_slowly() -> i64 {
+    *WHICH_BROKER_WHEN_CONSUME_SLOWLY.get_or_init(|| {
+        std::env::var("MQ_WHICH_BROKER_WHEN_CONSUME_SLOWLY")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(1)
+    })
+}
+
+/// `suggestWhichBrokerId` for a pull: redirect to the slow-consumer broker while
+/// there is a backlog, otherwise stay on this broker (master id 0).
+fn pull_suggest_broker_id(next_begin: i64, max_offset: i64) -> i64 {
+    if slave_read_enable() && max_offset > next_begin {
+        which_broker_when_consume_slowly()
+    } else {
+        0
+    }
+}
+
 /// Clamp the client's requested suspension to `[1, max]` milliseconds.
 fn poll_wait_ms(requested: i64, max: u64) -> u64 {
     let max = max.min(i64::MAX as u64).max(1) as i64;
@@ -495,10 +529,11 @@ fn pull_response(
     next_begin: i64,
     min_offset: i64,
     max_offset: i64,
+    suggest_which_broker_id: i64,
 ) -> RemotingCommand {
     let mut resp = RemotingCommand::response(code, opaque);
     PullMessageResponse {
-        suggest_which_broker_id: 0,
+        suggest_which_broker_id,
         next_begin_offset: next_begin,
         min_offset,
         max_offset,
@@ -1114,6 +1149,7 @@ async fn handle_command(
                     next_begin,
                     min_offset,
                     max_before,
+                    0,
                 )));
             }
             let (mut raw, mut next, mut max_offset) =
@@ -1183,8 +1219,9 @@ async fn handle_command(
                     .deliver_messages
                     .fetch_add(msgs.len() as u64, std::sync::atomic::Ordering::Relaxed);
             }
-            let mut resp =
-                pull_response(code, opaque, next + raw_len as i64, min_offset, max_offset);
+            let next_begin = next + raw_len as i64;
+            let suggest = pull_suggest_broker_id(next_begin, max_offset);
+            let mut resp = pull_response(code, opaque, next_begin, min_offset, max_offset, suggest);
             let mut body = Vec::new();
             for m in &msgs {
                 body.extend_from_slice(&m.encode());
@@ -2060,6 +2097,7 @@ mod tests {
             100,
             100,
             250,
+            0,
         );
         assert_eq!(cmd.code, mq_protocol::response_code::PULL_OFFSET_MOVED);
         assert_eq!(cmd.ext("nextBeginOffset"), Some("100"));
@@ -2067,8 +2105,14 @@ mod tests {
         assert_eq!(cmd.ext("maxOffset"), Some("250"));
         assert_eq!(cmd.ext("suggestWhichBrokerId"), Some("0"));
 
-        let not_found =
-            super::pull_response(mq_protocol::response_code::PULL_NOT_FOUND, 9, 250, 100, 250);
+        let not_found = super::pull_response(
+            mq_protocol::response_code::PULL_NOT_FOUND,
+            9,
+            250,
+            100,
+            250,
+            0,
+        );
         assert_eq!(not_found.code, mq_protocol::response_code::PULL_NOT_FOUND);
         assert_eq!(not_found.ext("nextBeginOffset"), Some("250"));
     }
