@@ -4,6 +4,10 @@
 # The 5.0.x Java client always builds a TLS gRPC channel (InsecureTrustManager),
 # so the broker must serve gRPC with TLS; a throwaway self-signed cert is enough.
 #
+# Runs two clients:
+#   dev.mqrust.Smoke      producer + SimpleConsumer
+#   dev.mqrust.PushSmoke  producer + PushConsumer
+#
 # Requires: JDK 17+, Maven, openssl, cargo. Maven Central on first run.
 # Usage: tools/sdk-smoke/run-smoke.sh [port]
 set -euo pipefail
@@ -53,3 +57,4 @@ cd "$ROOT/tools/sdk-smoke"
 mvn -q -DskipTests package dependency:build-classpath -Dmdep.outputFile=target/cp.txt
 CP="target/classes:$(cat target/cp.txt)"
 timeout 90 java -cp "$CP" dev.mqrust.Smoke "127.0.0.1:${GRPC_PORT}" sdk-smoke-topic sdk-smoke-group 3
+timeout 90 java -cp "$CP" dev.mqrust.PushSmoke "127.0.0.1:${GRPC_PORT}" push-smoke-topic push-smoke-group 3

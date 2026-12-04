@@ -698,6 +698,54 @@ fn grpc_telemetry_and_client_termination() {
         other => panic!("expected echoed settings, got {other:?}"),
     }
 
+    let consumer_settings = TelemetryCommand {
+        status: None,
+        command: Some(
+            mq_broker::grpc::messaging::telemetry_command::Command::Settings(
+                mq_broker::grpc::messaging::Settings {
+                    client_type: Some(ClientType::SimpleConsumer as i32),
+                    pub_sub: Some(mq_broker::grpc::messaging::settings::PubSub::Subscription(
+                        mq_broker::grpc::messaging::Subscription {
+                            group: Some(Resource {
+                                resource_namespace: String::new(),
+                                name: "telemetry-consumer-group".into(),
+                            }),
+                            ..Default::default()
+                        },
+                    )),
+                    ..Default::default()
+                },
+            ),
+        ),
+    };
+    let mut consumer_stream = runtime
+        .block_on(client.telemetry(tokio_stream::iter(vec![consumer_settings])))
+        .expect("consumer telemetry")
+        .into_inner();
+    let frame = runtime
+        .block_on(consumer_stream.message())
+        .expect("consumer telemetry stream")
+        .expect("frame");
+    assert_eq!(frame.status.as_ref().unwrap().code, Code::Ok as i32);
+    let Some(mq_broker::grpc::messaging::settings::PubSub::Subscription(subscription)) =
+        frame.command.and_then(|command| match command {
+            mq_broker::grpc::messaging::telemetry_command::Command::Settings(settings) => {
+                settings.pub_sub
+            }
+        })
+    else {
+        panic!("expected subscription settings for a consumer");
+    };
+    assert_eq!(subscription.receive_batch_size, Some(32));
+    assert!(
+        subscription
+            .long_polling_timeout
+            .as_ref()
+            .map(|duration| duration.seconds >= 1)
+            .unwrap_or(false),
+        "consumer settings must advertise a long-polling window"
+    );
+
     let mut stream = runtime
         .block_on(client.telemetry(tokio_stream::iter(vec![settings(
             ClientType::Unspecified as i32,

@@ -73,6 +73,12 @@ fn start(
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
+            // A concurrent test may have taken the same ephemeral port; the
+            // child then exits with AddrInUse, so retry instead of talking to
+            // somebody else's broker.
+            if broker.child.try_wait().ok().flatten().is_some() {
+                break;
+            }
             if TcpStream::connect(("127.0.0.1", port)).is_ok() {
                 return (broker, port);
             }

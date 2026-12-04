@@ -310,8 +310,10 @@ fn server_settings(client: &messaging::Settings) -> messaging::Settings {
                     subscriptions: Vec::new(),
                     fifo: Some(false),
                     receive_batch_size: Some(32),
+                    // Advertise exactly the window this broker holds receives
+                    // for, so the client's gRPC deadline matches the broker.
                     long_polling_timeout: Some(prost_types::Duration {
-                        seconds: 15,
+                        seconds: (grpc_long_poll_ms() / 1000).max(1) as i64,
                         nanos: 0,
                     }),
                     lite_subscription_quota: None,
