@@ -27,6 +27,7 @@
 - IndexFile header 语义对齐 RocketMQ：`hashSlotCount` 记已用槽数（原为槽容量）、条目 `timeDiff` 改为秒（原为毫秒）；打开旧文件时自动迁移（毫秒→秒、容量→已用槽）。
 - RocketMQ 格式下 IndexFile 落到 `index/00000000000000000000` 并自动迁移旧 `indexfile`；CommitLog 每次写入后在已写区末尾写 `BLANK_MAGIC`。元数据 msgId 索引日志迁到 `index_log`（避免与 IndexFile 目录同名导致 mmap SIGBUS）。
 - HA 持久性：Raft 磁盘日志写入后 `sync_data`（压缩/truncate/purge 用 `sync_all` + 父目录 fsync），TC 日志 `persist` 改为临时文件 `sync_all` 后 rename；`IOFlushed` 语义由页缓存升级为落盘。`MQ_RAFT_FSYNC=0` 可关闭（仅实验）。
+- 快照追赶：`full_snapshot` 改为真实传输（`RpcRequest::Snapshot` 携带 vote/meta/data，服务端 `install_full_snapshot`）；Raft/TC 状态机安装后更新 `current`；TC 网络不再 `unimplemented!()`（release `panic=abort` 会杀进程）。新增 `purge_log_upto` 运维入口。
 
 ### 环境
 
@@ -34,7 +35,7 @@
 
 ### 质量
 
-- Rust 173 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1）；fmt/clippy/test 全绿。
+- Rust 174 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
