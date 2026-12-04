@@ -92,6 +92,8 @@ pub struct MessagingSvc {
     invisible: Arc<std::sync::Mutex<Vec<InvisibleEntry>>>,
     /// gRPC clients observed through Heartbeat.
     clients: ClientRegistry,
+    /// Present when `MQ_GRPC_ACL_FILE` is configured.
+    auth: Option<Arc<crate::grpc_auth::GrpcAuth>>,
 }
 
 fn duration_ms(value: &Option<prost_types::Duration>, default: u64) -> u64 {
@@ -302,6 +304,27 @@ fn status_pull_frame(
     }
 }
 
+impl MessagingSvc {
+    #[allow(clippy::result_large_err)]
+    fn authorize<T>(&self, request: &Request<T>, topic: &str, action: &str) -> Result<(), Status> {
+        let Some(auth) = &self.auth else {
+            return Ok(());
+        };
+        let Some(access_key) = request.extensions().get::<crate::grpc_auth::AccessKey>() else {
+            return Err(Status::unauthenticated(
+                "x-mq-authorization metadata is missing",
+            ));
+        };
+        if auth.allows(&access_key.0, topic, action) {
+            Ok(())
+        } else {
+            Err(Status::permission_denied(format!(
+                "access key is not allowed to {action} topic {topic}"
+            )))
+        }
+    }
+}
+
 #[tonic::async_trait]
 impl MessagingService for MessagingSvc {
     type ReceiveMessageStream =
@@ -315,6 +338,18 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::SendMessageRequest>,
     ) -> Result<Response<messaging::SendMessageResponse>, Status> {
+        if self.auth.is_some() {
+            for message in &request.get_ref().messages {
+                let topic = message
+                    .topic
+                    .as_ref()
+                    .map(|topic| topic.name.as_str())
+                    .unwrap_or_default();
+                if !topic.is_empty() {
+                    self.authorize(&request, topic, "WRITE")?;
+                }
+            }
+        }
         let messages = request.into_inner().messages;
         let mut entries = Vec::with_capacity(messages.len());
         for message in messages {
@@ -410,6 +445,18 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::ReceiveMessageRequest>,
     ) -> Result<Response<Self::ReceiveMessageStream>, Status> {
+        if self.auth.is_some() {
+            let topic = request
+                .get_ref()
+                .message_queue
+                .as_ref()
+                .and_then(|queue| queue.topic.as_ref())
+                .map(|topic| topic.name.as_str())
+                .unwrap_or_default();
+            if !topic.is_empty() {
+                self.authorize(&request, topic, "READ")?;
+            }
+        }
         let request = request.into_inner();
         let group = request
             .group
@@ -486,6 +533,17 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::AckMessageRequest>,
     ) -> Result<Response<messaging::AckMessageResponse>, Status> {
+        if self.auth.is_some() {
+            let topic = request
+                .get_ref()
+                .topic
+                .as_ref()
+                .map(|topic| topic.name.as_str())
+                .unwrap_or_default();
+            if !topic.is_empty() {
+                self.authorize(&request, topic, "READ")?;
+            }
+        }
         let request = request.into_inner();
         let mut entries = Vec::with_capacity(request.entries.len());
         for entry in request.entries {
@@ -720,6 +778,18 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::PullMessageRequest>,
     ) -> Result<Response<Self::PullMessageStream>, Status> {
+        if self.auth.is_some() {
+            let topic = request
+                .get_ref()
+                .message_queue
+                .as_ref()
+                .and_then(|queue| queue.topic.as_ref())
+                .map(|topic| topic.name.as_str())
+                .unwrap_or_default();
+            if !topic.is_empty() {
+                self.authorize(&request, topic, "READ")?;
+            }
+        }
         let request = request.into_inner();
         let group = request.group.map(|group| group.name).unwrap_or_default();
         let Some(queue) = request.message_queue else {
@@ -2023,6 +2093,7 @@ pub async fn serve(
         advertise,
         invisible: Arc::new(std::sync::Mutex::new(Vec::new())),
         clients,
+        auth: auth.clone(),
     };
     let Some(tls) = tls else {
         let interceptor = crate::grpc_auth::interceptor(auth);

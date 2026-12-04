@@ -18,6 +18,11 @@ use tonic::Status;
 use crate::acl::AclPolicy;
 use crate::hmac::{base64, hmac_sha1};
 
+/// Access key verified by the interceptor, carried in request extensions so
+/// handlers can apply topic/group permissions.
+#[derive(Clone, Debug)]
+pub struct AccessKey(pub String);
+
 #[derive(Debug)]
 pub struct GrpcAuth {
     policy: AclPolicy,
@@ -84,13 +89,15 @@ impl GrpcAuth {
         Ok(access_key)
     }
 
-    /// Validate a request's metadata; used by the tower layer.
-    #[allow(clippy::result_large_err)]
-    pub fn check_headers(&self, headers: &tonic::codegen::http::HeaderMap) -> Result<(), Status> {
-        let header = headers
-            .get("x-mq-authorization")
-            .and_then(|value| value.to_str().ok());
-        self.verify(header).map(|_| ())
+    /// Topic-scoped authorization for an authenticated access key.
+    pub fn allows(&self, access_key: &str, topic: &str, action: &str) -> bool {
+        self.policy.allows(access_key, topic, action, "")
+    }
+
+    /// Group-scoped authorization for an authenticated access key.
+    pub fn allows_group(&self, access_key: &str, topic: &str, group: &str, action: &str) -> bool {
+        self.policy
+            .allows_group(access_key, topic, group, action, "")
     }
 }
 
@@ -130,13 +137,14 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
 pub fn interceptor(
     auth: Option<Arc<GrpcAuth>>,
 ) -> impl FnMut(tonic::Request<()>) -> Result<tonic::Request<()>, Status> + Clone {
-    move |request: tonic::Request<()>| {
+    move |mut request: tonic::Request<()>| {
         if let Some(auth) = &auth {
             let header = request
                 .metadata()
                 .get("x-mq-authorization")
                 .and_then(|value| value.to_str().ok());
-            auth.verify(header)?;
+            let access_key = auth.verify(header)?;
+            request.extensions_mut().insert(AccessKey(access_key));
         }
         Ok(request)
     }

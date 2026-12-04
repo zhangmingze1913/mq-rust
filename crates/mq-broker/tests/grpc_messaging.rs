@@ -2456,3 +2456,127 @@ fn grpc_authentication_required() {
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn grpc_topic_authorization() {
+    let dir = temp_dir("grpc-authz");
+    std::fs::create_dir_all(&dir).unwrap();
+    let acl_path = dir.join("acl.json");
+    std::fs::write(
+        &acl_path,
+        r#"{"accounts":[
+            {"accessKey":"writer","secretKey":"writer-secret","permissions":[{"topic":"write-topic","perm":"WRITE"}]},
+            {"accessKey":"reader","secretKey":"reader-secret","permissions":[{"topic":"write-topic","perm":"READ"}]}
+        ]}"#,
+    )
+    .unwrap();
+    let acl = acl_path.to_str().unwrap().to_string();
+    let (mut child, _remoting, grpc) =
+        spawn_broker_retry(&dir, &[("MQ_GRPC_ACL_FILE", acl.as_str())]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect messaging");
+
+    let message = || SendMessageRequest {
+        messages: vec![Message {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "write-topic".into(),
+            }),
+            body: b"authz-body".to_vec(),
+            system_properties: Some(SystemProperties {
+                message_id: "authz-msg".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }],
+    };
+    let pull = || PullMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "authz-group".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "write-topic".into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        offset: 0,
+        batch_size: 8,
+        filter_expression: None,
+        long_polling_timeout: None,
+    };
+    fn signed<T>(header: String, request: &mut tonic::Request<T>) {
+        request.metadata_mut().insert(
+            "x-mq-authorization",
+            header.parse().expect("metadata value"),
+        );
+    }
+
+    let mut writer_send = tonic::Request::new(message());
+    signed(
+        auth_header("writer", "writer-secret", "c1"),
+        &mut writer_send,
+    );
+    let sent = runtime
+        .block_on(client.send_message(writer_send))
+        .expect("writer can send")
+        .into_inner();
+    assert_eq!(
+        sent.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    let mut reader_send = tonic::Request::new(message());
+    signed(
+        auth_header("reader", "reader-secret", "c2"),
+        &mut reader_send,
+    );
+    let denied = runtime
+        .block_on(client.send_message(reader_send))
+        .expect_err("reader must not send");
+    assert_eq!(denied.code(), tonic::Code::PermissionDenied);
+
+    let mut reader_pull = tonic::Request::new(pull());
+    signed(
+        auth_header("reader", "reader-secret", "c3"),
+        &mut reader_pull,
+    );
+    let mut stream = runtime
+        .block_on(client.pull_message(reader_pull))
+        .expect("reader can pull")
+        .into_inner();
+    let mut delivered = 0;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(mq_broker::grpc::messaging::pull_message_response::Content::Message(_)) =
+            frame.content
+        {
+            delivered += 1;
+        }
+    }
+    assert_eq!(delivered, 1);
+
+    let mut writer_pull = tonic::Request::new(pull());
+    signed(
+        auth_header("writer", "writer-secret", "c4"),
+        &mut writer_pull,
+    );
+    let denied = runtime
+        .block_on(client.pull_message(writer_pull))
+        .expect_err("writer must not pull");
+    assert_eq!(denied.code(), tonic::Code::PermissionDenied);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
