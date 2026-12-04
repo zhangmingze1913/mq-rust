@@ -38,6 +38,7 @@
 - 5.x gRPC 会话与退出：`Telemetry`（双向流首个 `Settings` 确认、校验 client_type）与 `NotifyClientTermination`（可选 group，返回 OK）。
 - 5.x gRPC 事务消息：`SendMessage` 在 `message_type=TRANSACTION` 时走 `store.prepare_half` 半消息；新增 `EndTransaction`（COMMIT 落真实 topic、ROLLBACK 丢弃、未知事务返回 NOT_FOUND）。
 - 5.x gRPC Admin：新增上游 `apache.rocketmq.v2.Admin` 服务，实现 `AdminSendMessage`/`DescribeTopicStatus`/`GetTopicRoute`/`GetProxyRuntimeStats`（字段号对齐上游，与内部 admin、MessagingService 同端口）。
+- 5.x gRPC Admin 扩展：按上游 main 修正 Admin 消息字段号（新增 `deployment_name`/`ext_info`，`NetworkType` 调整）；新增 `ListSubscription`（订阅表查询）与 `DescribeGroupAccumulation`（按 topic/队列计算 lag）。
 
 ### 环境
 
@@ -45,7 +46,7 @@
 
 ### 质量
 
-- Rust 191 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 192 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
