@@ -133,6 +133,18 @@ fn slave_read_enable() -> bool {
     })
 }
 
+/// 4.9.8 `brokerRole=SLAVE`: slaves reject writes and (unless
+/// `slaveReadEnable`) every pull answers PULL_RETRY_IMMEDIATELY.
+static BROKER_IS_SLAVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+fn broker_is_slave() -> bool {
+    *BROKER_IS_SLAVE.get_or_init(|| {
+        std::env::var("MQ_BROKER_ROLE")
+            .map(|value| value.eq_ignore_ascii_case("slave"))
+            .unwrap_or(false)
+    })
+}
+
 /// `SubscriptionGroupConfig.whichBrokerWhenConsumeSlowly` (4.9.8 default 1).
 static WHICH_BROKER_WHEN_CONSUME_SLOWLY: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
 
@@ -567,6 +579,20 @@ async fn handle_command(
         return Ok(Some(
             RemotingCommand::response(response_code::NO_PERMISSION, opaque)
                 .with_remark("read-only: namesrv route points to another broker"),
+        ));
+    }
+    if broker_is_slave()
+        && matches!(
+            cmd.code,
+            request_code::SEND_MESSAGE
+                | request_code::SEND_MESSAGE_V2
+                | request_code::SEND_BATCH_MESSAGE
+                | request_code::END_TRANSACTION
+        )
+    {
+        return Ok(Some(
+            RemotingCommand::response(response_code::SLAVE_NOT_AVAILABLE, opaque)
+                .with_remark("slave is read-only"),
         ));
     }
     let ext = cmd.ext_fields.as_ref();
@@ -1120,6 +1146,19 @@ async fn handle_command(
         }
         request_code::PULL_MESSAGE => {
             let req = PullMessageRequest::from_ext(ext)?;
+            if broker_is_slave() && !slave_read_enable() {
+                let min_offset = config.store.min_offset(&req.topic, req.queue_id);
+                let max_offset = config.store.max_offset(&req.topic, req.queue_id);
+                let next_begin = req.queue_offset.clamp(min_offset, max_offset);
+                return Ok(Some(pull_response(
+                    response_code::PULL_RETRY_IMMEDIATELY,
+                    opaque,
+                    next_begin,
+                    min_offset,
+                    max_offset,
+                    0,
+                )));
+            }
             let max = req.max_msg_nums.clamp(1, 1024) as usize;
             // RocketMQ returns PULL_OFFSET_MOVED when the requested offset fell
             // out of [minOffset, maxOffset] (retention trimmed it, or the client
