@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/check-docs.ps1 -SkipDist   # no dist/ yet (fresh clone / no Windows toolchain)
 param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
-    [int]$ExpectedTests = 190,
+    [int]$ExpectedTests = 191,
     [switch]$SkipDist
 )
 
@@ -36,7 +36,7 @@ foreach ($pair in @(
     }
 }
 
-$latestRound = "R599"
+$latestRound = "R600"
 foreach ($pair in @(@("README", $readme), @("20", $doc20))) {
     if ($pair[1] -notmatch $latestRound) {
         $errors.Add("$($pair[0]) does not mention $latestRound")
