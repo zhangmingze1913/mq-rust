@@ -71,6 +71,7 @@
 - 4.9.8 SDK 冒烟：`tools/sdk-smoke-4x` 用官方 `rocketmq-client:4.9.8` 发 3 收 3 通过；修复 namesrv 路由队列数与 broker 实际不一致（注册携带 `defaultTopicQueueNums`/每主题 `writeQueueNums`，namesrv 按主题→broker 默认→全局兜底）。
 - 非法 queueId：`SEND_MESSAGE`/`SEND_MESSAGE_V2` 越界时返回 `MESSAGE_ILLEGAL` 响应（remark 带 topic/queues）并保持连接，不再让 4.9.8 客户端等到 send 超时。
 - 命令错误响应：`handle_command` 的 `Invalid`/`Protocol` → `MESSAGE_ILLEGAL`，`NotFound` → `QUERY_NOT_FOUND`，其余 → `SYSTEM_ERROR`，普通路径与长轮询 PULL 异步路径都回响应而非断连。
+- SDK 冒烟入口：`scripts/sdk-smoke.sh [4x|5x|all]` 一条命令构建、起 namesrv/broker、跑官方 4.9.8 SDK（3 发 3 收）并汇总；5.x 通道如实报 fail。
 
 ### 环境
 
