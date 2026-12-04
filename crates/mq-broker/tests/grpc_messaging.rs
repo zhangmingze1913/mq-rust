@@ -80,26 +80,21 @@ fn spawn_broker_retry(dir: &std::path::Path, extra_env: &[(&str, &str)]) -> (Chi
     for _ in 0..5 {
         let remoting = free_port();
         let grpc = free_port();
-        let mut child = spawn_broker_with_env(dir, remoting, grpc, extra_env);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if TcpStream::connect(("127.0.0.1", grpc)).is_ok() {
-                return (child, remoting, grpc);
-            }
-            std::thread::sleep(Duration::from_millis(50));
+        if let Some(child) = spawn_broker_with_env(dir, remoting, grpc, extra_env) {
+            return (child, remoting, grpc);
         }
-        let _ = child.kill();
-        let _ = child.wait();
     }
     panic!("could not start a broker on ephemeral ports");
 }
 
+/// Spawn one attempt; returns None when the broker never opened its gRPC port
+/// (typically because a parallel test grabbed the ephemeral port first).
 fn spawn_broker_with_env(
     dir: &std::path::Path,
     remoting: u16,
     grpc: u16,
     extra_env: &[(&str, &str)],
-) -> Child {
+) -> Option<Child> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mq-broker"));
     command
         .arg("--listen")
@@ -130,16 +125,16 @@ fn spawn_broker_with_env(
         command.env(key, value);
     }
     let mut child = command.spawn().expect("spawn mq-broker");
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
         if TcpStream::connect(("127.0.0.1", grpc)).is_ok() {
-            return child;
+            return Some(child);
         }
         std::thread::sleep(Duration::from_millis(50));
     }
     let _ = child.kill();
     let _ = child.wait();
-    panic!("broker did not open the gRPC port {grpc}");
+    None
 }
 
 #[test]
