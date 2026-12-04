@@ -16,6 +16,8 @@
 | WSL | 只有 kiri 的损坏发行版（`WSL_E_DISTRO_NOT_FOUND`），无可用发行版 | 用 Ubuntu base rootfs 导入 `F:\wsl\Ubuntu`（8 vCPU / 7 GB） |
 | Docker | `docker version` 报 `Kiri's setup isn't finished`；`%LOCALAPPDATA%\Kiri\setup.json` 为 `done:false` | 未修复（需 GUI/管理员交互）。容器验收顺延到 M4/M7 |
 | Git | `git` 不在 PATH，实际在 `D:\soft\git\cmd` | 显式加入 PATH；push 凭据可用 |
+| GitHub 连通性 | `github.com:443` 的 DNS 被污染（解析到 `57.155.223.240` 等不可达地址），HTTPS 间歇 `Connection reset` | 在 `C:\Windows\System32\drivers\etc\hosts` 固定 `140.82.114.4 github.com`（已备份 `hosts.bak-dsh`）；`api.github.com`/`raw.githubusercontent.com` 正常 |
+| GitHub 凭据 | Credential Manager 为空，`git push` 触发 GCM 浏览器 OAuth | 用户在浏览器完成授权后 GCM 存入 `git:https://github.com`（账户 `zhangjunfang`）；本轮 3 个提交已推送（`b1427ce..5923db7`） |
 
 测试执行方式：Windows 是源，`tar` 同步到 WSL 的 `/root/mq-rust`（ext4），在 Linux 跑 `cargo fmt/clippy/test`，结果回写文档。首次全量编译 5m11s（含 aws-lc-sys）。
 

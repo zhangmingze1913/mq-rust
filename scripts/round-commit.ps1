@@ -49,8 +49,18 @@ try {
     }
     & git commit -m $Message
     if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
-    & git push origin $Branch
-    if ($LASTEXITCODE -ne 0) { throw "git push failed" }
+
+    # github.com:443 is intermittently unreachable from this host (DNS poisoning
+    # plus resets); retry a few times before giving up. Credentials come from
+    # Git Credential Manager.
+    $pushed = $false
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        & git push origin $Branch
+        if ($LASTEXITCODE -eq 0) { $pushed = $true; break }
+        Write-Host "push attempt $attempt failed; retrying in 5s"
+        Start-Sleep -Seconds 5
+    }
+    if (-not $pushed) { throw "git push failed after 3 attempts (check github.com reachability)" }
     Write-Host "pushed: $Message"
     & git log -1 --oneline
 } finally {
