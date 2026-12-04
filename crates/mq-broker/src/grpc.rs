@@ -37,6 +37,18 @@ pub mod messaging {
 use messaging::admin_server::{Admin as MqAdmin, AdminServer as MqAdminServer};
 use messaging::messaging_service_server::{MessagingService, MessagingServiceServer};
 
+/// A gRPC client that has sent at least one heartbeat.
+#[derive(Clone, Debug)]
+struct ClientEntry {
+    client_id: String,
+    group: String,
+    client_type: i32,
+    egress_ip: String,
+    last_seen_ms: i64,
+}
+
+type ClientRegistry = Arc<std::sync::Mutex<Vec<ClientEntry>>>;
+
 #[derive(Clone)]
 struct InvisibleEntry {
     group: String,
@@ -52,6 +64,8 @@ pub struct MessagingSvc {
     advertise: Arc<String>,
     /// Messages delivered but not yet acked, with their redelivery deadline.
     invisible: Arc<std::sync::Mutex<Vec<InvisibleEntry>>>,
+    /// gRPC clients observed through Heartbeat.
+    clients: ClientRegistry,
 }
 
 fn duration_ms(value: &Option<prost_types::Duration>, default: u64) -> u64 {
@@ -510,6 +524,22 @@ impl MessagingService for MessagingSvc {
     ) -> Result<Response<messaging::HeartbeatResponse>, Status> {
         // 5.x clients must be able to keep alive even before their group is
         // known; register-on-first-heartbeat semantics come with QueryAssignment.
+        let client_id = request
+            .metadata()
+            .get("x-mq-client-id")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string)
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| {
+                request
+                    .remote_addr()
+                    .map(|addr| addr.to_string())
+                    .unwrap_or_else(|| "unknown".to_string())
+            });
+        let egress_ip = request
+            .remote_addr()
+            .map(|addr| addr.ip().to_string())
+            .unwrap_or_default();
         let request = request.into_inner();
         if request.client_type == messaging::ClientType::Unspecified as i32 {
             return Ok(Response::new(messaging::HeartbeatResponse {
@@ -518,6 +548,31 @@ impl MessagingService for MessagingSvc {
                     "client_type is required",
                 )),
             }));
+        }
+        let group = request
+            .group
+            .as_ref()
+            .map(|group| group.name.clone())
+            .unwrap_or_default();
+        {
+            let mut clients = self.clients.lock().unwrap();
+            if let Some(entry) = clients
+                .iter_mut()
+                .find(|entry| entry.client_id == client_id)
+            {
+                entry.group = group;
+                entry.client_type = request.client_type;
+                entry.egress_ip = egress_ip;
+                entry.last_seen_ms = mq_common::now_ms();
+            } else {
+                clients.push(ClientEntry {
+                    client_id,
+                    group,
+                    client_type: request.client_type,
+                    egress_ip,
+                    last_seen_ms: mq_common::now_ms(),
+                });
+            }
         }
         Ok(Response::new(messaging::HeartbeatResponse {
             status: Some(status_ok()),
@@ -794,6 +849,7 @@ impl Admin for AdminSvc {
 pub struct MessagingAdminSvc {
     store: Arc<BrokerStore>,
     advertise: Arc<String>,
+    clients: ClientRegistry,
 }
 
 #[tonic::async_trait]
@@ -943,15 +999,29 @@ impl MqAdmin for MessagingAdminSvc {
         &self,
         _request: Request<messaging::GetProxyRuntimeStatsRequest>,
     ) -> Result<Response<messaging::GetProxyRuntimeStatsResponse>, Status> {
+        let clients = self.clients.lock().unwrap();
+        let producers = clients
+            .iter()
+            .filter(|client| client.client_type == messaging::ClientType::Producer as i32)
+            .count() as i64;
+        let consumers = clients
+            .iter()
+            .filter(|client| {
+                client.client_type == messaging::ClientType::PushConsumer as i32
+                    || client.client_type == messaging::ClientType::SimpleConsumer as i32
+            })
+            .count() as i64;
+        let connections = clients.len() as i64;
+        drop(clients);
         Ok(Response::new(messaging::GetProxyRuntimeStatsResponse {
             status: Some(status_ok()),
             proxy_name: self.advertise.to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             in_tps: 0.0,
             out_tps: 0.0,
-            connections: 0,
-            producers: 0,
-            consumers: 0,
+            connections,
+            producers,
+            consumers,
         }))
     }
 
@@ -962,6 +1032,14 @@ impl MqAdmin for MessagingAdminSvc {
         let request = request.into_inner();
         let topic_filter = request.topic.map(|topic| topic.name).unwrap_or_default();
         let group_filter = request.group.map(|group| group.name).unwrap_or_default();
+        let online_groups: std::collections::HashSet<String> = self
+            .clients
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|client| !client.group.is_empty())
+            .map(|client| client.group.clone())
+            .collect();
         let subscriptions = self
             .store
             .subscriptions()
@@ -970,8 +1048,9 @@ impl MqAdmin for MessagingAdminSvc {
                 (group_filter.is_empty() || *group == group_filter)
                     && (topic_filter.is_empty() || *topic == topic_filter)
             })
-            .map(
-                |(group, topic, _, expression)| messaging::SubscriptionInfo {
+            .map(|(group, topic, _, expression)| {
+                let online = online_groups.contains(&group);
+                messaging::SubscriptionInfo {
                     group: Some(messaging::Resource {
                         resource_namespace: String::new(),
                         name: group,
@@ -984,12 +1063,12 @@ impl MqAdmin for MessagingAdminSvc {
                         r#type: messaging::FilterType::Tag as i32,
                         expression,
                     }),
-                    online: false,
+                    online,
                     last_update_timestamp: None,
                     message_model: messaging::MessageModel::Clustering as i32,
                     subscription_consistency: true,
-                },
-            )
+                }
+            })
             .collect();
         Ok(Response::new(messaging::ListSubscriptionResponse {
             status: Some(status_ok()),
@@ -1144,6 +1223,86 @@ impl MqAdmin for MessagingAdminSvc {
         }))
     }
 
+    async fn list_consumer_connection(
+        &self,
+        request: Request<messaging::ListConsumerConnectionRequest>,
+    ) -> Result<Response<messaging::ListConsumerConnectionResponse>, Status> {
+        let request = request.into_inner();
+        let group = request.group.map(|group| group.name).unwrap_or_default();
+        let clients = self
+            .clients
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|client| group.is_empty() || client.group == group)
+            .map(|client| messaging::ClientInfo {
+                client_id: client.client_id.clone(),
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                language: "RUST".to_string(),
+                hostname: String::new(),
+                egress_ip: client.egress_ip.clone(),
+                message_model: messaging::MessageModel::Clustering as i32,
+            })
+            .collect();
+        Ok(Response::new(messaging::ListConsumerConnectionResponse {
+            status: Some(status_ok()),
+            client_info: clients,
+        }))
+    }
+
+    async fn get_consumer_running_info(
+        &self,
+        request: Request<messaging::GetConsumerRunningInfoRequest>,
+    ) -> Result<Response<messaging::GetConsumerRunningInfoResponse>, Status> {
+        let request = request.into_inner();
+        let group = request.group.map(|group| group.name).unwrap_or_default();
+        let client = self
+            .clients
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|client| client.client_id == request.client_id)
+            .cloned();
+        let Some(client) = client else {
+            return Ok(Response::new(messaging::GetConsumerRunningInfoResponse {
+                status: Some(grpc_status(
+                    messaging::Code::NotFound,
+                    "client is not connected",
+                )),
+                consumer_running_info: None,
+            }));
+        };
+        let mut properties = std::collections::HashMap::new();
+        properties.insert("clientId".to_string(), client.client_id.clone());
+        properties.insert("group".to_string(), client.group.clone());
+        properties.insert("clientType".to_string(), client.client_type.to_string());
+        properties.insert("lastSeenMs".to_string(), client.last_seen_ms.to_string());
+        let subscriptions = self
+            .store
+            .subscriptions()
+            .into_iter()
+            .filter(|(subscription_group, _, _, _)| {
+                subscription_group == &group || group.is_empty()
+            })
+            .map(|(_, topic, _, expression)| {
+                (
+                    topic,
+                    messaging::FilterExpression {
+                        r#type: messaging::FilterType::Tag as i32,
+                        expression,
+                    },
+                )
+            })
+            .collect();
+        Ok(Response::new(messaging::GetConsumerRunningInfoResponse {
+            status: Some(status_ok()),
+            consumer_running_info: Some(messaging::ConsumerRunningInfo {
+                properties,
+                subscriptions,
+            }),
+        }))
+    }
+
     async fn change_log_level(
         &self,
         request: Request<messaging::ChangeLogLevelRequest>,
@@ -1209,14 +1368,17 @@ pub async fn serve(
         store: Arc::clone(&store),
         metrics,
     };
+    let clients: ClientRegistry = Arc::new(std::sync::Mutex::new(Vec::new()));
     let messaging_admin = MessagingAdminSvc {
         store: Arc::clone(&store),
         advertise: Arc::clone(&advertise),
+        clients: Arc::clone(&clients),
     };
     let messaging = MessagingSvc {
         store,
         advertise,
         invisible: Arc::new(std::sync::Mutex::new(Vec::new())),
+        clients,
     };
     let Some(tls) = tls else {
         tonic::transport::Server::builder()

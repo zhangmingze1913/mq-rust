@@ -14,11 +14,12 @@ use mq_broker::grpc::messaging::{
     receive_message_response::Content, AckMessageEntry, AckMessageRequest, AdminSendMessageRequest,
     ChangeInvisibleDurationRequest, ChangeLogLevelRequest, ClientType, Code,
     DescribeGroupAccumulationRequest, DescribeTopicStatusRequest, EndTransactionRequest,
-    GetProxyRuntimeStatsRequest, GetTopicRouteRequest, HeartbeatRequest, ListMessageRequest,
-    ListSubscriptionRequest, Message, MessageQueue, MessageType, NotifyClientTerminationRequest,
-    Permission, QueryAssignmentRequest, QueryRouteRequest, ReceiveMessageRequest,
-    ResetGroupOffsetRequest, Resource, SendMessageRequest, Settings, SystemProperties,
-    TelemetryCommand, TransactionResolution, TransactionSource,
+    GetConsumerRunningInfoRequest, GetProxyRuntimeStatsRequest, GetTopicRouteRequest,
+    HeartbeatRequest, ListConsumerConnectionRequest, ListMessageRequest, ListSubscriptionRequest,
+    Message, MessageQueue, MessageType, NotifyClientTerminationRequest, Permission,
+    QueryAssignmentRequest, QueryRouteRequest, ReceiveMessageRequest, ResetGroupOffsetRequest,
+    Resource, SendMessageRequest, Settings, SystemProperties, TelemetryCommand,
+    TransactionResolution, TransactionSource,
 };
 use mq_client::Consumer;
 
@@ -1247,6 +1248,104 @@ fn grpc_admin_change_log_level() {
         .into_inner();
     assert_eq!(sent.status.as_ref().unwrap().code, Code::Ok as i32);
     assert!(!sent.message_id.is_empty());
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_admin_client_connection_tracking() {
+    let dir = temp_dir("grpc-clients");
+    std::fs::create_dir_all(&dir).unwrap();
+    let remoting = free_port();
+    let grpc = free_port();
+    let mut child = spawn_broker(&dir, remoting, grpc);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let address = format!("http://127.0.0.1:{grpc}");
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(address.clone()))
+        .expect("connect messaging");
+    let mut admin = runtime
+        .block_on(AdminClient::connect(address))
+        .expect("connect admin");
+
+    let mut heartbeat = tonic::Request::new(HeartbeatRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "track-group".into(),
+        }),
+        client_type: ClientType::PushConsumer as i32,
+    });
+    heartbeat.metadata_mut().insert(
+        "x-mq-client-id",
+        "client-track-1".parse().expect("metadata value"),
+    );
+    let response = runtime
+        .block_on(client.heartbeat(heartbeat))
+        .expect("heartbeat")
+        .into_inner();
+    assert_eq!(response.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let connections = runtime
+        .block_on(
+            admin.list_consumer_connection(ListConsumerConnectionRequest {
+                deployment_name: None,
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "track-group".into(),
+                }),
+                topic: None,
+                lite_topic: None,
+            }),
+        )
+        .expect("list connections")
+        .into_inner();
+    assert_eq!(connections.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert_eq!(connections.client_info.len(), 1);
+    assert_eq!(connections.client_info[0].client_id, "client-track-1");
+    assert_eq!(connections.client_info[0].language, "RUST");
+
+    let running = runtime
+        .block_on(
+            admin.get_consumer_running_info(GetConsumerRunningInfoRequest {
+                deployment_name: None,
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "track-group".into(),
+                }),
+                client_id: "client-track-1".into(),
+            }),
+        )
+        .expect("running info")
+        .into_inner();
+    assert_eq!(running.status.as_ref().unwrap().code, Code::Ok as i32);
+    let info = running.consumer_running_info.expect("running info");
+    assert_eq!(info.properties.get("clientId").unwrap(), "client-track-1");
+    assert_eq!(info.properties.get("group").unwrap(), "track-group");
+
+    let missing = runtime
+        .block_on(
+            admin.get_consumer_running_info(GetConsumerRunningInfoRequest {
+                deployment_name: None,
+                group: None,
+                client_id: "missing-client".into(),
+            }),
+        )
+        .expect("missing client")
+        .into_inner();
+    assert_eq!(missing.status.as_ref().unwrap().code, Code::NotFound as i32);
+
+    let stats = runtime
+        .block_on(admin.get_proxy_runtime_stats(GetProxyRuntimeStatsRequest {}))
+        .expect("stats")
+        .into_inner();
+    assert!(stats.connections >= 1);
+    assert!(stats.consumers >= 1);
 
     let _ = child.kill();
     let _ = child.wait();
