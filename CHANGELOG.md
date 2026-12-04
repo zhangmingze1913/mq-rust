@@ -70,6 +70,7 @@
 - SDK 诊断：冒烟阶段打印与 7 个 gRPC 处理器 debug 日志、QueryRoute 响应诊断；确认 producer build 成功、首条 send 在 ~14s 取消且未向 broker 端点发起 TCP/SendMessage；排除 brokerName 与 endpoint scheme 猜测。
 - 4.9.8 SDK 冒烟：`tools/sdk-smoke-4x` 用官方 `rocketmq-client:4.9.8` 发 3 收 3 通过；修复 namesrv 路由队列数与 broker 实际不一致（注册携带 `defaultTopicQueueNums`/每主题 `writeQueueNums`，namesrv 按主题→broker 默认→全局兜底）。
 - 非法 queueId：`SEND_MESSAGE`/`SEND_MESSAGE_V2` 越界时返回 `MESSAGE_ILLEGAL` 响应（remark 带 topic/queues）并保持连接，不再让 4.9.8 客户端等到 send 超时。
+- 命令错误响应：`handle_command` 的 `Invalid`/`Protocol` → `MESSAGE_ILLEGAL`，`NotFound` → `QUERY_NOT_FOUND`，其余 → `SYSTEM_ERROR`，普通路径与长轮询 PULL 异步路径都回响应而非断连。
 
 ### 环境
 
@@ -77,7 +78,7 @@
 
 ### 质量
 
-- Rust 229 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 230 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
