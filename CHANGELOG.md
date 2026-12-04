@@ -32,6 +32,7 @@
 - 主从复制：quorum 改为按**物理位点**判定（每副本一个 ack 槽，`acked_replicas(target)`）；副本重连先上报自身位点，master 从该位点增量重放；follower ack 由条数改为位点。
 - `mq-client` 从空壳变为可用：Remoting 请求/响应（3s 超时）、NameServer 路由查询（105）、`SEND_MESSAGE_V2`（310）生产者、`PULL_MESSAGE`（11）消费者；返回 `SendResult`/`PullResult`（含位点与解码后的消息）。新增真实 broker 进程端到端测试（`client_e2e`）与 **NameServer 全链路**测试（`client_route_e2e`：broker 注册 → 105 路由 → 发送 → 拉取）。发送支持 3 次尝试并在失败时丢弃路由缓存重新查询（对齐 `retryTimesWhenSendFailed=2`），重试复用同一 `UNIQ_KEY`（配合 broker msgId 幂等，避免重复入库）。
 - 5.x gRPC 数据面起步：vendor `apache/rocketmq-apis` v2 子集（`Message`/`SystemProperties`/`SendMessage*`，字段号一致），`tonic-build` 生成客户端/服务端，`MessagingService.SendMessage` 与 Admin 同端口提供；gRPC 写入的消息可被 Remoting 拉取读取。构建需 `protoc`。
+- 5.x gRPC 消费链路：`ReceiveMessage`（服务端流，receipt handle 编码 group/topic/queue/offset）+ `AckMessage`（推进与 Remoting 共用的消费位点）；无消息返回单帧 `Status(OK)`。
 
 ### 环境
 
@@ -39,7 +40,7 @@
 
 ### 质量
 
-- Rust 185 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 186 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
