@@ -15,7 +15,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 const RECORD_MAGIC: u32 = 0x4D51_5231; // "MQR1"
-const RECORD_HEADER_LEN: usize = 12; // magic + len + crc32c
+pub const RECORD_HEADER_LEN: usize = 12; // magic + len + crc32c
 const MAX_RECORD_LEN: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

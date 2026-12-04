@@ -448,7 +448,18 @@ fn append_msgs_batch(
     msgs: Vec<StoredMessage>,
 ) -> Vec<Result<(StoredMessage, usize)>> {
     let encode_started = Instant::now();
-    let payloads: Vec<Vec<u8>> = msgs.iter().map(|msg| msg.encode()).collect();
+    // The physical offset is part of the encoded message, so it has to be known
+    // before the record is written. Records are contiguous: predict each
+    // message's offset from the current log length plus the preceding records.
+    let mut cursor = log.len();
+    let payloads: Vec<Vec<u8>> = msgs
+        .iter()
+        .map(|msg| {
+            let payload = msg.encode_at(cursor as i64);
+            cursor += (mq_store::RECORD_HEADER_LEN + payload.len()) as u64;
+            payload
+        })
+        .collect();
     let encode_us = encode_started.elapsed().as_micros() as u64;
     let lens: Vec<usize> = payloads.iter().map(|payload| payload.len()).collect();
     let write_started = Instant::now();
@@ -1321,7 +1332,15 @@ impl BrokerStore {
             let mut lens = Vec::with_capacity(msgs.len());
             if let Some(log) = self.logs.get(shard) {
                 let mut log = log.lock().unwrap();
-                let payloads: Vec<Vec<u8>> = msgs.iter().map(|msg| msg.encode()).collect();
+                let mut cursor = log.len();
+                let payloads: Vec<Vec<u8>> = msgs
+                    .iter()
+                    .map(|msg| {
+                        let payload = msg.encode_at(cursor as i64);
+                        cursor += (mq_store::RECORD_HEADER_LEN + payload.len()) as u64;
+                        payload
+                    })
+                    .collect();
                 lens.extend(payloads.iter().map(|payload| payload.len()));
                 let offsets = log.append_batch(&payloads)?;
                 if self.sync_flush() {
@@ -2617,6 +2636,14 @@ impl BrokerStore {
     }
 
     pub fn query_offset(&self, group: &str, topic: &str, queue_id: i32) -> i64 {
+        self.try_query_offset(group, topic, queue_id).unwrap_or(0)
+    }
+
+    /// Consumer offset for `(group, topic, queue)`, or `None` when the group has
+    /// never committed one. The Remoting `QUERY_CONSUMER_OFFSET` handler needs
+    /// the distinction: RocketMQ answers `QUERY_NOT_FOUND (22)` so the client
+    /// applies `CONSUME_FROM_LAST_OFFSET` instead of replaying from 0.
+    pub fn try_query_offset(&self, group: &str, topic: &str, queue_id: i32) -> Option<i64> {
         self.offsets
             .read()
             .unwrap()
@@ -2626,7 +2653,6 @@ impl BrokerStore {
                 queue_id,
             })
             .copied()
-            .unwrap_or(0)
     }
 
     pub fn consumer_offsets(&self, group: &str) -> Vec<(String, i32, i64)> {
@@ -3310,6 +3336,42 @@ mod tests {
     }
 
     #[test]
+    fn batch_append_persists_physical_offsets() {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-batch-physical-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = BrokerStore::open(&dir, 1).unwrap();
+        let mut batch = Vec::new();
+        for i in 0..4 {
+            let mut msg = sample("batchphys", 0);
+            msg.msg_id = format!("BATCH-PHYS-{i}");
+            batch.push(msg);
+        }
+        let persisted = store.append_batch(batch).unwrap();
+        let offsets: Vec<i64> = persisted.iter().map(|m| m.physical_offset).collect();
+        assert!(
+            offsets.iter().all(|offset| *offset >= 0),
+            "batch offsets must be stamped: {offsets:?}"
+        );
+        assert!(
+            offsets.windows(2).all(|pair| pair[0] < pair[1]),
+            "batch offsets must increase: {offsets:?}"
+        );
+        drop(store);
+        let reopened = BrokerStore::open(&dir, 1).unwrap();
+        let (messages, _, _) = reopened.read("batchphys", 0, 0, 10).unwrap();
+        let recovered: Vec<i64> = messages.iter().map(|m| m.physical_offset).collect();
+        assert_eq!(recovered, offsets);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn retention_trims_commitlog_and_persists_base() {
         let dir = std::env::temp_dir().join(format!(
             "mq-rust-retain-trim-{}-{}",
@@ -3447,6 +3509,19 @@ mod tests {
         store.update_offset("g1", "orders", 0, 5);
         assert_eq!(store.query_offset("g1", "orders", 0), 5);
         assert_eq!(store.query_offset("g2", "orders", 0), 0);
+    }
+
+    #[test]
+    fn uncommitted_offset_is_distinguishable_from_zero() {
+        let store = BrokerStore::new(8);
+        // Never committed: the Remoting handler must answer QUERY_NOT_FOUND (22)
+        // rather than SUCCESS+0, otherwise new consumers replay history.
+        assert_eq!(store.try_query_offset("fresh", "orders", 0), None);
+        store.update_offset("committed", "orders", 0, 0);
+        assert_eq!(store.try_query_offset("committed", "orders", 0), Some(0));
+        store.update_offset("committed", "orders", 0, 7);
+        assert_eq!(store.try_query_offset("committed", "orders", 0), Some(7));
+        assert_eq!(store.try_query_offset("committed", "orders", 1), None);
     }
 
     #[test]

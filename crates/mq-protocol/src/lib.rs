@@ -347,7 +347,11 @@ pub mod request_code {
     pub const GET_MAX_OFFSET: i32 = 30;
     pub const GET_MIN_OFFSET: i32 = 31;
     pub const GET_BROKER_RUNTIME_INFO: i32 = 28;
-    pub const SEARCH_OFFSET_BY_TIMESTAMP: i32 = 32;
+    /// RocketMQ 4.9.8 `RequestCode.SEARCH_OFFSET_BY_TIMESTAMP` is **29**.
+    /// (The old value 32 belongs to `GET_EARLIEST_MSG_STORETIME`.)
+    pub const SEARCH_OFFSET_BY_TIMESTAMP: i32 = 29;
+    pub const GET_EARLIEST_MSG_STORETIME: i32 = 32;
+    pub const VIEW_MESSAGE_BY_ID: i32 = 33;
     pub const HEART_BEAT: i32 = 34;
     pub const UNREGISTER_CLIENT: i32 = 35;
     pub const CONSUMER_SEND_MSG_BACK: i32 = 36;
@@ -374,16 +378,25 @@ pub mod response_code {
     pub const SYSTEM_ERROR: i32 = 1;
     pub const SYSTEM_BUSY: i32 = 2;
     pub const REQUEST_CODE_NOT_SUPPORTED: i32 = 3;
+    pub const TRANSACTION_FAILED: i32 = 4;
     pub const FLUSH_DISK_TIMEOUT: i32 = 10;
     pub const SLAVE_NOT_AVAILABLE: i32 = 11;
     pub const FLUSH_SLAVE_TIMEOUT: i32 = 12;
     pub const MESSAGE_ILLEGAL: i32 = 13;
     pub const SERVICE_NOT_AVAILABLE: i32 = 14;
+    pub const VERSION_NOT_SUPPORTED: i32 = 15;
     pub const NO_PERMISSION: i32 = 16;
     pub const TOPIC_NOT_EXIST: i32 = 17;
+    pub const TOPIC_EXIST_ALREADY: i32 = 18;
     pub const PULL_NOT_FOUND: i32 = 19;
     pub const PULL_RETRY_IMMEDIATELY: i32 = 20;
     pub const PULL_OFFSET_MOVED: i32 = 21;
+    /// `ResponseCode.QUERY_NOT_FOUND` (22): the requested consumer offset has
+    /// never been committed. The client must then pick `CONSUME_FROM_LAST_OFFSET`
+    /// (or `CONSUME_FROM_FIRST_OFFSET`) instead of replaying from 0.
+    pub const QUERY_NOT_FOUND: i32 = 22;
+    pub const SUBSCRIPTION_GROUP_NOT_EXIST: i32 = 26;
+    pub const BROKER_NOT_EXIST: i32 = 204;
     pub const TRANSACTION_SHOULD_COMMIT: i32 = 200;
     pub const TRANSACTION_SHOULD_ROLLBACK: i32 = 201;
     pub const TRANSACTION_STATE_UNKNOW: i32 = 202;
@@ -484,5 +497,43 @@ mod tests {
         assert_eq!(decoded.opaque, 7);
         assert_eq!(decoded.ext("b"), Some("orders"));
         assert_eq!(&decoded.body[..], b"body");
+    }
+
+    /// The constant table is part of the wire contract: a wrong number silently
+    /// routes a request to the wrong handler. These values are copied from
+    /// RocketMQ 4.9.8 `RequestCode` / `ResponseCode`.
+    #[test]
+    fn codes_match_rocketmq_4_9_8() {
+        assert_eq!(request_code::SEND_MESSAGE, 10);
+        assert_eq!(request_code::SEND_MESSAGE_V2, 310);
+        assert_eq!(request_code::SEND_BATCH_MESSAGE, 320);
+        assert_eq!(request_code::PULL_MESSAGE, 11);
+        assert_eq!(request_code::QUERY_MESSAGE, 12);
+        assert_eq!(request_code::QUERY_CONSUMER_OFFSET, 14);
+        assert_eq!(request_code::UPDATE_CONSUMER_OFFSET, 15);
+        assert_eq!(request_code::GET_MAX_OFFSET, 30);
+        assert_eq!(request_code::GET_MIN_OFFSET, 31);
+        assert_eq!(request_code::SEARCH_OFFSET_BY_TIMESTAMP, 29);
+        assert_eq!(request_code::GET_EARLIEST_MSG_STORETIME, 32);
+        assert_eq!(request_code::VIEW_MESSAGE_BY_ID, 33);
+        assert_eq!(request_code::GET_CONSUMER_LIST_BY_GROUP, 38);
+        assert_eq!(request_code::CHECK_TRANSACTION_STATE, 39);
+        assert_eq!(request_code::GET_ROUTEINFO_BY_TOPIC, 105);
+        assert_eq!(request_code::REGISTER_BROKER, 103);
+        assert_eq!(request_code::UNREGISTER_BROKER, 104);
+
+        assert_eq!(response_code::SUCCESS, 0);
+        assert_eq!(response_code::REQUEST_CODE_NOT_SUPPORTED, 3);
+        assert_eq!(response_code::TRANSACTION_FAILED, 4);
+        assert_eq!(response_code::FLUSH_DISK_TIMEOUT, 10);
+        assert_eq!(response_code::VERSION_NOT_SUPPORTED, 15);
+        assert_eq!(response_code::TOPIC_NOT_EXIST, 17);
+        assert_eq!(response_code::TOPIC_EXIST_ALREADY, 18);
+        assert_eq!(response_code::PULL_OFFSET_MOVED, 21);
+        assert_eq!(response_code::QUERY_NOT_FOUND, 22);
+        assert_eq!(response_code::SUBSCRIPTION_GROUP_NOT_EXIST, 26);
+        assert_eq!(response_code::TRANSACTION_SHOULD_COMMIT, 200);
+        assert_eq!(response_code::TRANSACTION_SHOULD_ROLLBACK, 201);
+        assert_eq!(response_code::TRANSACTION_STATE_UNKNOW, 202);
     }
 }

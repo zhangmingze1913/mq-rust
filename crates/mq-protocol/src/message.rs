@@ -41,6 +41,11 @@ pub struct StoredMessage {
     pub properties: String,
 }
 
+/// Byte offset of the `physical_offset` field in `StoredMessage::encode()`
+/// output: total_size(4) + magic(4) + body_crc(4) + queue_id(4) + flag(4) +
+/// queue_offset(8).
+pub const PHYSICAL_OFFSET_FIELD_OFFSET: usize = 28;
+
 impl StoredMessage {
     /// Decode one RocketMQ message from `bytes`, returning the message and the
     /// number of bytes consumed. Used by `SEND_BATCH_MESSAGE` bodies.
@@ -169,6 +174,17 @@ impl StoredMessage {
         debug_assert_eq!(out.len(), total_size);
         out
     }
+
+    /// Encode with `physical_offset` stamped in. Batch writers must know the
+    /// record position *before* appending (the offset is part of the payload),
+    /// so they pass the predicted position instead of relying on
+    /// `self.physical_offset`.
+    pub fn encode_at(&self, physical_offset: i64) -> Vec<u8> {
+        let mut out = self.encode();
+        out[PHYSICAL_OFFSET_FIELD_OFFSET..PHYSICAL_OFFSET_FIELD_OFFSET + 8]
+            .copy_from_slice(&physical_offset.to_be_bytes());
+        out
+    }
 }
 
 pub fn ensure_uniq_key(properties: &str, msg_id: &str) -> String {
@@ -283,6 +299,23 @@ mod tests {
         let bytes = m.encode();
         let total = i32::from_be_bytes(bytes[0..4].try_into().unwrap());
         assert_eq!(total as usize, bytes.len());
+    }
+
+    #[test]
+    fn encode_at_stamps_physical_offset_without_changing_size() {
+        let m = sample();
+        assert_eq!(m.physical_offset, 1024);
+        let default = m.encode();
+        let stamped = m.encode_at(4096);
+        assert_eq!(default.len(), stamped.len());
+        let (decoded, used) = StoredMessage::decode(&stamped).unwrap();
+        assert_eq!(used, stamped.len());
+        assert_eq!(decoded.physical_offset, 4096);
+        // Everything else is unchanged.
+        assert_eq!(decoded.msg_id, m.msg_id);
+        assert_eq!(decoded.body, m.body);
+        // Patching must not leave a stale CRC-visible difference in the body.
+        assert_eq!(decoded.queue_offset, m.queue_offset);
     }
 
     #[test]

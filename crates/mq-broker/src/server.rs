@@ -1100,19 +1100,30 @@ async fn handle_command(
         }
         request_code::QUERY_CONSUMER_OFFSET => {
             let req = QueryConsumerOffsetRequest::from_ext(ext)?;
-            let offset = config
-                .store
-                .query_offset(&req.consumer_group, &req.topic, req.queue_id);
+            let group = &req.consumer_group;
+            let topic = &req.topic;
+            let offset = config.store.try_query_offset(group, topic, req.queue_id);
             tracing::info!(
                 group = %req.consumer_group,
                 topic = %req.topic,
                 queue = req.queue_id,
-                offset,
+                offset = ?offset,
                 "offset queried"
             );
-            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
-            resp.put_ext("offset", offset.to_string());
-            Ok(Some(resp))
+            match offset {
+                Some(offset) => {
+                    let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+                    resp.put_ext("offset", offset.to_string());
+                    Ok(Some(resp))
+                }
+                // RocketMQ answers QUERY_NOT_FOUND when the group has no stored
+                // offset; the client then decides between LAST/FIRST. Returning
+                // SUCCESS+0 made every new consumer replay from the beginning.
+                None => Ok(Some(RemotingCommand::response(
+                    response_code::QUERY_NOT_FOUND,
+                    opaque,
+                ))),
+            }
         }
         request_code::UPDATE_CONSUMER_OFFSET => {
             let group = get(ext, "consumerGroup")?;
