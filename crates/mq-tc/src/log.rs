@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io;
+use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -56,8 +57,21 @@ impl PersistentLogStore {
         let bytes = serde_json::to_vec(data)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
         let tmp = self.path.with_extension("tmp");
-        std::fs::write(&tmp, bytes)?;
+        // fsync before the rename so a committed TC log survives power loss;
+        // rename() alone only guarantees ordering inside the page cache.
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
         std::fs::rename(tmp, &self.path)?;
+        #[cfg(unix)]
+        {
+            if let Some(parent) = self.path.parent() {
+                if let Ok(dir) = std::fs::File::open(parent) {
+                    let _ = dir.sync_all();
+                }
+            }
+        }
         Ok(())
     }
 }

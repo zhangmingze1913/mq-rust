@@ -8,6 +8,7 @@ use std::fmt::Debug;
 use std::io::{self, Write};
 use std::ops::RangeBounds;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use openraft::alias::EntryOf;
@@ -26,6 +27,37 @@ use openraft_memstore::TypeConfig;
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::BTreeSet;
+
+static FSYNC_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// Number of fsync calls issued by the Raft disk log (tests / diagnostics).
+pub fn fsync_count() -> u64 {
+    FSYNC_COUNT.load(Ordering::Relaxed)
+}
+
+/// Raft log durability is on by default; `MQ_RAFT_FSYNC=0` disables it for
+/// throughput experiments (at the cost of RPO > 0).
+fn fsync_enabled() -> bool {
+    std::env::var("MQ_RAFT_FSYNC")
+        .map(|value| value != "0" && !value.eq_ignore_ascii_case("false"))
+        .unwrap_or(true)
+}
+
+/// Persist the directory entry created by `rename` (Unix only).
+fn sync_parent_dir(path: &Path) {
+    #[cfg(unix)]
+    {
+        if let Some(parent) = path.parent() {
+            if let Ok(dir) = std::fs::File::open(parent) {
+                let _ = dir.sync_all();
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
 
 #[derive(Default, Serialize, Deserialize)]
 struct DiskState {
@@ -259,6 +291,12 @@ impl DiskLogStore {
         };
         let _ = file.write_all(&buf);
         let _ = file.flush();
+        // A committed Raft log entry must survive a host power loss, not just a
+        // process crash: flush() only pushes to the page cache.
+        if fsync_enabled() {
+            let _ = file.sync_data();
+            FSYNC_COUNT.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     /// Rewrite the JSONL file from the in-memory state (compaction).
@@ -287,8 +325,13 @@ impl DiskLogStore {
             write(&DiskRecord::Purge { id });
         }
         let _ = file.flush();
+        if fsync_enabled() {
+            let _ = file.sync_all();
+            FSYNC_COUNT.fetch_add(1, Ordering::Relaxed);
+        }
         drop(file);
         let _ = std::fs::rename(&tmp, &*self.path);
+        sync_parent_dir(&self.path);
     }
 }
 
@@ -402,6 +445,8 @@ impl RaftLogStorage<TypeConfig> for DiskLogStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openraft::type_config::alias::LeaderIdOf;
+    use openraft::vote::RaftLeaderId;
 
     #[tokio::test]
     async fn corrupt_tail_is_truncated_on_open() {
@@ -448,6 +493,38 @@ mod tests {
             DiskLogStore::open(&path).await.is_ok(),
             "lock must be released after drop"
         );
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("log.lock"));
+    }
+
+    #[tokio::test]
+    async fn append_fsyncs_the_log_file() {
+        let path = std::env::temp_dir().join(format!(
+            "mq-rust-disk-fsync-{}-{}.log",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let before = fsync_count();
+        let mut store = DiskLogStore::open(&path).await.unwrap();
+        let log_id = LogIdOf::<TypeConfig>::new(LeaderIdOf::<TypeConfig>::new(1, 1), 1);
+        let entry = EntryOf::<TypeConfig>::new_blank(log_id);
+        RaftLogStorage::append(&mut store, vec![entry], IOFlushed::noop())
+            .await
+            .unwrap();
+        assert!(
+            fsync_count() > before,
+            "append must fsync the raft log, not just flush"
+        );
+        drop(store);
+        let mut reopened = DiskLogStore::open(&path).await.unwrap();
+        let entries = RaftLogReader::try_get_log_entries(&mut reopened, 0..10)
+            .await
+            .unwrap();
+        assert_eq!(entries.len(), 1);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("log.lock"));
     }
