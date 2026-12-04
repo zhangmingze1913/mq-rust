@@ -34,3 +34,6 @@ path = "src/bin/mq-proxy.rs"
 [[bin]]
 name = "mq-bench"
 path = "src/bin/mq-bench.rs"
+
+[dev-dependencies]
+mq-client = { path = "../mq-client" }
