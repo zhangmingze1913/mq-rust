@@ -405,7 +405,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             match std::net::TcpStream::connect(&addr) {
                 Ok(mut stream) => {
                     tracing::info!(%addr, "connected to replica master");
-                    let mut acked = 0u64;
+                    // Announce the physical offset already persisted so the
+                    // master resumes from there instead of replaying everything.
+                    let resume = store.replica_position() as u64;
+                    let _ = std::io::Write::write_all(&mut stream, &resume.to_be_bytes());
                     loop {
                         let mut len = [0u8; 4];
                         if std::io::Read::read_exact(&mut stream, &mut len).is_err() {
@@ -417,9 +420,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         }
                         if let Ok((msg, _)) = mq_protocol::message::StoredMessage::decode(&payload)
                         {
-                            let _ = store.append(msg);
-                            acked += 1;
-                            let _ = std::io::Write::write_all(&mut stream, &acked.to_be_bytes());
+                            if store.append(msg).is_ok() {
+                                // Ack the offset, not a frame count: quorum is
+                                // evaluated against the appended position.
+                                let position = store.replica_position() as u64;
+                                let _ =
+                                    std::io::Write::write_all(&mut stream, &position.to_be_bytes());
+                            }
                         }
                     }
                     if let Some(admin) = &promote_to {

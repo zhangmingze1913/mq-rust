@@ -540,8 +540,11 @@ pub struct BrokerStore {
     cq_byte_offset_names: bool,
     replicas: Mutex<Vec<std::net::TcpStream>>,
     replica_tx: Mutex<Option<Sender<ReplicaCmd>>>,
+    /// Highest acked physical offset across replicas (reporting only).
     replica_acked: Arc<AtomicI64>,
     replica_ack_events: Arc<AtomicI64>,
+    /// Per-replica highest acked physical offset, used for quorum accounting.
+    replica_ack_slots: Arc<Mutex<Vec<Arc<AtomicI64>>>>,
     replica_active: Arc<AtomicBool>,
     sync_replicate: AtomicBool,
     sync_flush: AtomicBool,
@@ -593,6 +596,7 @@ impl BrokerStore {
             replica_tx: Mutex::new(None),
             replica_acked: Arc::new(AtomicI64::new(0)),
             replica_ack_events: Arc::new(AtomicI64::new(0)),
+            replica_ack_slots: Arc::new(Mutex::new(Vec::new())),
             replica_active: Arc::new(AtomicBool::new(false)),
             sync_replicate: AtomicBool::new(false),
             sync_flush: AtomicBool::new(false),
@@ -806,6 +810,7 @@ impl BrokerStore {
             replica_tx: Mutex::new(None),
             replica_acked: Arc::new(AtomicI64::new(0)),
             replica_ack_events: Arc::new(AtomicI64::new(0)),
+            replica_ack_slots: Arc::new(Mutex::new(Vec::new())),
             replica_active: Arc::new(AtomicBool::new(false)),
             sync_replicate: AtomicBool::new(false),
             sync_flush: AtomicBool::new(false),
@@ -1765,7 +1770,6 @@ impl BrokerStore {
                 }
             }
         }
-        let ack_events_before = self.replica_ack_events.load(Ordering::Relaxed);
         if self.replica_active.load(Ordering::Relaxed) {
             let replica_payload = msg.encode();
             self.broadcast_replica(&replica_payload);
@@ -1773,8 +1777,9 @@ impl BrokerStore {
         if persist && self.sync_replicate.load(Ordering::Relaxed) {
             let deadline = Instant::now()
                 + Duration::from_millis(self.replica_timeout_ms.load(Ordering::Relaxed));
-            let quorum = self.replica_quorum.load(Ordering::Relaxed).max(1) as i64;
-            while self.replica_ack_events.load(Ordering::Relaxed) < ack_events_before + quorum {
+            let quorum = self.replica_quorum.load(Ordering::Relaxed).max(1);
+            let target = msg.physical_offset;
+            while self.acked_replicas(target) < quorum {
                 if Instant::now() >= deadline {
                     return Err(MqError::Store("replica ack timeout".into()));
                 }
@@ -1899,7 +1904,17 @@ impl BrokerStore {
         self.replica_active.store(true, Ordering::Relaxed);
         let _ = stream.set_nodelay(true);
         let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
-        self.replay_to(&mut stream);
+        // The replica announces the physical offset it already has, so a
+        // reconnect resumes instead of replaying the whole log again.
+        let resume_from = read_replica_position(&mut stream).unwrap_or(0);
+        // Handshake done: acks may arrive minutes apart, so blocking reads.
+        let _ = stream.set_read_timeout(None);
+        self.replay_to(&mut stream, resume_from);
+        let slot = Arc::new(AtomicI64::new(resume_from));
+        self.replica_ack_slots
+            .lock()
+            .unwrap()
+            .push(Arc::clone(&slot));
         if let Ok(mut reader) = stream.try_clone() {
             let acked = Arc::clone(&self.replica_acked);
             let ack_events = Arc::clone(&self.replica_ack_events);
@@ -1910,7 +1925,9 @@ impl BrokerStore {
                     if reader.read_exact(&mut buf).is_err() {
                         break;
                     }
-                    acked.store(u64::from_be_bytes(buf) as i64, Ordering::Relaxed);
+                    let position = u64::from_be_bytes(buf) as i64;
+                    slot.store(position, Ordering::Relaxed);
+                    acked.fetch_max(position, Ordering::Relaxed);
                     ack_events.fetch_add(1, Ordering::Relaxed);
                 }
             });
@@ -1949,7 +1966,7 @@ impl BrokerStore {
         self.replica_acked.load(Ordering::Relaxed)
     }
 
-    fn replay_to(&self, stream: &mut std::net::TcpStream) {
+    fn replay_to(&self, stream: &mut std::net::TcpStream, from_offset: i64) {
         use std::io::Write;
         let topics: Vec<_> = self.topics.read().unwrap().values().cloned().collect();
         for topic in topics {
@@ -1957,6 +1974,9 @@ impl BrokerStore {
             for queue in &topic.queues {
                 let messages = queue.read().unwrap().messages.clone();
                 for msg in messages {
+                    if msg.physical_offset < from_offset {
+                        continue;
+                    }
                     let payload = msg.encode();
                     let mut frame = Vec::with_capacity(4 + payload.len());
                     frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
@@ -1967,6 +1987,27 @@ impl BrokerStore {
                 }
             }
         }
+    }
+
+    /// Number of attached replicas whose acked physical offset covers `target`.
+    pub fn acked_replicas(&self, target: i64) -> usize {
+        self.replica_ack_slots
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|slot| slot.load(Ordering::Relaxed) >= target)
+            .count()
+    }
+
+    /// Physical position this broker has persisted; a replica sends it when it
+    /// (re)connects so the master can resume from there.
+    pub fn replica_position(&self) -> i64 {
+        let mut max = 0i64;
+        for log in &self.logs {
+            let log = log.lock().unwrap();
+            max = max.max(log.len() as i64);
+        }
+        max
     }
 
     fn broadcast_replica(&self, payload: &[u8]) {
@@ -3002,6 +3043,15 @@ impl BrokerStore {
     }
 }
 
+/// Read the resume offset a replica sends right after connecting.
+fn read_replica_position(stream: &mut std::net::TcpStream) -> Option<i64> {
+    use std::io::Read;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(2000)));
+    let mut buf = [0u8; 8];
+    stream.read_exact(&mut buf).ok()?;
+    Some(u64::from_be_bytes(buf) as i64)
+}
+
 pub fn run_replica_writer(rx: Receiver<ReplicaCmd>) {
     use std::io::Write;
     let mut streams: Vec<std::net::TcpStream> = Vec::new();
@@ -3677,6 +3727,110 @@ mod tests {
         // recovery across the switch needs the migration tool planned for M3.5.
         // Only the index-file relocation is asserted here.
         drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replica_resumes_from_announced_position() {
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-replica-resume-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(BrokerStore::open(&dir, 1).unwrap());
+        let mut offsets = Vec::new();
+        for seq in 0..5 {
+            let mut msg = sample("replay", 0);
+            msg.msg_id = format!("replay-{seq}");
+            offsets.push(store.append(msg).unwrap().physical_offset);
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let serving = Arc::clone(&store);
+        let handle = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            serving.add_replica(stream);
+        });
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        // Announce the third message's offset: replay must start there.
+        std::io::Write::write_all(&mut client, &(offsets[2] as u64).to_be_bytes()).unwrap();
+        let mut ids = Vec::new();
+        loop {
+            let mut len = [0u8; 4];
+            if client.read_exact(&mut len).is_err() {
+                break;
+            }
+            let mut payload = vec![0u8; u32::from_be_bytes(len) as usize];
+            if client.read_exact(&mut payload).is_err() {
+                break;
+            }
+            let (msg, _) = mq_protocol::message::StoredMessage::decode(&payload).unwrap();
+            ids.push(msg.msg_id);
+        }
+        assert_eq!(
+            ids,
+            vec![
+                "replay-2".to_string(),
+                "replay-3".to_string(),
+                "replay-4".to_string()
+            ],
+            "master replays only messages at/after the announced offset"
+        );
+        drop(client);
+        let _ = handle.join();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quorum_tracks_acked_offsets() {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-replica-quorum-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(BrokerStore::open(&dir, 1).unwrap());
+        store.set_sync_replicate(true, 2_000);
+        store.set_replica_quorum(1);
+        store
+            .replica_ack_slots
+            .lock()
+            .unwrap()
+            .push(Arc::new(AtomicI64::new(0)));
+        let acked = Arc::clone(&store);
+        let mut first = sample("quorum", 0);
+        first.msg_id = "quorum-0".into();
+        assert!(store.append(first).is_ok(), "offset 0 needs no ack");
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            // No ack frame is sent: a covering offset alone must satisfy quorum.
+            acked.replica_ack_slots.lock().unwrap()[0].store(i64::MAX, Ordering::Relaxed);
+        });
+        let mut msg = sample("quorum", 0);
+        msg.msg_id = "quorum-1".into();
+        assert!(store.append(msg).is_ok(), "covered offset satisfies quorum");
+        assert_eq!(store.acked_replicas(i64::MAX), 1);
+
+        // Quorum 2 cannot be met by one replica, so the append must time out.
+        store.set_sync_replicate(true, 100);
+        store.set_replica_quorum(2);
+        let mut msg = sample("quorum", 0);
+        msg.msg_id = "quorum-2".into();
+        assert!(
+            store.append(msg).is_err(),
+            "quorum above the attached replica count times out"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
