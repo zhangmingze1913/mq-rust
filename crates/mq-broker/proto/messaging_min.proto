@@ -376,6 +376,42 @@ message DescribeGroupAccumulationResponse {
   map<string, GroupAccumulation> lite_topic_accumulation = 4;
 }
 
+message ListMessageRequest {
+  optional string deployment_name = 1;
+  Resource topic = 2;
+  int32 max_message_nums = 3;
+  google.protobuf.Timestamp begin_timestamp = 4;
+  google.protobuf.Timestamp end_timestamp = 5;
+  oneof search_key {
+    string message_id = 6;
+    string message_key = 7;
+    string subscription = 8;
+    string lite_topic = 14;
+  }
+  optional string scroll_id = 9;
+  optional int32 page_num = 10;
+  optional int32 page_size = 11;
+  optional string broker_name = 12;
+  optional int32 queue_id = 13;
+}
+
+message ListMessageResponse {
+  Status status = 1;
+  repeated Message messages = 2;
+  string scroll_id = 3;
+}
+
+message ResetGroupOffsetRequest {
+  optional string deployment_name = 1;
+  Resource group = 2;
+  Resource topic = 3;
+  google.protobuf.Timestamp reset_timestamp = 4;
+}
+
+message ResetGroupOffsetResponse {
+  Status status = 1;
+}
+
 message GetTopicRouteRequest {
   enum NetworkType {
     INTERNAL = 0;
@@ -415,6 +451,8 @@ service Admin {
   rpc GetProxyRuntimeStats(GetProxyRuntimeStatsRequest) returns (GetProxyRuntimeStatsResponse) {}
   rpc ListSubscription(ListSubscriptionRequest) returns (ListSubscriptionResponse) {}
   rpc DescribeGroupAccumulation(DescribeGroupAccumulationRequest) returns (DescribeGroupAccumulationResponse) {}
+  rpc QueryMessage(ListMessageRequest) returns (ListMessageResponse) {}
+  rpc ResetGroupOffset(ResetGroupOffsetRequest) returns (ResetGroupOffsetResponse) {}
 }
 
 service MessagingService {

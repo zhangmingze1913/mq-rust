@@ -1062,6 +1062,87 @@ impl MqAdmin for MessagingAdminSvc {
             },
         ))
     }
+
+    async fn query_message(
+        &self,
+        request: Request<messaging::ListMessageRequest>,
+    ) -> Result<Response<messaging::ListMessageResponse>, Status> {
+        let request = request.into_inner();
+        let topic = request.topic.map(|topic| topic.name).unwrap_or_default();
+        let max = request.max_message_nums.clamp(1, 200) as usize;
+        let begin = timestamp_ms(&request.begin_timestamp, 0);
+        let end = timestamp_ms(&request.end_timestamp, mq_common::now_ms());
+        let messages = match request.search_key {
+            Some(messaging::list_message_request::SearchKey::MessageId(message_id)) => {
+                self.store.message_by_id(&message_id).into_iter().collect()
+            }
+            Some(messaging::list_message_request::SearchKey::MessageKey(key)) => self
+                .store
+                .query_by_key(&topic, &key, max)
+                .unwrap_or_default(),
+            Some(messaging::list_message_request::SearchKey::Subscription(key)) => self
+                .store
+                .query_by_key(&topic, &key, max)
+                .unwrap_or_default(),
+            Some(messaging::list_message_request::SearchKey::LiteTopic(_)) | None => {
+                if topic.is_empty() {
+                    return Ok(Response::new(messaging::ListMessageResponse {
+                        status: Some(grpc_status(
+                            messaging::Code::BadRequest,
+                            "topic or search key is required",
+                        )),
+                        messages: Vec::new(),
+                        scroll_id: String::new(),
+                    }));
+                }
+                self.store
+                    .query_by_time(begin, end, max)
+                    .unwrap_or_default()
+            }
+        };
+        let messages = messages
+            .into_iter()
+            .map(|stored| {
+                let mut message = message_to_proto("", stored);
+                if let Some(system) = message.system_properties.as_mut() {
+                    system.receipt_handle = None;
+                    system.invisible_duration = None;
+                    system.delivery_attempt = None;
+                }
+                message
+            })
+            .collect();
+        Ok(Response::new(messaging::ListMessageResponse {
+            status: Some(status_ok()),
+            messages,
+            scroll_id: String::new(),
+        }))
+    }
+
+    async fn reset_group_offset(
+        &self,
+        request: Request<messaging::ResetGroupOffsetRequest>,
+    ) -> Result<Response<messaging::ResetGroupOffsetResponse>, Status> {
+        let request = request.into_inner();
+        let group = request.group.map(|group| group.name).unwrap_or_default();
+        let topic = request.topic.map(|topic| topic.name).unwrap_or_default();
+        if group.is_empty() || topic.is_empty() {
+            return Ok(Response::new(messaging::ResetGroupOffsetResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "group and topic are required",
+                )),
+            }));
+        }
+        let timestamp = timestamp_ms(&request.reset_timestamp, mq_common::now_ms());
+        for queue_id in 0..self.store.queue_nums().max(1) {
+            let offset = self.store.offset_by_timestamp(&topic, queue_id, timestamp);
+            self.store.update_offset(&group, &topic, queue_id, offset);
+        }
+        Ok(Response::new(messaging::ResetGroupOffsetResponse {
+            status: Some(status_ok()),
+        }))
+    }
 }
 
 pub struct GrpcTls {

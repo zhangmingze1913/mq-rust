@@ -14,10 +14,11 @@ use mq_broker::grpc::messaging::{
     receive_message_response::Content, AckMessageEntry, AckMessageRequest, AdminSendMessageRequest,
     ChangeInvisibleDurationRequest, ClientType, Code, DescribeGroupAccumulationRequest,
     DescribeTopicStatusRequest, EndTransactionRequest, GetProxyRuntimeStatsRequest,
-    GetTopicRouteRequest, HeartbeatRequest, ListSubscriptionRequest, Message, MessageQueue,
-    MessageType, NotifyClientTerminationRequest, Permission, QueryAssignmentRequest,
-    QueryRouteRequest, ReceiveMessageRequest, Resource, SendMessageRequest, Settings,
-    SystemProperties, TelemetryCommand, TransactionResolution, TransactionSource,
+    GetTopicRouteRequest, HeartbeatRequest, ListMessageRequest, ListSubscriptionRequest, Message,
+    MessageQueue, MessageType, NotifyClientTerminationRequest, Permission, QueryAssignmentRequest,
+    QueryRouteRequest, ReceiveMessageRequest, ResetGroupOffsetRequest, Resource,
+    SendMessageRequest, Settings, SystemProperties, TelemetryCommand, TransactionResolution,
+    TransactionSource,
 };
 use mq_client::Consumer;
 
@@ -1034,6 +1035,151 @@ fn grpc_admin_accumulation_and_subscriptions() {
         .into_inner();
     assert_eq!(subscriptions.status.as_ref().unwrap().code, Code::Ok as i32);
     assert!(subscriptions.subscription_info.is_empty());
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_admin_query_message_and_reset_offset() {
+    let dir = temp_dir("grpc-admin-query");
+    std::fs::create_dir_all(&dir).unwrap();
+    let remoting = free_port();
+    let grpc = free_port();
+    let mut child = spawn_broker(&dir, remoting, grpc);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut admin = runtime
+        .block_on(AdminClient::connect(format!("http://127.0.0.1:{grpc}")))
+        .expect("connect admin");
+
+    let mut message_ids = Vec::new();
+    for (seq, key) in ["k0", "k1"].iter().enumerate() {
+        let sent = runtime
+            .block_on(admin.admin_send_message(AdminSendMessageRequest {
+                deployment_name: None,
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "query-topic".into(),
+                }),
+                tag: None,
+                key: Some((*key).to_string()),
+                body: format!("query-{seq}").into_bytes(),
+                user_properties: std::collections::HashMap::new(),
+                system_properties: None,
+                ext_info: std::collections::HashMap::new(),
+            }))
+            .expect("admin send")
+            .into_inner();
+        message_ids.push(sent.message_id);
+    }
+
+    let request = |search_key| ListMessageRequest {
+        deployment_name: None,
+        topic: Some(Resource {
+            resource_namespace: String::new(),
+            name: "query-topic".into(),
+        }),
+        max_message_nums: 10,
+        begin_timestamp: None,
+        end_timestamp: None,
+        search_key,
+        scroll_id: None,
+        page_num: None,
+        page_size: None,
+        broker_name: None,
+        queue_id: None,
+    };
+
+    let by_id = runtime
+        .block_on(admin.query_message(request(Some(
+            mq_broker::grpc::messaging::list_message_request::SearchKey::MessageId(
+                message_ids[0].clone(),
+            ),
+        ))))
+        .expect("query by id")
+        .into_inner();
+    assert_eq!(by_id.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert_eq!(by_id.messages.len(), 1);
+    assert_eq!(by_id.messages[0].body, b"query-0");
+
+    let by_key = runtime
+        .block_on(admin.query_message(request(Some(
+            mq_broker::grpc::messaging::list_message_request::SearchKey::MessageKey("k1".into()),
+        ))))
+        .expect("query by key")
+        .into_inner();
+    assert_eq!(by_key.messages.len(), 1);
+    assert_eq!(by_key.messages[0].body, b"query-1");
+
+    let by_time = runtime
+        .block_on(admin.query_message(request(None)))
+        .expect("query by time")
+        .into_inner();
+    assert!(by_time.messages.len() >= 2);
+    let bodies: Vec<Vec<u8>> = by_time.messages.iter().map(|m| m.body.clone()).collect();
+    assert!(bodies.contains(&b"query-0".to_vec()));
+    assert!(bodies.contains(&b"query-1".to_vec()));
+
+    let reset = runtime
+        .block_on(admin.reset_group_offset(ResetGroupOffsetRequest {
+            deployment_name: None,
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "reset-group".into(),
+            }),
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "query-topic".into(),
+            }),
+            reset_timestamp: Some(prost_types::Timestamp {
+                seconds: mq_common::now_ms() / 1_000 + 1,
+                nanos: 0,
+            }),
+        }))
+        .expect("reset offset")
+        .into_inner();
+    assert_eq!(reset.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let accumulated = runtime
+        .block_on(
+            admin.describe_group_accumulation(DescribeGroupAccumulationRequest {
+                deployment_name: None,
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "reset-group".into(),
+                }),
+                topics: vec![Resource {
+                    resource_namespace: String::new(),
+                    name: "query-topic".into(),
+                }],
+                lite_topic: None,
+            }),
+        )
+        .expect("accumulation after reset")
+        .into_inner();
+    assert_eq!(accumulated.accumulation.as_ref().unwrap().accumulation, 0);
+
+    let missing = runtime
+        .block_on(admin.reset_group_offset(ResetGroupOffsetRequest {
+            deployment_name: None,
+            group: None,
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "query-topic".into(),
+            }),
+            reset_timestamp: None,
+        }))
+        .expect("reset without group")
+        .into_inner();
+    assert_eq!(
+        missing.status.as_ref().unwrap().code,
+        Code::BadRequest as i32
+    );
 
     let _ = child.kill();
     let _ = child.wait();
