@@ -79,6 +79,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             broker_name: broker_name.to_string(),
                             broker_id: entry.get("brokerId").and_then(|v| v.as_u64()).unwrap_or(0),
                             addr: addr.to_string(),
+                            topic_queue_nums: std::collections::HashMap::new(),
+                            default_queue_nums: None,
                             topics: entry
                                 .get("topics")
                                 .and_then(|v| v.as_array())

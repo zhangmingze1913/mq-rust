@@ -733,6 +733,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         broker_number,
                         &advertise,
                         &topics,
+                        queues,
                     )
                     .await
                     {
@@ -1237,6 +1238,7 @@ async fn register_broker(
     broker_id: u64,
     addr: &str,
     topics: &[String],
+    queues: i32,
 ) -> Result<i32, String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut stream = tokio::net::TcpStream::connect(namesrv)
@@ -1248,10 +1250,21 @@ async fn register_broker(
     cmd.put_ext("brokerName", broker_name);
     cmd.put_ext("brokerId", broker_id.to_string());
     cmd.put_ext("brokerAddr", addr);
+    cmd.put_ext("defaultTopicQueueNums", queues.to_string());
     if !topics.is_empty() {
         let table: serde_json::Map<String, serde_json::Value> = topics
             .iter()
-            .map(|topic| (topic.clone(), serde_json::json!({ "topicName": topic })))
+            .map(|topic| {
+                (
+                    topic.clone(),
+                    serde_json::json!({
+                        "topicName": topic,
+                        "readQueueNums": queues,
+                        "writeQueueNums": queues,
+                        "perm": 6,
+                    }),
+                )
+            })
             .collect();
         let body = serde_json::json!({
             "topicConfigTable": table,

@@ -28,6 +28,12 @@ pub struct BrokerRoute {
     /// reported" (older broker / pre-topic registration), which keeps route
     /// lookups permissive.
     pub topics: Vec<String>,
+    /// Queue count reported per topic (`TopicConfig.readQueueNums`); falls back
+    /// to the namesrv-wide `queues` when absent.
+    pub topic_queue_nums: HashMap<String, i32>,
+    /// Broker-wide `defaultTopicQueueNums` reported at registration; used for
+    /// topics that have no explicit TopicConfig entry (auto-created topics).
+    pub default_queue_nums: Option<i32>,
     /// Wall-clock milliseconds of the last register/heartbeat.
     pub last_seen_ms: i64,
 }
@@ -89,7 +95,7 @@ impl RouteTable {
         self.brokers.read().unwrap().values().cloned().collect()
     }
 
-    /// Update the topic list a broker reported (called on every registration).
+    /// Update the topic list (and per-topic queue counts) a broker reported.
     pub fn set_topics(
         &self,
         cluster: &str,
@@ -97,9 +103,23 @@ impl RouteTable {
         broker_id: u64,
         topics: Vec<String>,
     ) {
+        let queue_nums = std::collections::HashMap::new();
+        self.set_topics_with_queue_nums(cluster, broker_name, broker_id, topics, queue_nums);
+    }
+
+    /// Update the topic list and the queue count reported for each topic.
+    pub fn set_topics_with_queue_nums(
+        &self,
+        cluster: &str,
+        broker_name: &str,
+        broker_id: u64,
+        topics: Vec<String>,
+        topic_queue_nums: HashMap<String, i32>,
+    ) {
         let mut brokers = self.brokers.write().unwrap();
         if let Some(route) = brokers.get_mut(&key(cluster, broker_name, broker_id)) {
             route.topics = topics;
+            route.topic_queue_nums = topic_queue_nums;
             route.last_seen_ms = mq_common::now_ms();
         }
     }
@@ -153,11 +173,13 @@ mod tests {
 
     fn route(name: &str, id: u64, addr: &str) -> BrokerRoute {
         BrokerRoute {
+            default_queue_nums: None,
             cluster: "DefaultCluster".into(),
             broker_name: name.into(),
             broker_id: id,
             addr: addr.into(),
             topics: Vec::new(),
+            topic_queue_nums: HashMap::new(),
             last_seen_ms: mq_common::now_ms(),
         }
     }

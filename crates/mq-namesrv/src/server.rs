@@ -444,7 +444,7 @@ fn to_io(e: mq_common::MqError) -> std::io::Error {
 /// RocketMQ sends `RegisterBrokerBody {topicConfigTable, filterServerList}`;
 /// this also accepts a bare string array so tests (and future brokers) can send
 /// the short form.
-fn registration_topics(body: &[u8]) -> Vec<String> {
+fn registration_topic_configs(body: &[u8]) -> Vec<(String, Option<i32>)> {
     if body.is_empty() {
         return Vec::new();
     }
@@ -452,12 +452,23 @@ fn registration_topics(body: &[u8]) -> Vec<String> {
         return Vec::new();
     };
     if let Some(table) = value.get("topicConfigTable").and_then(|v| v.as_object()) {
-        return table.keys().cloned().collect();
+        return table
+            .iter()
+            .map(|(topic, config)| {
+                let nums = config
+                    .get("writeQueueNums")
+                    .or_else(|| config.get("readQueueNums"))
+                    .and_then(|value| value.as_i64())
+                    .map(|value| value as i32)
+                    .filter(|value| *value > 0);
+                (topic.clone(), nums)
+            })
+            .collect();
     }
     if let Some(list) = value.as_array() {
         return list
             .iter()
-            .filter_map(|entry| entry.as_str().map(str::to_string))
+            .filter_map(|entry| entry.as_str().map(|topic| (topic.to_string(), None)))
             .collect();
     }
     Vec::new()
@@ -533,6 +544,17 @@ fn route_for(state: &NameServerConfig, topic: &str) -> TopicRouteData {
     } else {
         routes
     };
+    let topic_queue_nums = selected
+        .iter()
+        .filter_map(|route| route.topic_queue_nums.get(topic).copied())
+        .max()
+        .or_else(|| {
+            selected
+                .iter()
+                .filter_map(|route| route.default_queue_nums)
+                .max()
+        })
+        .unwrap_or(state.queues);
     let mut groups: BTreeMap<(String, String), BTreeMap<u64, String>> = BTreeMap::new();
     for route in selected {
         groups
@@ -545,8 +567,8 @@ fn route_for(state: &NameServerConfig, topic: &str) -> TopicRouteData {
     for ((cluster, broker_name), addrs) in groups {
         queue_datas.push(QueueData {
             broker_name: broker_name.clone(),
-            read_queue_nums: state.queues,
-            write_queue_nums: state.queues,
+            read_queue_nums: topic_queue_nums,
+            write_queue_nums: topic_queue_nums,
             perm: 6,
             topic_sys_flag: 0,
         });
@@ -678,13 +700,29 @@ fn handle_command(
                         broker_id,
                         addr: addr.to_string(),
                         topics: Vec::new(),
+                        topic_queue_nums: std::collections::HashMap::new(),
+                        default_queue_nums: ext
+                            .and_then(|m| m.get("defaultTopicQueueNums"))
+                            .and_then(|value| value.parse::<i32>().ok()),
                         last_seen_ms: mq_common::now_ms(),
                     })?;
-                    let topics = registration_topics(&cmd.body);
+                    let configs = registration_topic_configs(&cmd.body);
+                    let topics: Vec<String> =
+                        configs.iter().map(|(topic, _)| topic.clone()).collect();
                     if !topics.is_empty() {
-                        state
-                            .routes
-                            .set_topics(&cluster, &broker_name, broker_id, topics);
+                        let mut queue_nums = std::collections::HashMap::new();
+                        for (topic, nums) in &configs {
+                            if let Some(nums) = nums {
+                                queue_nums.insert(topic.clone(), *nums);
+                            }
+                        }
+                        state.routes.set_topics_with_queue_nums(
+                            &cluster,
+                            &broker_name,
+                            broker_id,
+                            topics,
+                            queue_nums,
+                        );
                     }
                     // The static address backs the admin/fence endpoints. Let the
                     // first registered master (or this namesrv's configured
