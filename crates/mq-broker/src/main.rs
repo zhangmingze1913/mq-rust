@@ -76,8 +76,8 @@ struct Args {
     replica_of: Option<String>,
     #[arg(long)]
     promote_to: Option<String>,
-    #[arg(long, default_value = "127.0.0.1:10921")]
-    advertise_addr: String,
+    #[arg(long)]
+    advertise_addr: Option<String>,
     #[arg(long, default_value_t = 1000)]
     flush_interval_ms: u64,
     #[arg(long, default_value_t = 60000)]
@@ -159,10 +159,10 @@ struct Args {
     tc_url: Option<String>,
     #[arg(long, default_value_t = false)]
     leader_lease: bool,
-    #[arg(long, default_value = "broker-a")]
-    broker_id: String,
-    #[arg(long, default_value = "DefaultCluster")]
-    cluster: String,
+    #[arg(long)]
+    broker_id: Option<String>,
+    #[arg(long)]
+    cluster: Option<String>,
     #[arg(long, default_value_t = 5000)]
     lease_ttl_ms: u64,
     #[arg(long)]
@@ -197,6 +197,9 @@ struct BrokerProperties {
     store_root: Option<String>,
     namesrv: Option<String>,
     queues: Option<i32>,
+    broker_name: Option<String>,
+    broker_ip: Option<String>,
+    cluster: Option<String>,
 }
 
 fn read_properties(path: &std::path::Path) -> Result<Vec<(String, String)>, String> {
@@ -241,6 +244,9 @@ impl BrokerProperties {
                     );
                 }
                 "storePathRootDir" => properties.store_root = Some(value),
+                "brokerName" => properties.broker_name = Some(value),
+                "brokerIP1" => properties.broker_ip = Some(value),
+                "brokerClusterName" => properties.cluster = Some(value),
                 "namesrvAddr" => properties.namesrv = Some(value),
                 "defaultTopicQueueNums" => {
                     properties.queues =
@@ -287,6 +293,25 @@ fn apply_config_file(args: &mut Args) -> Result<(), String> {
     if args.queues.is_none() {
         args.queues = properties.queues;
     }
+    if args.broker_id.is_none() {
+        args.broker_id = properties.broker_name;
+    }
+    if args.cluster.is_none() {
+        args.cluster = properties.cluster;
+    }
+    if args.advertise_addr.is_none() {
+        if let Some(ip) = properties.broker_ip {
+            // RocketMQ splits brokerIP1 and listenPort; the Remoting address
+            // mq-rust advertises needs both, so reuse the effective listen port.
+            let port = args
+                .listen
+                .as_deref()
+                .and_then(|listen| listen.rsplit(':').next())
+                .and_then(|port| port.parse::<u16>().ok())
+                .unwrap_or(10921);
+            args.advertise_addr = Some(format!("{ip}:{port}"));
+        }
+    }
     Ok(())
 }
 
@@ -308,6 +333,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .store_root
         .clone()
         .unwrap_or_else(|| "./data/broker".to_string());
+    let advertise_addr = args
+        .advertise_addr
+        .clone()
+        .unwrap_or_else(|| "127.0.0.1:10921".to_string());
+    let broker_name = args
+        .broker_id
+        .clone()
+        .unwrap_or_else(|| "broker-a".to_string());
+    let cluster = args
+        .cluster
+        .clone()
+        .unwrap_or_else(|| "DefaultCluster".to_string());
     let listen: std::net::SocketAddr = listen_str.parse()?;
     let commitlog_format = match args.commitlog_format.to_ascii_lowercase().as_str() {
         "mqrust" => mq_store::RecordFormat::MqRust,
@@ -382,7 +419,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let advertise = args
             .advertise
             .clone()
-            .unwrap_or_else(|| args.advertise_addr.clone());
+            .unwrap_or_else(|| advertise_addr.clone());
         let read_only = Arc::clone(&read_only);
         let raft_leader = Arc::clone(&raft_leader);
         let fallback_broker_id = args.raft_id.saturating_sub(1);
@@ -501,7 +538,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     );
     if let Some(admin) = args.fence_url.clone() {
         let read_only = Arc::clone(&read_only);
-        let advertise = args.advertise_addr.clone();
+        let advertise = advertise_addr.clone();
         let interval = args.fence_interval_ms.max(500);
         let epoch_path = std::path::Path::new(&store_root).join("fence_epoch");
         let fence_token = args.fence_token.clone();
@@ -549,7 +586,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Some(addr) = args.replica_of.clone() {
         let store = Arc::clone(&store);
         let promote_to = args.promote_to.clone();
-        let advertise = args.advertise_addr.clone();
+        let advertise = advertise_addr.clone();
         std::thread::spawn(move || loop {
             match std::net::TcpStream::connect(&addr) {
                 Ok(mut stream) => {
@@ -646,7 +683,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Some(inbox),
         admin_addr,
         Arc::clone(&read_only),
-        args.advertise_addr.clone(),
+        advertise_addr.clone(),
         args.fence_token.clone(),
         args.admin_token.clone(),
         Arc::clone(&trace),
@@ -672,12 +709,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .filter(|entry| !entry.is_empty())
             .map(str::to_string)
             .collect();
-        let cluster = args.cluster.clone();
-        let broker_name = args.broker_id.clone();
+        let cluster = cluster.clone();
+        let broker_name = broker_name.clone();
         let advertise = args
             .advertise
             .clone()
-            .unwrap_or_else(|| args.advertise_addr.clone());
+            .unwrap_or_else(|| advertise_addr.clone());
         let broker_number = args.broker_number;
         let interval = args.register_interval_ms;
         let topic_store = Arc::clone(&store);
@@ -929,8 +966,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         listen,
         store,
         store_port: listen.port(),
-        broker_name: args.broker_id.clone(),
-        cluster: args.cluster.clone(),
+        broker_name: broker_name.clone(),
+        cluster: cluster.clone(),
         metrics,
         producers,
         audit,
@@ -970,7 +1007,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .map(|admin| (admin.clone(), advertise));
             mq_broker::server::spawn_leader_lease(
                 urls,
-                args.broker_id.clone(),
+                broker_name.clone(),
                 std::sync::Arc::clone(&config.read_only),
                 args.lease_ttl_ms.max(1000),
                 route_admin,
@@ -978,7 +1015,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     if let Some(addr) = args.grpc_listen {
-        let advertise = args.advertise_addr.clone();
+        let advertise = advertise_addr.clone();
         let store = std::sync::Arc::clone(&config.store);
         let metrics = std::sync::Arc::clone(&config.metrics);
         let tls = match (&args.grpc_tls_cert, &args.grpc_tls_key) {
@@ -1317,6 +1354,22 @@ mod config_tests {
         assert_eq!(args.store_root.as_deref(), Some("/tmp/mq-store-r620"));
         assert_eq!(args.namesrv.as_deref(), Some("1.2.3.4:9876"));
         assert_eq!(args.queues, Some(2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn properties_file_supplies_broker_identity() {
+        let dir = temp_dir("identity");
+        let path = write_config(
+            &dir,
+            "broker.properties",
+            "listenPort=12345\nbrokerName=cfg-broker\nbrokerClusterName=cfg-cluster\nbrokerIP1=10.0.0.9\n",
+        );
+        let mut args = Args::parse_from(["mq-broker", "--config-file", path.to_str().unwrap()]);
+        apply_config_file(&mut args).unwrap();
+        assert_eq!(args.broker_id.as_deref(), Some("cfg-broker"));
+        assert_eq!(args.cluster.as_deref(), Some("cfg-cluster"));
+        assert_eq!(args.advertise_addr.as_deref(), Some("10.0.0.9:12345"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

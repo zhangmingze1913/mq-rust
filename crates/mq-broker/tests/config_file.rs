@@ -196,3 +196,40 @@ fn cli_role_overrides_config_file() {
 fn config_file_listen_port_is_used_without_cli_flag() {
     scenario("defaultTopicQueueNums=2\n", &[], 0, 0, false);
 }
+
+#[test]
+fn config_file_provides_broker_identity() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-cfg-identity-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let port = free_port();
+    let config = format!(
+        "listenPort={port}\nbrokerName=cfg-broker\nbrokerClusterName=cfg-cluster\nbrokerIP1=127.0.0.1\n"
+    );
+    let (broker, port) = start(&dir, &config, &[], port, false);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let response = call(
+        &mut stream,
+        RemotingCommand::request(request_code::GET_BROKER_CONFIG, 7),
+    );
+    assert_eq!(response.code, 0, "GET_BROKER_CONFIG: {:?}", response.remark);
+    let body = String::from_utf8_lossy(&response.body);
+    assert!(body.contains("brokerName=cfg-broker"), "body: {body}");
+    assert!(body.contains("clusterName=cfg-cluster"), "body: {body}");
+    assert!(body.contains("brokerIP1=127.0.0.1"), "body: {body}");
+    assert!(body.contains(&format!("listenPort={port}")), "body: {body}");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
