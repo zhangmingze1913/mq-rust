@@ -1,0 +1,142 @@
+//! R632: an out-of-range queue id must produce a MESSAGE_ILLEGAL response and
+//! keep the connection usable (4.9.8 clients otherwise wait for their send
+//! timeout, because the broker used to drop the connection).
+use bytes::BytesMut;
+use mq_protocol::{decode_frame, request_code, response_code, RemotingCommand};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct Broker {
+    child: Child,
+    dir: std::path::PathBuf,
+}
+
+impl Drop for Broker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn free_port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+    listener.local_addr().unwrap().port()
+}
+
+fn start(dir: &std::path::Path, queues: i32) -> (Broker, u16) {
+    for _ in 0..5 {
+        let port = free_port();
+        let metrics = free_port();
+        let admin = free_port();
+        let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
+        let err = log.try_clone().unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mq-broker"));
+        command
+            .arg("--listen")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--advertise-addr")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--store-root")
+            .arg(dir)
+            .arg("--queues")
+            .arg(queues.to_string())
+            .arg("--flush-disk-type")
+            .arg("async")
+            .arg("--metrics-listen")
+            .arg(format!("127.0.0.1:{metrics}"))
+            .arg("--admin-listen")
+            .arg(format!("127.0.0.1:{admin}"))
+            .arg("--audit-path")
+            .arg(dir.join("audit.log"))
+            .arg("--inbox-path")
+            .arg(dir.join("inbox.log"))
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(err));
+        let mut broker = Broker {
+            child: command.spawn().expect("spawn mq-broker"),
+            dir: dir.to_path_buf(),
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                return (broker, port);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = broker.child.kill();
+        let _ = broker.child.wait();
+    }
+    panic!("could not start a broker");
+}
+
+fn call(stream: &mut TcpStream, cmd: RemotingCommand) -> RemotingCommand {
+    stream.write_all(&cmd.encode().unwrap()).unwrap();
+    let mut buf = BytesMut::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let n = stream.read(&mut chunk).expect("read response");
+        assert!(n > 0, "broker closed the connection instead of answering");
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(frame) = decode_frame(&mut buf).unwrap() {
+            return RemotingCommand::decode(frame).unwrap();
+        }
+    }
+}
+
+fn send(stream: &mut TcpStream, topic: &str, queue_id: i32) -> RemotingCommand {
+    let mut cmd = RemotingCommand::request(request_code::SEND_MESSAGE, 1);
+    cmd.put_ext("producerGroup", "invalid-queue-producer");
+    cmd.put_ext("topic", topic);
+    cmd.put_ext("queueId", queue_id.to_string());
+    cmd.put_ext("sysFlag", "0");
+    cmd.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+    cmd.put_ext("flag", "0");
+    cmd.body = bytes::Bytes::from_static(b"payload");
+    call(stream, cmd)
+}
+
+#[test]
+fn out_of_range_queue_returns_message_illegal_and_keeps_connection() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-invalid-queue-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let rejected = send(&mut stream, "invalid-queue-topic", 5);
+    assert_eq!(
+        rejected.code,
+        response_code::MESSAGE_ILLEGAL,
+        "expected MESSAGE_ILLEGAL, got {} ({:?})",
+        rejected.code,
+        rejected.remark
+    );
+    let remark = rejected.remark.unwrap_or_default();
+    assert!(remark.contains("out of range"), "remark: {remark}");
+
+    // The same connection must still serve a valid send.
+    let accepted = send(&mut stream, "invalid-queue-topic", 0);
+    assert_eq!(
+        accepted.code,
+        response_code::SUCCESS,
+        "connection unusable after rejection: {} ({:?})",
+        accepted.code,
+        accepted.remark
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

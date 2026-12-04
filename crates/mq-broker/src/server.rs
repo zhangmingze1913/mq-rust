@@ -767,6 +767,19 @@ async fn handle_command(
             };
             let req = SendMessageRequest::from_ext(ext, cmd.code == request_code::SEND_MESSAGE_V2)?;
             let queue_id = if req.queue_id < 0 { 0 } else { req.queue_id };
+            // Answer an out-of-range queue instead of failing the store write:
+            // a closed connection makes 4.9.8 clients wait for their send timeout.
+            if queue_id >= config.store.queue_nums() {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::MESSAGE_ILLEGAL, opaque).with_remark(
+                        format!(
+                            "queue id {queue_id} out of range for topic {} (queues={})",
+                            req.topic,
+                            config.store.queue_nums()
+                        ),
+                    ),
+                ));
+            }
             let body_len = cmd.body.len() as u64;
             // The Java client may fall back to sending a normal message to
             // %RETRY%group when CONSUMER_SEND_MSG_BACK fails. Enforce the
