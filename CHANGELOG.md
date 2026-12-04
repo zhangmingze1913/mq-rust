@@ -61,6 +61,7 @@
 - 配置扩展：`listenPort`/`storePathRootDir`/`namesrvAddr`/`defaultTopicQueueNums` 也可由配置文件提供；`--listen`/`--store-root`/`--namesrv`/`--queues` 改为可选并计算生效值。
 - 配置身份：`brokerName`/`brokerClusterName`/`brokerIP1` 由配置文件提供；`brokerIP1` 与生效 `listenPort` 拼成 advertise 地址，`--broker-id`/`--cluster`/`--advertise-addr` 改为可选。
 - 文档复核：R623 逐项核对 4.9.8 G1–G20 的代码证据，修正 G5（39 为出站回查）、G6（配置改 CLI）、G11/G12（假锁与重试无退避的具体位置）。
+- 重试退避：`CONSUMER_SEND_MSG_BACK` 的非 DLQ 重试按 `delayLevel = 3 + reconsumeTimes` 延迟调度（`MQ_RETRY_DELAY_MS` 可覆盖），DLQ 仍立即写入；`originMsgId` 支持 offset 型 msgId 反查。
 
 ### 环境
 
@@ -68,7 +69,7 @@
 
 ### 质量
 
-- Rust 222 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 224 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
