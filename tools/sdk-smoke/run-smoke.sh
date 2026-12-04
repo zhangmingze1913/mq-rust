@@ -58,3 +58,4 @@ mvn -q -DskipTests package dependency:build-classpath -Dmdep.outputFile=target/c
 CP="target/classes:$(cat target/cp.txt)"
 timeout 90 java -cp "$CP" dev.mqrust.Smoke "127.0.0.1:${GRPC_PORT}" sdk-smoke-topic sdk-smoke-group 3
 timeout 90 java -cp "$CP" dev.mqrust.PushSmoke "127.0.0.1:${GRPC_PORT}" push-smoke-topic push-smoke-group 3
+timeout 90 java -cp "$CP" dev.mqrust.PushRetrySmoke "127.0.0.1:${GRPC_PORT}" push-retry-topic push-retry-group 3

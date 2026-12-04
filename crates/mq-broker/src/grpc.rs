@@ -75,6 +75,11 @@ fn prune_clients(registry: &ClientRegistry) {
         .retain(|client| now - client.last_seen_ms <= ttl);
 }
 
+/// (group, topic, queueId, offset) -> delivery attempt count.
+#[allow(clippy::type_complexity)]
+type DeliveryAttempts =
+    Arc<std::sync::Mutex<std::collections::HashMap<(String, String, i32, i64), i32>>>;
+
 #[derive(Clone)]
 struct InvisibleEntry {
     group: String,
@@ -96,6 +101,8 @@ pub struct MessagingSvc {
     auth: Option<Arc<crate::grpc_auth::GrpcAuth>>,
     /// Wakes parked long-poll receives when a message is appended.
     delivery_notify: Arc<tokio::sync::Notify>,
+    /// Delivered-but-unacked attempt counter per (group, topic, queue, offset).
+    delivery_attempts: DeliveryAttempts,
 }
 
 /// Long-polling window for gRPC `ReceiveMessage`; 0 disables holding. Read on
@@ -208,7 +215,7 @@ fn millis_to_timestamp(ms: i64) -> prost_types::Timestamp {
     }
 }
 
-fn message_to_proto(group: &str, msg: StoredMessage) -> messaging::Message {
+fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> messaging::Message {
     let pairs = parse_properties(&msg.properties);
     let mut user_properties = std::collections::HashMap::new();
     let mut tag = None;
@@ -253,7 +260,7 @@ fn message_to_proto(group: &str, msg: StoredMessage) -> messaging::Message {
             queue_id: msg.queue_id,
             queue_offset: Some(msg.queue_offset),
             invisible_duration: None,
-            delivery_attempt: Some(msg.reconsume_times.max(1)),
+            delivery_attempt: Some(delivery_attempt.max(1)),
             message_group: None,
             trace_context: None,
             orphaned_transaction_recovery_duration: None,
@@ -656,12 +663,24 @@ impl MessagingService for MessagingSvc {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             let _ = tokio::time::timeout(remaining, notified).await;
         }
+        let mut attempts = self.delivery_attempts.lock().unwrap();
         let mut frames: Vec<messaging::ReceiveMessageResponse> = delivered
             .into_iter()
-            .map(|message| messaging::ReceiveMessageResponse {
-                content: Some(messaging::receive_message_response::Content::Message(
-                    message_to_proto(&group, message),
-                )),
+            .map(|message| {
+                let key = (
+                    group.clone(),
+                    message.topic.clone(),
+                    message.queue_id,
+                    message.queue_offset,
+                );
+                let attempt = attempts.entry(key).or_insert(0);
+                *attempt += 1;
+                let attempt = *attempt;
+                messaging::ReceiveMessageResponse {
+                    content: Some(messaging::receive_message_response::Content::Message(
+                        message_to_proto(&group, message, attempt),
+                    )),
+                }
             })
             .collect();
         // The 5.x client keeps the last Status frame of the stream and fails with
@@ -705,6 +724,12 @@ impl MessagingService for MessagingSvc {
                             && item.queue_id == queue_id
                             && item.offset == offset)
                     });
+                    self.delivery_attempts.lock().unwrap().remove(&(
+                        group.clone(),
+                        topic.clone(),
+                        queue_id,
+                        offset,
+                    ));
                     let committed = self.store.query_offset(&group, &topic, queue_id);
                     if offset >= committed {
                         self.store.update_offset(
@@ -983,7 +1008,7 @@ impl MessagingService for MessagingSvc {
         for message in messages {
             frames.push(Ok(messaging::PullMessageResponse {
                 content: Some(messaging::pull_message_response::Content::Message(
-                    message_to_proto(&group, message),
+                    message_to_proto(&group, message, 1),
                 )),
             }));
         }
@@ -1849,7 +1874,7 @@ impl MqAdmin for MessagingAdminSvc {
         let messages = messages
             .into_iter()
             .map(|stored| {
-                let mut message = message_to_proto("", stored);
+                let mut message = message_to_proto("", stored, 1);
                 if let Some(system) = message.system_properties.as_mut() {
                     system.receipt_handle = None;
                     system.invisible_duration = None;
@@ -2333,6 +2358,7 @@ pub async fn serve(
         clients,
         auth: auth.clone(),
         delivery_notify,
+        delivery_attempts: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     };
     let Some(tls) = tls else {
         let interceptor = crate::grpc_auth::interceptor(auth);

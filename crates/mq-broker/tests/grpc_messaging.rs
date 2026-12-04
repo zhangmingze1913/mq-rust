@@ -3199,3 +3199,159 @@ fn grpc_receive_long_poll_times_out_on_empty_queue() {
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn grpc_delivery_attempt_grows_after_invisible_duration_change() {
+    let dir = temp_dir("grpc-delivery-attempt");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let topic = "grpc-attempt-topic";
+    let sent = runtime
+        .block_on(client.send_message(SendMessageRequest {
+            messages: vec![Message {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: topic.into(),
+                }),
+                body: b"attempt-body".to_vec(),
+                system_properties: Some(SystemProperties {
+                    message_id: "attempt-msg".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        }))
+        .expect("send")
+        .into_inner();
+    assert_eq!(
+        sent.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    let receive = || ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "attempt-group".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: topic.into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 1,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
+        auto_renew: false,
+    };
+
+    let mut stream = runtime
+        .block_on(client.receive_message(receive()))
+        .expect("receive")
+        .into_inner();
+    let mut first = None;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            first = Some(message);
+        }
+    }
+    let first = first.expect("first delivery");
+    let properties = first.system_properties.as_ref().expect("properties");
+    assert_eq!(properties.delivery_attempt, Some(1));
+    let receipt = properties.receipt_handle.clone().expect("receipt handle");
+
+    // A push consumer that returns FAILURE resets visibility through this API.
+    let changed = runtime
+        .block_on(
+            client.change_invisible_duration(ChangeInvisibleDurationRequest {
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "attempt-group".into(),
+                }),
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: topic.into(),
+                }),
+                receipt_handle: receipt.clone(),
+                invisible_duration: Some(prost_types::Duration {
+                    seconds: 0,
+                    nanos: 0,
+                }),
+                message_id: first.system_properties.as_ref().unwrap().message_id.clone(),
+                lite_topic: None,
+            }),
+        )
+        .expect("change invisible duration")
+        .into_inner();
+    assert_eq!(changed.status.unwrap().code, Code::Ok as i32);
+
+    let mut stream = runtime
+        .block_on(client.receive_message(receive()))
+        .expect("receive again")
+        .into_inner();
+    let mut second = None;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            second = Some(message);
+        }
+    }
+    let second = second.expect("redelivery");
+    let properties = second.system_properties.as_ref().expect("properties");
+    assert_eq!(
+        properties.delivery_attempt,
+        Some(2),
+        "redelivery must report the second attempt"
+    );
+
+    let acked = runtime
+        .block_on(client.ack_message(AckMessageRequest {
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "attempt-group".into(),
+            }),
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: topic.into(),
+            }),
+            entries: vec![AckMessageEntry {
+                receipt_handle: properties.receipt_handle.clone().unwrap(),
+                message_id: properties.message_id.clone(),
+                lite_topic: None,
+            }],
+        }))
+        .expect("ack")
+        .into_inner();
+    assert_eq!(acked.status.unwrap().code, Code::Ok as i32);
+
+    let mut stream = runtime
+        .block_on(client.receive_message(receive()))
+        .expect("receive after ack")
+        .into_inner();
+    let mut count = 0;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(_)) = frame.content {
+            count += 1;
+        }
+    }
+    assert_eq!(count, 0, "acked message must not be redelivered");
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
