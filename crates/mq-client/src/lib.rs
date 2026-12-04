@@ -200,10 +200,13 @@ impl Producer {
     pub async fn send(&self, message: Message) -> Result<SendResult> {
         // RocketMQ producers retry `retryTimesWhenSendFailed` (default 2) times
         // on a different queue/broker. A failed attempt drops the cached route
-        // so the next one re-queries the NameServer.
+        // so the next one re-queries the NameServer. The client message id is
+        // generated once and reused: brokers deduplicate by UNIQ_KEY, so a
+        // retry cannot store the same message twice.
+        let msg_id = mq_protocol::message::new_msg_id();
         let mut last = None;
         for _ in 0..SEND_ATTEMPTS {
-            match self.try_send(&message).await {
+            match self.try_send(&message, &msg_id).await {
                 Ok(result) => return Ok(result),
                 Err(err) => {
                     if matches!(err, MqError::Invalid(_) | MqError::Config(_)) {
@@ -217,7 +220,7 @@ impl Producer {
         Err(last.expect("at least one send attempt"))
     }
 
-    async fn try_send(&self, message: &Message) -> Result<SendResult> {
+    async fn try_send(&self, message: &Message, msg_id: &str) -> Result<SendResult> {
         let (broker, queues) = match &self.broker_override {
             Some(addr) => (addr.clone(), 1),
             None => {
@@ -232,8 +235,7 @@ impl Producer {
         } else {
             self.cursor.fetch_add(1, Ordering::Relaxed) % queues.max(1)
         };
-        let msg_id = mq_protocol::message::new_msg_id();
-        let properties = properties_of(message, &msg_id);
+        let properties = properties_of(message, msg_id);
         let mut cmd = RemotingCommand::request(request_code::SEND_MESSAGE_V2, opaque());
         cmd.put_ext("a", self.group.clone());
         cmd.put_ext("b", message.topic.clone());
@@ -605,6 +607,51 @@ mod tests {
         assert!(
             queries.load(Ordering::Relaxed) >= 2,
             "the dead route must be dropped and re-queried"
+        );
+    }
+
+    #[tokio::test]
+    async fn send_retries_reuse_the_same_message_id() {
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured = Arc::clone(&seen);
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&calls);
+        let addr = spawn_server(Arc::new(move |request: RemotingCommand| {
+            let properties = request
+                .ext_fields
+                .as_ref()
+                .and_then(|fields| fields.get("i"))
+                .cloned()
+                .unwrap_or_default();
+            captured.lock().unwrap().push(properties);
+            let attempt = counter.fetch_add(1, Ordering::Relaxed);
+            if attempt == 0 {
+                RemotingCommand::response(response_code::SYSTEM_BUSY, request.opaque)
+            } else {
+                let mut resp = ok_response(request.opaque);
+                resp.put_ext("msgId", "same-id");
+                resp
+            }
+        }))
+        .await;
+
+        let producer = Producer::new("g", vec![]).with_broker(addr);
+        let result = producer.send(Message::new("dup-topic", "x")).await.unwrap();
+        assert_eq!(result.msg_id, "same-id");
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2, "one rejected attempt plus one retry");
+        let uniq_key = |properties: &str| {
+            properties
+                .split('\u{2}')
+                .find(|pair| pair.starts_with("UNIQ_KEY\u{1}"))
+                .map(str::to_string)
+        };
+        assert!(uniq_key(&seen[0]).is_some());
+        assert_eq!(
+            uniq_key(&seen[0]),
+            uniq_key(&seen[1]),
+            "a retry must keep the client-generated message id so the broker can dedup"
         );
     }
 
