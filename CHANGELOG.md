@@ -44,6 +44,7 @@
 - gRPC 客户端跟踪：`Heartbeat` 按 `x-mq-client-id`（或对端地址）登记客户端；Admin 新增 `ListConsumerConnection`、`GetConsumerRunningInfo`；`GetProxyRuntimeStats` 的 connections/producers/consumers 与 `ListSubscription.online` 改为真实值。
 - gRPC 客户端 TTL 与运行快照：`MQ_GRPC_CLIENT_TTL_MS`（默认 120s）在心跳与各 Admin 查询时清理过期客户端；`ConsumerRunningInfo` 补齐 `message_queue_table`（commit/min/max、locked）与 `consume_status_table`。
 - gRPC 死信队列：新增 `ForwardMessageToDeadLetterQueue`——按 receipt handle 把消息复制到 `%DLQ%<group>`（附 REAL_TOPIC/REAL_QUEUE_ID/REAL_QUEUE_OFFSET），清除不可见窗口并推进消费位点。
+- gRPC 位点三件套：`GetOffset`（查询 group 已提交位点）、`UpdateOffset`（提交位点，与 Remoting 共用 offset 表）、`QueryOffset`（BEGINNING/END/TIMESTAMP 策略查询队列位点）。
 
 ### 环境
 
@@ -51,7 +52,7 @@
 
 ### 质量
 
-- Rust 197 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 198 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
