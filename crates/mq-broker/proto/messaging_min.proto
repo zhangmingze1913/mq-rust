@@ -251,6 +251,26 @@ message ChangeInvisibleDurationResponse {
   string receipt_handle = 2;
 }
 
+message NotifyClientTerminationRequest {
+  optional Resource group = 1;
+}
+
+message NotifyClientTerminationResponse {
+  Status status = 1;
+}
+
+message Settings {
+  optional ClientType client_type = 1;
+  optional google.protobuf.Duration request_timeout = 4;
+}
+
+message TelemetryCommand {
+  optional Status status = 1;
+  oneof command {
+    Settings settings = 2;
+  }
+}
+
 service MessagingService {
   rpc SendMessage(SendMessageRequest) returns (SendMessageResponse) {}
   rpc ReceiveMessage(ReceiveMessageRequest) returns (stream ReceiveMessageResponse) {}
@@ -259,4 +279,6 @@ service MessagingService {
   rpc QueryAssignment(QueryAssignmentRequest) returns (QueryAssignmentResponse) {}
   rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse) {}
   rpc ChangeInvisibleDuration(ChangeInvisibleDurationRequest) returns (ChangeInvisibleDurationResponse) {}
+  rpc Telemetry(stream TelemetryCommand) returns (stream TelemetryCommand) {}
+  rpc NotifyClientTermination(NotifyClientTerminationRequest) returns (NotifyClientTerminationResponse) {}
 }

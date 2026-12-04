@@ -243,6 +243,8 @@ impl MessagingSvc {
 impl MessagingService for MessagingSvc {
     type ReceiveMessageStream =
         tokio_stream::Iter<std::vec::IntoIter<Result<messaging::ReceiveMessageResponse, Status>>>;
+    type TelemetryStream =
+        tokio_stream::Iter<std::vec::IntoIter<Result<messaging::TelemetryCommand, Status>>>;
 
     async fn send_message(
         &self,
@@ -549,6 +551,50 @@ impl MessagingService for MessagingSvc {
         Ok(Response::new(messaging::ChangeInvisibleDurationResponse {
             status: Some(status_ok()),
             receipt_handle: request.receipt_handle,
+        }))
+    }
+
+    async fn telemetry(
+        &self,
+        request: Request<tonic::Streaming<messaging::TelemetryCommand>>,
+    ) -> Result<Response<Self::TelemetryStream>, Status> {
+        // The first client command is Settings; acknowledge it (and validate the
+        // client type) so 5.x clients consider the session established.
+        let mut inbound = request.into_inner();
+        let mut status = status_ok();
+        if let Some(command) = inbound.message().await? {
+            match command.command {
+                Some(messaging::telemetry_command::Command::Settings(settings)) => {
+                    if settings.client_type.unwrap_or(0)
+                        == messaging::ClientType::Unspecified as i32
+                    {
+                        status = grpc_status(
+                            messaging::Code::BadRequest,
+                            "client_type is required in settings",
+                        );
+                    }
+                }
+                None => {
+                    status =
+                        grpc_status(messaging::Code::BadRequest, "telemetry command is required");
+                }
+            }
+        }
+        let reply = messaging::TelemetryCommand {
+            status: Some(status),
+            command: None,
+        };
+        Ok(Response::new(tokio_stream::iter(vec![Ok(reply)])))
+    }
+
+    async fn notify_client_termination(
+        &self,
+        _request: Request<messaging::NotifyClientTerminationRequest>,
+    ) -> Result<Response<messaging::NotifyClientTerminationResponse>, Status> {
+        // The group is optional (producers have none); the acknowledgement is
+        // always OK so clients can shut down cleanly.
+        Ok(Response::new(messaging::NotifyClientTerminationResponse {
+            status: Some(status_ok()),
         }))
     }
 }

@@ -12,8 +12,9 @@ use mq_broker::grpc::messaging::messaging_service_client::MessagingServiceClient
 use mq_broker::grpc::messaging::{
     receive_message_response::Content, AckMessageEntry, AckMessageRequest,
     ChangeInvisibleDurationRequest, ClientType, Code, HeartbeatRequest, Message, MessageQueue,
-    Permission, QueryAssignmentRequest, QueryRouteRequest, ReceiveMessageRequest, Resource,
-    SendMessageRequest, SystemProperties,
+    NotifyClientTerminationRequest, Permission, QueryAssignmentRequest, QueryRouteRequest,
+    ReceiveMessageRequest, Resource, SendMessageRequest, Settings, SystemProperties,
+    TelemetryCommand,
 };
 use mq_client::Consumer;
 
@@ -573,6 +574,75 @@ fn grpc_invisible_duration_controls_redelivery() {
         }
     }
     assert_eq!(after_ack, 0);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_telemetry_and_client_termination() {
+    let dir = temp_dir("grpc-telemetry");
+    std::fs::create_dir_all(&dir).unwrap();
+    let remoting = free_port();
+    let grpc = free_port();
+    let mut child = spawn_broker(&dir, remoting, grpc);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let settings = |client_type: i32| TelemetryCommand {
+        status: None,
+        command: Some(
+            mq_broker::grpc::messaging::telemetry_command::Command::Settings(Settings {
+                client_type: Some(client_type),
+                request_timeout: None,
+            }),
+        ),
+    };
+    let mut stream = runtime
+        .block_on(client.telemetry(tokio_stream::iter(vec![settings(
+            ClientType::Producer as i32,
+        )])))
+        .expect("telemetry")
+        .into_inner();
+    let frame = runtime
+        .block_on(stream.message())
+        .expect("telemetry stream")
+        .expect("frame");
+    assert_eq!(frame.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let mut stream = runtime
+        .block_on(client.telemetry(tokio_stream::iter(vec![settings(
+            ClientType::Unspecified as i32,
+        )])))
+        .expect("telemetry without client type")
+        .into_inner();
+    let frame = runtime
+        .block_on(stream.message())
+        .expect("stream")
+        .expect("frame");
+    assert_eq!(frame.status.as_ref().unwrap().code, Code::BadRequest as i32);
+
+    let terminated = runtime
+        .block_on(
+            client.notify_client_termination(NotifyClientTerminationRequest {
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "telemetry-group".into(),
+                }),
+            }),
+        )
+        .expect("notify termination")
+        .into_inner();
+    assert_eq!(terminated.status.unwrap().code, Code::Ok as i32);
 
     let _ = child.kill();
     let _ = child.wait();
