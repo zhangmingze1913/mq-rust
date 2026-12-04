@@ -67,6 +67,7 @@
 - 断连清理：消费者 TCP 断开（未发 UNREGISTER_CLIENT）时按 sender 移除 `ConsumerConnections` 条目并通知同组剩余成员，避免失效连接长期占位。
 - 断连释放锁：`LOCK_BATCH_MQ` 锁与连接生命周期绑定，消费者断开/注销时立即释放其持有的队列锁（不再等 30s TTL）。
 - 5.x SDK 冒烟装置：`tools/sdk-smoke` 引入官方 `rocketmq-client-java:5.0.4`（生产者 + SimpleConsumer）与一键脚本；发现 5.0.x SDK **强制 TLS**（`InsecureTrustManager`），gRPC 需 `--grpc-tls-*`；新增 `--grpc-advertise`；telemetry 双向流保持打开并逐条回 OK。
+- SDK 诊断：冒烟阶段打印与 7 个 gRPC 处理器 debug 日志、QueryRoute 响应诊断；确认 producer build 成功、首条 send 在 ~14s 取消且未向 broker 端点发起 TCP/SendMessage；排除 brokerName 与 endpoint scheme 猜测。
 
 ### 环境
 
