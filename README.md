@@ -3,8 +3,8 @@
 > Rust 实现的分布式事务消息中间件，兼容 Apache RocketMQ 4.9.x Remoting 协议与 Java SDK。
 > 面向电商/金融等对“低延迟、高可靠、可审计、最终一致”有要求的场景。
 
-- **当前阶段**：R1–R549；R120 非硬件规划收束
-- **测试**：140 项 Rust 测试通过；RocketMQ 4.9.8 Java SDK 全量回归通过
+- **当前阶段**：R1–R571；R571 完成对标复评（见 [33-对标复评与实施计划](docs/33-对标复评与实施计划.md)）
+- **测试**：144 项 Rust 测试通过（2026-12，WSL Ubuntu 24.04）；RocketMQ 4.9.8 Java SDK 回归为历史结果（当前宿主无 JDK）
 - **性能**：单条 100k 长跑 **9,347 TPS**；1M 长跑 **8,438 TPS/0 失败**；批量 64 条 **24,982 msg/s**；消费 20 线程 **11,130 TPS**；三副本 Raft 批量 256：600s **1.0–1.14M**、1200s **1.43M**，无 Raft 600s **4.92M**
 - **目标**：兼容 RocketMQ 协议/SDK 的单机事务消息中间件 + TC Raft 集群
 
@@ -622,11 +622,17 @@ Producer/Consumer (RocketMQ Java SDK)
 | [R549-R120 收束](docs/rounds/R549-r120-complete.md) | 140 项 |
 | [R557-字段语义](docs/rounds/R557-raft-state-semantics.md) | `docs/31` |
 | [R561-1.0 清单](docs/rounds/R561-1.0-checklist.md) | 保留 rc |
+| [R571-对标复评](docs/rounds/R571-reevaluation.md) | 环境恢复 + 四审计 + 3 个 P0 修复，144 项 |
 | [图表索引](docs/图表索引.md) | PNG/PlantUML |
+| [33-对标复评与实施计划](docs/33-对标复评与实施计划.md) | 1:1 差距、里程碑、验收 |
+| [审计-存储](docs/research/audit-2026-12-store.md) | CommitLog/CQ/IndexFile/刷盘 |
+| [审计-协议](docs/research/audit-2026-12-protocol.md) | RequestCode 37/95、gRPC、mq-client |
+| [审计-语义](docs/research/audit-2026-12-features.md) | 事务/延时/消费/轨迹/ACL |
+| [审计-HA](docs/research/audit-2026-12-ha.md) | Raft/TC/Controller/部署清单 |
 
 分阶段报告：`docs/rounds/R01.md` … `R549`（R174/R185/R189/R200/R203/R206/R214/R215/R219/R221/R230/R231/R234/R248/R271/R288/R295/R316/R349/R361/R367/R375/R378/R396/R397/R402/R404/R408/R412/R418/R419/R431/R433/R442/R458/R478/R480/R498/R503/R504/R506/R512/R517/R527 为负结果）；剩余规划见 [28-剩余规划-排除5万](docs/28-剩余规划-排除5万.md)；1.0 剩余计划见 [22-1.0剩余工作计划](docs/22-1.0剩余工作计划.md)，接手见 [23-交付交接](docs/23-交付交接.md)；最终验收见 [16-最终验收报告](docs/16-最终验收报告.md)，交付说明见 [21-最终交付说明](docs/21-最终交付说明.md)，交付索引见 [20-交付索引](docs/20-交付索引.md)。
 
-Windows 分发包：[mq-rust-0.9.0-rc.1-win64.zip](dist/mq-rust-0.9.0-rc.1-win64.zip)。
+Windows 分发包：本地执行 `scripts/build-dist.ps1` 生成 `dist/mq-rust-0.9.0-rc.1-win64.zip`（`dist/` 不入库，源码仓库不提供二进制）。
 
 ---
 
@@ -694,25 +700,27 @@ diagrams/         PlantUML
 
 ---
 
-## 7. 已知缺口
+## 7. 已知缺口（2026-12 复评）
 
-1. **性能**：100k 长跑 9,347 TPS，批量 64 条 24,982 msg/s，距 5 万目标远；单 CommitLog 写锁为瓶颈。
-2. **容器**：宿主无 Docker/WSL，compose/K8s 未实测。
-3. **HA**：异步/同步 ack 主从 + 事件/epoch 栅栏，但无 Raft 共识、无多数派、无逐条精确 ack。
-4. **安全**：AccessKey 白名单原型（不校验 Signature）；无 TLS/gRPC。
-5. **消费**：Inbox 需应用显式调用；无分布式去重表。
-6. **存储**：Retention 已有（条数/字节/TTL），但丢弃时全量重写 CQ；无分段/增量清理。
-7. **测试 flake**：Tag 首次订阅偶发超时，R60 复测 5/5 通过，根因未定位。
+> 本节以代码审计为准；完整差距、证据与计划见 [33-对标复评与实施计划](docs/33-对标复评与实施计划.md) 与四份审计（[存储](docs/research/audit-2026-12-store.md)、[协议](docs/research/audit-2026-12-protocol.md)、[语义](docs/research/audit-2026-12-features.md)、[HA/部署](docs/research/audit-2026-12-ha.md)）。
+
+| 维度 | 现状 |
+|---|---|
+| 协议 | 4.9.8 线格式逐字段一致；95 个 RequestCode 覆盖 37 个（38.9%）；5.x `apache.rocketmq.v2` 数据面 0/17 |
+| 路由 | NameServer 仍是单 broker 静态路由，`REGISTER_BROKER/HEART_BEAT` 不更新路由表 |
+| 存储 | CommitLog 有 12B `MQR1` 外层头、不预分配、无 `BLANK_MAGIC`；CQ 文件名用条目号而非字节偏移；IndexFile 尺寸 420,000,040B 正确但 header 语义不同 |
+| 刷盘/恢复 | 无组提交、无 `FLUSH_DISK_TIMEOUT`、CQ/Index 不 fsync、无 checkpoint/abort；启动全量回放 |
+| HA | openraft 自研，非 DLedger/Controller；Raft/TC 日志不 fsync；快照传输未实现；quorum 按 ack 帧计数 |
+| 事务/延时 | Half/Op 落盘、回查参数近似 4.9.8；延时未使用 `SCHEDULE_TOPIC_XXXX` |
+| 消费 | `LOCK_BATCH_MQ` 为假锁；重试无退避阶梯；本版已修位点 `QUERY_NOT_FOUND(22)` 语义 |
+| 5.x | Proxy、POP、SimpleConsumer、LiteTopic、TimerWheel 均未实现 |
+| 客户端 | `mq-client` 仍是空壳（`send()` 直接返回 `Ok(())`） |
+| 容器 | 宿主 Docker/Kiri 不可用（`Kiri's setup isn't finished`），K8s 验收待环境恢复 |
+| 性能 | 4C8T/HDD 下 600s 未达 failed ≤1%、p99 ≤10s；不宣称 5 万 TPS |
 
 ---
 
 ## 8. 后续优先级
 
-| 优先级 | 工作 |
-|---|---|
-| P0 | 多连接 pipeline / 批量提交，冲 1 万+ TPS |
-| P0 | 精确按消息 ack/多数派、Raft 选主 |
-| P1 | 容器环境实测（Docker/K8s） |
-| P1 | ACL Signature/HMAC、TLS |
-| P1 | 分段 CQ / 增量清理 |
-| P2 | Inbox 自动拦截/分布式去重表、消息轨迹 |
+见 [33-对标复评与实施计划](docs/33-对标复评与实施计划.md) §4–§5：P0 = NameServer 动态路由、CommitLog 文件格式、刷盘/恢复、Raft fsync 与快照追赶；P1 = 消费语义与 4.9.8 管理面；P2 = 5.x gRPC 数据面与容器化；P3 = 性能（受硬件限制）。
+

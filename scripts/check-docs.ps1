@@ -1,6 +1,12 @@
 # Release consistency checks for MQ-rust docs and distribution.
+#
+# Usage:
+#   powershell -ExecutionPolicy Bypass -File scripts/check-docs.ps1
+#   powershell -ExecutionPolicy Bypass -File scripts/check-docs.ps1 -SkipDist   # no dist/ yet (fresh clone / no Windows toolchain)
 param(
-    [string]$Root = (Split-Path -Parent $PSScriptRoot)
+    [string]$Root = (Split-Path -Parent $PSScriptRoot),
+    [int]$ExpectedTests = 144,
+    [switch]$SkipDist
 )
 
 $ErrorActionPreference = "Stop"
@@ -13,38 +19,44 @@ function Read-Doc([string]$pattern) {
 }
 
 $readme = Get-Content (Join-Path $Root "README.md") -Raw -Encoding UTF8
-$doc15 = Read-Doc "15-*.md"
-$doc16 = Read-Doc "16-*.md"
 $doc20 = Read-Doc "20-*.md"
-$doc21 = Read-Doc "21-*.md"
+$doc33 = Read-Doc "33-*.md"
 $changelog = Get-Content (Join-Path $Root "CHANGELOG.md") -Raw -Encoding UTF8
 
+# The current quality gate lives in README / 20 / 33 / CHANGELOG. Documents 15
+# and 16 are historical acceptance reports and keep their original numbers.
 foreach ($pair in @(
     @("README", $readme),
-    @("15", $doc15),
-    @("16", $doc16),
-    @("20", $doc20)
+    @("20", $doc20),
+    @("33", $doc33),
+    @("CHANGELOG", $changelog)
 )) {
-    if ($pair[1] -notmatch "140 ") {
-        $errors.Add("$($pair[0]) does not mention 140 tests")
+    if ($pair[1] -notmatch "$ExpectedTests") {
+        $errors.Add("$($pair[0]) does not mention $ExpectedTests tests")
     }
 }
-if ($changelog -notmatch "140 ") { $errors.Add("CHANGELOG does not mention 140 tests") }
 
-$zip = Join-Path $Root "dist\mq-rust-0.9.0-rc.1-win64.zip"
-if (-not (Test-Path $zip)) {
-    $errors.Add("distribution zip missing")
-} else {
-    $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
-    foreach ($pair in @(@("20", $doc20), @("16", $doc16), @("21", $doc21))) {
-        if ($pair[1] -notmatch $hash) {
-            $errors.Add("$($pair[0]) SHA256 does not match $hash")
+$latestRound = "R571"
+foreach ($pair in @(@("README", $readme), @("20", $doc20))) {
+    if ($pair[1] -notmatch $latestRound) {
+        $errors.Add("$($pair[0]) does not mention $latestRound")
+    }
+}
+
+if (-not $SkipDist) {
+    $zip = Join-Path $Root "dist\mq-rust-0.9.0-rc.1-win64.zip"
+    if (-not (Test-Path $zip)) {
+        $errors.Add("distribution zip missing (dist/mq-rust-0.9.0-rc.1-win64.zip); build it or pass -SkipDist")
+    } else {
+        $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+        $doc21 = Read-Doc "21-*.md"
+        foreach ($pair in @(@("20", $doc20), @("21", $doc21))) {
+            if ($pair[1] -notmatch $hash) {
+                $errors.Add("$($pair[0]) SHA256 does not match $hash")
+            }
         }
     }
 }
-
-if ($readme -notmatch "R549") { $errors.Add("README does not mention R549") }
-if ($doc20 -notmatch "R549") { $errors.Add("20 does not mention R549") }
 
 $mdFiles = @(Get-ChildItem (Join-Path $Root "docs") -Recurse -Filter *.md)
 $mdFiles += Get-Item (Join-Path $Root "README.md")
@@ -67,5 +79,4 @@ if ($errors.Count -gt 0) {
     $errors | ForEach-Object { Write-Host "FAIL: $_" }
     exit 1
 }
-Write-Host "docs consistency: OK"
-Write-Host "sha256: $hash"
+Write-Host "docs consistency: OK (tests=$ExpectedTests, round=$latestRound, dist=$(-not $SkipDist))"

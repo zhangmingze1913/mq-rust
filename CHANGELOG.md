@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — 2026-12-04（R571 对标复评）
+
+复评对象：apache/rocketmq 4.9.8 与 5.x。结论与计划见 `docs/33-对标复评与实施计划.md`，审计见 `docs/research/audit-2026-12-*.md`。
+
+### 修复
+
+- `SEARCH_OFFSET_BY_TIMESTAMP` 常量由 32 修正为 29（4.9.8），补 `GET_EARLIEST_MSG_STORETIME(32)`、`VIEW_MESSAGE_BY_ID(33)` 与 9 个响应码（含 `QUERY_NOT_FOUND=22`）。
+- `QUERY_CONSUMER_OFFSET` 在从未提交位点时返回 `QUERY_NOT_FOUND(22)`，不再返回 `SUCCESS+0`（新消费组不再全量重放）。
+- 批量写路径落盘真实 `physical_offset`（原 Raft 批处理写入 0），修复重启后物理索引塌缩与 trim 判定失效。
+
+### 环境
+
+- 宿主 Rust 工具链缺失、Docker/Kiri 不可用；恢复 WSL2 Ubuntu 24.04 + rustc 1.100.1 作为测试基座，新增 `scripts/wsl-setup.ps1`、`scripts/wsl-verify.sh`、`scripts/round-commit.ps1`。
+
+### 质量
+
+- Rust 144 项测试（+4：协议常量、`encode_at`、位点语义、批量物理偏移）；fmt/clippy/test 全绿。
+- Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
+
 ## 0.9.0-rc.1 — 2026-11-25
 
 首个 RC 交付。R1–R134 迭代完成，**不满足生产 1.0**（性能/容器/严格 HA/TLS）。
