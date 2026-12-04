@@ -56,6 +56,7 @@
 - 性能基线：`mq-bench` 新增 `--addr` 端到端模式（同步发送 + 批量拉取，输出 ops/s 与 p50/p99），并记录本机 store/Remoting 基线数据。
 - 并发压测：`mq-bench --concurrency N` 多连接发送；新增 `scripts/perf-baseline.sh`（store + async/sync + 1/4 并发，约 2–2.6× 提升、sync ≈117 msg/s）。
 - 4.9.8 SLAVE 角色：`MQ_BROKER_ROLE=slave` 时写请求返回 `SLAVE_NOT_AVAILABLE(11)`；未开 `slaveReadEnable` 时拉取返回 `PULL_RETRY_IMMEDIATELY(20)` 且 `suggestWhichBrokerId=0`。
+- 角色配置进 CLI：`--broker-role`（async-master/sync-master/slave，带校验）、`--slave-read-enable`、`--which-broker-when-consume-slowly` 取代同名 `MQ_*` 环境变量，`BrokerConfig` 增加对应字段。
 
 ### 环境
 
