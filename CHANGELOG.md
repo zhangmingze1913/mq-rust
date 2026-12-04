@@ -75,6 +75,7 @@
 - **5.x SDK 收发通过**：Telemetry 对客户端 Settings 回声 `Settings` 命令（否则 `settingsInitFuture` 超时导致路由/发送取消）；`ReceiveMessage` 流末尾补 `Status OK` 帧（否则客户端报 `status was not set by server`）。官方 `rocketmq-client-java:5.2.2` 3 发 3 收。
 - **Settings/CRC32 收尾**：按上游 `definition.proto` 补全 `Settings`/`Publishing`/`Subscription`/`RetryPolicy` 等字段；服务端回包改为服务端视图（producer 4 MiB 上限 + 指数退避、consumer 批次/长轮询）；消费消息补 CRC32 `body_digest`。5.x 客户端日志 ERROR=0。
 - 长轮询：gRPC `ReceiveMessage` 在无消息时挂起到 `MQ_GRPC_LONG_POLL_MS`（默认 15s）或新消息到达即返回，避免客户端空转；测试覆盖提前返回与超时。
+- 长轮询唤醒：`BrokerConfig.delivery_notify` + append 后 `notify_waiters()`，Remoting/gRPC 发送路径均唤醒挂起的 Receive，去掉 50ms 轮询。
 
 ### 环境
 
