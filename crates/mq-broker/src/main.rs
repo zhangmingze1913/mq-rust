@@ -1,7 +1,7 @@
 use clap::Parser;
 use mq_broker::admin;
 use mq_broker::audit::AuditLog;
-use mq_broker::connections::ProducerConnections;
+use mq_broker::connections::{ConsumerConnections, ProducerConnections};
 use mq_broker::metrics::{serve, Metrics};
 use mq_broker::server::{run, BrokerConfig};
 use mq_broker::store::BrokerStore;
@@ -696,6 +696,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         std::sync::atomic::Ordering::Relaxed,
     );
     let producers = Arc::new(ProducerConnections::default());
+    let consumers = Arc::new(ConsumerConnections::default());
     let metrics_addr: std::net::SocketAddr = args.metrics_listen.parse()?;
     tokio::spawn(serve(Arc::clone(&metrics), metrics_addr));
     if args.register_interval_ms > 0 {
@@ -988,6 +989,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         slave_read_enable: args.slave_read_enable.unwrap_or(false),
         which_broker_when_consume_slowly: args.which_broker_when_consume_slowly.unwrap_or(1),
         rebalance_locks: mq_broker::server::new_rebalance_locks(),
+        consumers,
     };
     tracing::info!(namesrv = %namesrv, "broker configured (static route in R1)");
     if args.leader_lease {

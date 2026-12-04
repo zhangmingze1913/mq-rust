@@ -53,3 +53,55 @@ mod tests {
         assert!(!reg.send("missing", RemotingCommand::request(39, 2)));
     }
 }
+
+/// Consumer connections used to push `NOTIFY_CONSUMER_IDS_CHANGED (40)` to the
+/// other members of a consumer group when its client set changes.
+#[derive(Default)]
+pub struct ConsumerConnections {
+    inner: RwLock<HashMap<(String, String), UnboundedSender<RemotingCommand>>>,
+}
+
+impl ConsumerConnections {
+    /// Register `(group, clientId) -> sender`; returns true when the pair was
+    /// not known before (i.e. the group's client set actually changed).
+    pub fn register(
+        &self,
+        group: &str,
+        client_id: &str,
+        sender: UnboundedSender<RemotingCommand>,
+    ) -> bool {
+        let mut map = self.inner.write().unwrap();
+        let key = (group.to_string(), client_id.to_string());
+        let is_new = !map.contains_key(&key);
+        map.insert(key, sender);
+        is_new
+    }
+
+    /// Remove all entries of a client; returns the groups it belonged to.
+    pub fn remove_client(&self, client_id: &str) -> Vec<String> {
+        let mut map = self.inner.write().unwrap();
+        let mut groups = Vec::new();
+        map.retain(|(group, id), _| {
+            if id == client_id {
+                if !groups.contains(group) {
+                    groups.push(group.clone());
+                }
+                false
+            } else {
+                true
+            }
+        });
+        groups
+    }
+
+    /// Senders of every other member of `group` (excluding `client_id`).
+    pub fn others(&self, group: &str, client_id: &str) -> Vec<UnboundedSender<RemotingCommand>> {
+        let map = self.inner.read().unwrap();
+        map.iter()
+            .filter(|((entry_group, entry_client), _)| {
+                entry_group == group && entry_client != client_id
+            })
+            .map(|(_, sender)| sender.clone())
+            .collect()
+    }
+}

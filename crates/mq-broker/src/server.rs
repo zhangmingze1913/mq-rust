@@ -129,6 +129,8 @@ pub struct BrokerConfig {
     pub which_broker_when_consume_slowly: i64,
     /// Orderly-consumption batch locks (`LOCK_BATCH_MQ`).
     pub rebalance_locks: RebalanceLocks,
+    /// Consumer connections for `NOTIFY_CONSUMER_IDS_CHANGED (40)`.
+    pub consumers: Arc<crate::connections::ConsumerConnections>,
 }
 
 static INFLIGHT_SENDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1826,6 +1828,19 @@ async fn handle_command(
                                     client_id,
                                     &peer.to_string(),
                                 );
+                                let is_new =
+                                    config.consumers.register(group, client_id, sender.clone());
+                                if is_new {
+                                    let mut notify = RemotingCommand::request(
+                                        request_code::NOTIFY_CONSUMER_IDS_CHANGED,
+                                        0,
+                                    );
+                                    notify.put_ext("consumerGroup", group);
+                                    for other in config.consumers.others(group, client_id) {
+                                        let _ = other.send(notify.clone());
+                                    }
+                                    tracing::info!(group, client_id, "consumer ids changed");
+                                }
                                 if let Some(model) =
                                     consumer.get("messageModel").and_then(|v| v.as_str())
                                 {
@@ -1894,6 +1909,15 @@ async fn handle_command(
             };
             if let Some(client_id) = client_id.as_deref() {
                 config.store.unregister_client(client_id);
+                for group in config.consumers.remove_client(client_id) {
+                    let mut notify =
+                        RemotingCommand::request(request_code::NOTIFY_CONSUMER_IDS_CHANGED, 0);
+                    notify.put_ext("consumerGroup", &group);
+                    for other in config.consumers.others(&group, client_id) {
+                        let _ = other.send(notify.clone());
+                    }
+                    tracing::info!(group, client_id, "consumer ids changed (unregister)");
+                }
                 tracing::info!(client_id, "client unregistered");
             }
             Ok(Some(RemotingCommand::response(
