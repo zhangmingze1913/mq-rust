@@ -20,9 +20,9 @@ use mq_broker::grpc::messaging::{
     ListSubscriptionRequest, Message, MessageQueue, MessageType, NotifyClientTerminationRequest,
     Permission, PrintThreadStackTraceRequest, PullMessageRequest, QueryAssignmentRequest,
     QueryOffsetPolicy, QueryOffsetRequest, QueryRouteRequest, QueryTimeSpanRequest,
-    ReceiveMessageRequest, ResetGroupOffsetRequest, Resource, SendMessageRequest, Settings,
-    SystemProperties, TelemetryCommand, TransactionResolution, TransactionSource,
-    UpdateOffsetRequest, VerifyMessageRequest,
+    RecallMessageRequest, ReceiveMessageRequest, ResetGroupOffsetRequest, Resource,
+    SendMessageRequest, Settings, SyncLiteSubscriptionRequest, SystemProperties, TelemetryCommand,
+    TransactionResolution, TransactionSource, UpdateOffsetRequest, VerifyMessageRequest,
 };
 use mq_client::Consumer;
 
@@ -2162,6 +2162,193 @@ fn grpc_admin_subscription_and_time_span() {
         .into_inner();
     assert_eq!(
         invalid.status.as_ref().unwrap().code,
+        Code::BadRequest as i32
+    );
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_recall_delay_message_and_sync_lite_subscription() {
+    let dir = temp_dir("grpc-recall-lite");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect messaging");
+
+    let due = mq_common::now_ms() + 60_000;
+    let sent = runtime
+        .block_on(client.send_message(SendMessageRequest {
+            messages: vec![Message {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "recall-topic".into(),
+                }),
+                body: b"delayed-body".to_vec(),
+                system_properties: Some(SystemProperties {
+                    message_id: "recall-msg-1".into(),
+                    delivery_timestamp: Some(prost_types::Timestamp {
+                        seconds: due / 1_000,
+                        nanos: 0,
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        }))
+        .expect("send delayed")
+        .into_inner();
+    let entry = &sent.entries[0];
+    assert_eq!(entry.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert_eq!(entry.message_id, "recall-msg-1");
+    assert_eq!(entry.recall_handle, "recall-msg-1");
+
+    // The delayed message must not be visible to consumers before its due time.
+    let mut stream = runtime
+        .block_on(client.pull_message(PullMessageRequest {
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "recall-group".into(),
+            }),
+            message_queue: Some(MessageQueue {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "recall-topic".into(),
+                }),
+                id: 0,
+                ..Default::default()
+            }),
+            offset: 0,
+            batch_size: 8,
+            filter_expression: None,
+            long_polling_timeout: None,
+        }))
+        .expect("pull delayed")
+        .into_inner();
+    let mut delivered = 0;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(mq_broker::grpc::messaging::pull_message_response::Content::Message(_)) =
+            frame.content
+        {
+            delivered += 1;
+        }
+    }
+    assert_eq!(delivered, 0, "delayed message must stay invisible");
+
+    let invalid = runtime
+        .block_on(client.recall_message(RecallMessageRequest {
+            topic: None,
+            recall_handle: String::new(),
+        }))
+        .expect("recall empty")
+        .into_inner();
+    assert_eq!(
+        invalid.status.as_ref().unwrap().code,
+        Code::BadRequest as i32
+    );
+
+    let recalled = runtime
+        .block_on(client.recall_message(RecallMessageRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "recall-topic".into(),
+            }),
+            recall_handle: "recall-msg-1".into(),
+        }))
+        .expect("recall")
+        .into_inner();
+    assert_eq!(recalled.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert_eq!(recalled.message_id, "recall-msg-1");
+
+    let again = runtime
+        .block_on(client.recall_message(RecallMessageRequest {
+            topic: None,
+            recall_handle: "recall-msg-1".into(),
+        }))
+        .expect("recall again")
+        .into_inner();
+    assert_eq!(again.status.as_ref().unwrap().code, Code::NotFound as i32);
+
+    let normal = runtime
+        .block_on(client.send_message(SendMessageRequest {
+            messages: vec![Message {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "recall-topic".into(),
+                }),
+                body: b"normal-body".to_vec(),
+                system_properties: Some(SystemProperties {
+                    message_id: "normal-msg-1".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        }))
+        .expect("send normal")
+        .into_inner();
+    assert!(normal.entries[0].recall_handle.is_empty());
+
+    let synced = runtime
+        .block_on(client.sync_lite_subscription(SyncLiteSubscriptionRequest {
+            action: mq_broker::grpc::messaging::LiteSubscriptionAction::PartialAdd as i32,
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "bind-topic".into(),
+            }),
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "lite-group".into(),
+            }),
+            lite_topic_set: vec!["lite-a".into(), "lite-b".into()],
+            version: Some(1),
+            offset_option: None,
+        }))
+        .expect("sync lite")
+        .into_inner();
+    assert_eq!(synced.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let cleared = runtime
+        .block_on(client.sync_lite_subscription(SyncLiteSubscriptionRequest {
+            action: mq_broker::grpc::messaging::LiteSubscriptionAction::CompleteRemove as i32,
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "bind-topic".into(),
+            }),
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "lite-group".into(),
+            }),
+            lite_topic_set: Vec::new(),
+            version: Some(2),
+            offset_option: None,
+        }))
+        .expect("clear lite")
+        .into_inner();
+    assert_eq!(cleared.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let bad_sync = runtime
+        .block_on(client.sync_lite_subscription(SyncLiteSubscriptionRequest {
+            action: mq_broker::grpc::messaging::LiteSubscriptionAction::PartialAdd as i32,
+            topic: None,
+            group: None,
+            lite_topic_set: vec!["lite-a".into()],
+            version: None,
+            offset_option: None,
+        }))
+        .expect("sync without group")
+        .into_inner();
+    assert_eq!(
+        bad_sync.status.as_ref().unwrap().code,
         Code::BadRequest as i32
     );
 

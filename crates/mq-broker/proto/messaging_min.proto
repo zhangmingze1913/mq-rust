@@ -103,6 +103,8 @@ message SendResultEntry {
   string message_id = 2;
   string transaction_id = 3;
   int64 offset = 4;
+  // Unique handle to identify a message to recall (delay messages only).
+  string recall_handle = 5;
 }
 
 message SendMessageResponse {
@@ -612,6 +614,50 @@ service Admin {
   rpc ResetGroupOffset(ResetGroupOffsetRequest) returns (ResetGroupOffsetResponse) {}
 }
 
+enum LiteSubscriptionAction {
+  PARTIAL_ADD = 0;
+  PARTIAL_REMOVE = 1;
+  COMPLETE_ADD = 2;
+  COMPLETE_REMOVE = 3;
+}
+
+message OffsetOption {
+  enum Policy {
+    LAST = 0;
+    MIN = 1;
+    MAX = 2;
+  }
+  oneof offset_type {
+    Policy policy = 1;
+    int64 offset = 2;
+    int64 tail_n = 3;
+    int64 timestamp = 4;
+  }
+}
+
+message RecallMessageRequest {
+  Resource topic = 1;
+  string recall_handle = 2;
+}
+
+message RecallMessageResponse {
+  Status status = 1;
+  string message_id = 2;
+}
+
+message SyncLiteSubscriptionRequest {
+  LiteSubscriptionAction action = 1;
+  Resource topic = 2;
+  Resource group = 3;
+  repeated string lite_topic_set = 4;
+  optional int64 version = 5;
+  OffsetOption offset_option = 6;
+}
+
+message SyncLiteSubscriptionResponse {
+  Status status = 1;
+}
+
 message PullMessageRequest {
   Resource group = 1;
   MessageQueue message_queue = 2;
@@ -697,4 +743,6 @@ service MessagingService {
   rpc UpdateOffset(UpdateOffsetRequest) returns (UpdateOffsetResponse) {}
   rpc QueryOffset(QueryOffsetRequest) returns (QueryOffsetResponse) {}
   rpc PullMessage(PullMessageRequest) returns (stream PullMessageResponse) {}
+  rpc RecallMessage(RecallMessageRequest) returns (RecallMessageResponse) {}
+  rpc SyncLiteSubscription(SyncLiteSubscriptionRequest) returns (SyncLiteSubscriptionResponse) {}
 }

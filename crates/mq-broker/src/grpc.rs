@@ -177,6 +177,17 @@ fn decode_receipt(handle: &str) -> Option<(String, String, i32, i64)> {
     ))
 }
 
+/// Delay due time for a message: 5.x encodes delays only through
+/// `delivery_timestamp`; values in the past mean "deliver now".
+fn delay_due_ms(system: &messaging::SystemProperties, now: i64) -> Option<i64> {
+    let delivery = system.delivery_timestamp.as_ref()?;
+    let due = delivery
+        .seconds
+        .saturating_mul(1_000)
+        .saturating_add(i64::from(delivery.nanos) / 1_000_000);
+    (due > now).then_some(due)
+}
+
 fn millis_to_timestamp(ms: i64) -> prost_types::Timestamp {
     prost_types::Timestamp {
         seconds: ms.div_euclid(1_000),
@@ -350,6 +361,18 @@ impl MessagingService for MessagingSvc {
                 properties,
             };
             let is_transaction = system.message_type == messaging::MessageType::Transaction as i32;
+            if !is_transaction {
+                if let Some(due) = delay_due_ms(&system, now) {
+                    self.store.schedule_delay(stored, due);
+                    entries.push(messaging::SendResultEntry {
+                        status: Some(status_ok()),
+                        message_id: msg_id.clone(),
+                        recall_handle: msg_id,
+                        ..Default::default()
+                    });
+                    continue;
+                }
+            }
             let saved = if is_transaction {
                 self.store.prepare_half(stored)
             } else {
@@ -365,6 +388,7 @@ impl MessagingService for MessagingSvc {
                     },
                     message_id: saved.msg_id,
                     offset: saved.queue_offset,
+                    recall_handle: String::new(),
                 }),
                 Err(err) => entries.push(messaging::SendResultEntry {
                     status: Some(grpc_status(
@@ -729,6 +753,77 @@ impl MessagingService for MessagingSvc {
             content: Some(messaging::pull_message_response::Content::NextOffset(next)),
         }));
         Ok(Response::new(tokio_stream::iter(frames)))
+    }
+
+    async fn recall_message(
+        &self,
+        request: Request<messaging::RecallMessageRequest>,
+    ) -> Result<Response<messaging::RecallMessageResponse>, Status> {
+        let request = request.into_inner();
+        if request.recall_handle.is_empty() {
+            return Ok(Response::new(messaging::RecallMessageResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "recall_handle is required",
+                )),
+                message_id: String::new(),
+            }));
+        }
+        match self.store.cancel_delay(&request.recall_handle) {
+            Some(message) => Ok(Response::new(messaging::RecallMessageResponse {
+                status: Some(status_ok()),
+                message_id: message.msg_id,
+            })),
+            None => Ok(Response::new(messaging::RecallMessageResponse {
+                status: Some(grpc_status(
+                    messaging::Code::NotFound,
+                    "recall handle not found or the message was already delivered",
+                )),
+                message_id: String::new(),
+            })),
+        }
+    }
+
+    async fn sync_lite_subscription(
+        &self,
+        request: Request<messaging::SyncLiteSubscriptionRequest>,
+    ) -> Result<Response<messaging::SyncLiteSubscriptionResponse>, Status> {
+        let request = request.into_inner();
+        let group = request.group.map(|group| group.name).unwrap_or_default();
+        let bind_topic = request.topic.map(|topic| topic.name).unwrap_or_default();
+        if group.is_empty() || bind_topic.is_empty() {
+            return Ok(Response::new(messaging::SyncLiteSubscriptionResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "group and topic are required",
+                )),
+            }));
+        }
+        let action = match request.action {
+            value if value == messaging::LiteSubscriptionAction::PartialRemove as i32 => {
+                "PARTIAL_REMOVE"
+            }
+            value if value == messaging::LiteSubscriptionAction::CompleteAdd as i32 => {
+                "COMPLETE_ADD"
+            }
+            value if value == messaging::LiteSubscriptionAction::CompleteRemove as i32 => {
+                "COMPLETE_REMOVE"
+            }
+            _ => "PARTIAL_ADD",
+        };
+        let bound =
+            self.store
+                .sync_lite_subscription(&group, &bind_topic, action, &request.lite_topic_set);
+        tracing::info!(
+            group,
+            bind_topic,
+            action,
+            bound,
+            "lite subscription synchronized"
+        );
+        Ok(Response::new(messaging::SyncLiteSubscriptionResponse {
+            status: Some(status_ok()),
+        }))
     }
 
     async fn query_route(

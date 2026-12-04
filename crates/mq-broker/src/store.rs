@@ -531,6 +531,8 @@ pub struct BrokerStore {
     index_file: Option<Mutex<IndexFile>>,
     physical_index: parking_lot::RwLock<HashMap<i64, (String, i32, i64)>>,
     subscriptions: RwLock<HashMap<(String, String), (String, String)>>,
+    /// Lite push consumer subscriptions: (group, bind topic) -> lite topics.
+    lite_subscriptions: RwLock<HashMap<(String, String), std::collections::BTreeSet<String>>>,
     delayed: RwLock<HashMap<String, (StoredMessage, i64)>>,
     cq: RwLock<HashMap<(String, i32), Mutex<ConsumeQueue>>>,
     cq_root: Option<PathBuf>,
@@ -587,6 +589,7 @@ impl BrokerStore {
             index_file: None,
             physical_index: parking_lot::RwLock::new(HashMap::new()),
             subscriptions: RwLock::new(HashMap::new()),
+            lite_subscriptions: RwLock::new(HashMap::new()),
             delayed: RwLock::new(HashMap::new()),
             cq: RwLock::new(HashMap::new()),
             cq_root: None,
@@ -801,6 +804,7 @@ impl BrokerStore {
             },
             physical_index: parking_lot::RwLock::new(HashMap::new()),
             subscriptions: RwLock::new(HashMap::new()),
+            lite_subscriptions: RwLock::new(HashMap::new()),
             delayed: RwLock::new(HashMap::new()),
             cq: RwLock::new(HashMap::new()),
             cq_root,
@@ -2232,6 +2236,15 @@ impl BrokerStore {
             .insert(msg.msg_id.clone(), (msg, due_at_ms));
     }
 
+    /// Cancel a scheduled delay message before it is delivered.
+    pub fn cancel_delay(&self, msg_id: &str) -> Option<StoredMessage> {
+        let removed = self.delayed.write().unwrap().remove(msg_id);
+        if let Some((msg, due_at_ms)) = &removed {
+            self.persist_delay_event(msg, *due_at_ms, "recalled");
+        }
+        removed.map(|(msg, _)| msg)
+    }
+
     pub fn due_delayed(&self, now_ms: i64) -> Vec<StoredMessage> {
         let due: Vec<String> = self
             .delayed
@@ -2480,6 +2493,51 @@ impl BrokerStore {
             .write()
             .unwrap()
             .remove(&(group.to_string(), topic.to_string()))
+    }
+
+    /// Apply a lite push-consumer subscription action, mirroring upstream
+    /// `LiteSubscriptionAction` (PARTIAL_ADD/REMOVE, COMPLETE_ADD/REMOVE).
+    /// Returns the number of lite topics now bound.
+    pub fn sync_lite_subscription(
+        &self,
+        group: &str,
+        bind_topic: &str,
+        action: &str,
+        lite_topics: &[String],
+    ) -> usize {
+        let key = (group.to_string(), bind_topic.to_string());
+        let mut subs = self.lite_subscriptions.write().unwrap();
+        let entry = subs.entry(key).or_default();
+        match action {
+            "PARTIAL_ADD" => entry.extend(lite_topics.iter().cloned()),
+            "PARTIAL_REMOVE" => {
+                for topic in lite_topics {
+                    entry.remove(topic);
+                }
+            }
+            "COMPLETE_ADD" => {
+                entry.clear();
+                entry.extend(lite_topics.iter().cloned());
+            }
+            "COMPLETE_REMOVE" => entry.clear(),
+            _ => {}
+        }
+        let len = entry.len();
+        if len == 0 {
+            subs.retain(|(existing_group, existing_topic), set| {
+                !(existing_group == group && existing_topic == bind_topic && set.is_empty())
+            });
+        }
+        len
+    }
+
+    pub fn lite_subscriptions(&self, group: &str, bind_topic: &str) -> Vec<String> {
+        self.lite_subscriptions
+            .read()
+            .unwrap()
+            .get(&(group.to_string(), bind_topic.to_string()))
+            .map(|set| set.iter().cloned().collect())
+            .unwrap_or_default()
     }
 
     pub fn register_consumer_model(&self, group: &str, model: &str) {
@@ -4348,6 +4406,72 @@ mod tests {
         assert_eq!(store.op_count(), 2);
         assert!(store.is_op_done("OP-COMMIT"));
         assert!(store.is_op_done("OP-ROLLBACK"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod lite_subscription_tests {
+    use super::BrokerStore;
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn lite_subscription_actions() {
+        let dir = temp_dir("lite-subs");
+        let store = BrokerStore::open(&dir, 1).unwrap();
+        let topics = |list: &[&str]| {
+            list.iter()
+                .map(|topic| topic.to_string())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            store.sync_lite_subscription("g", "bind", "PARTIAL_ADD", &topics(&["a", "b"])),
+            2
+        );
+        assert_eq!(
+            store.sync_lite_subscription("g", "bind", "PARTIAL_ADD", &topics(&["b", "c"])),
+            3
+        );
+        assert_eq!(
+            store.lite_subscriptions("g", "bind"),
+            vec!["a".to_string(), "b".to_string(), "c".to_string()]
+        );
+
+        assert_eq!(
+            store.sync_lite_subscription("g", "bind", "PARTIAL_REMOVE", &topics(&["b"])),
+            2
+        );
+        assert_eq!(
+            store.lite_subscriptions("g", "bind"),
+            vec!["a".to_string(), "c".to_string()]
+        );
+
+        assert_eq!(
+            store.sync_lite_subscription("g", "bind", "COMPLETE_ADD", &topics(&["z"])),
+            1
+        );
+        assert_eq!(store.lite_subscriptions("g", "bind"), vec!["z".to_string()]);
+
+        assert_eq!(
+            store.sync_lite_subscription("g", "bind", "COMPLETE_REMOVE", &[]),
+            0
+        );
+        assert!(store.lite_subscriptions("g", "bind").is_empty());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
