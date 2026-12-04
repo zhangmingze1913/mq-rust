@@ -26,21 +26,29 @@ fn free_port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 
-fn start(dir: &std::path::Path, config: &str, extra_args: &[&str]) -> (Broker, u16) {
+fn start(
+    dir: &std::path::Path,
+    config: &str,
+    extra_args: &[&str],
+    port: u16,
+    pass_listen: bool,
+) -> (Broker, u16) {
     let config_path = dir.join("broker.properties");
     std::fs::write(&config_path, config).unwrap();
     for _ in 0..5 {
-        let port = free_port();
         let metrics = free_port();
         let admin = free_port();
         let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
         let err = log.try_clone().unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_mq-broker"));
+        if pass_listen {
+            command
+                .arg("--listen")
+                .arg(format!("127.0.0.1:{port}"))
+                .arg("--advertise-addr")
+                .arg(format!("127.0.0.1:{port}"));
+        }
         command
-            .arg("--listen")
-            .arg(format!("127.0.0.1:{port}"))
-            .arg("--advertise-addr")
-            .arg(format!("127.0.0.1:{port}"))
             .arg("--store-root")
             .arg(dir)
             .arg("--queues")
@@ -119,7 +127,13 @@ fn pull(stream: &mut TcpStream) -> RemotingCommand {
     call(stream, cmd)
 }
 
-fn scenario(config: &str, extra_args: &[&str], expect_send: i32, expect_pull: i32) {
+fn scenario(
+    config: &str,
+    extra_args: &[&str],
+    expect_send: i32,
+    expect_pull: i32,
+    pass_listen: bool,
+) {
     let dir = std::env::temp_dir().join(format!(
         "mq-rust-cfg-{}-{}",
         std::process::id(),
@@ -130,7 +144,13 @@ fn scenario(config: &str, extra_args: &[&str], expect_send: i32, expect_pull: i3
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let (broker, port) = start(&dir, config, extra_args);
+    let port = free_port();
+    let config = if pass_listen {
+        config.to_string()
+    } else {
+        format!("listenPort={port}\n{config}")
+    };
+    let (broker, port) = start(&dir, &config, extra_args, port, pass_listen);
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -147,12 +167,18 @@ fn scenario(config: &str, extra_args: &[&str], expect_send: i32, expect_pull: i3
 
 #[test]
 fn config_file_slave_role_rejects_writes_and_pulls() {
-    scenario("brokerRole=slave\n", &[], 11, 20);
+    scenario("brokerRole=slave\n", &[], 11, 20, true);
 }
 
 #[test]
 fn config_file_slave_read_enable_allows_reads() {
-    scenario("brokerRole=slave\nslaveReadEnable=true\n", &[], 11, 19);
+    scenario(
+        "brokerRole=slave\nslaveReadEnable=true\n",
+        &[],
+        11,
+        19,
+        true,
+    );
 }
 
 #[test]
@@ -162,5 +188,11 @@ fn cli_role_overrides_config_file() {
         &["--broker-role", "async-master"],
         0,
         0,
+        true,
     );
+}
+
+#[test]
+fn config_file_listen_port_is_used_without_cli_flag() {
+    scenario("defaultTopicQueueNums=2\n", &[], 0, 0, false);
 }

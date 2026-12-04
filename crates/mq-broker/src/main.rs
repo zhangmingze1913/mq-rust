@@ -17,10 +17,10 @@ use std::sync::Arc;
     about = "MQ-rust Broker (RocketMQ 4.9 compatible subset)"
 )]
 struct Args {
-    #[arg(long, default_value = "127.0.0.1:10921")]
-    listen: String,
-    #[arg(long, default_value = "127.0.0.1:9877")]
-    namesrv: String,
+    #[arg(long)]
+    listen: Option<String>,
+    #[arg(long)]
+    namesrv: Option<String>,
     /// Numeric broker id in the NameServer route table (0 = master, 1+ = slave).
     #[arg(long, default_value_t = 0)]
     broker_number: u64,
@@ -40,10 +40,10 @@ struct Args {
     /// Register with the NameServer every N ms (0 disables registration).
     #[arg(long, default_value_t = 30000)]
     register_interval_ms: u64,
-    #[arg(long, default_value_t = 8)]
-    queues: i32,
-    #[arg(long, default_value = "./data/broker")]
-    store_root: String,
+    #[arg(long)]
+    queues: Option<i32>,
+    #[arg(long)]
+    store_root: Option<String>,
     #[arg(long, default_value = "127.0.0.1:9090")]
     metrics_listen: String,
     #[arg(long, default_value_t = 14_400_000)]
@@ -193,6 +193,10 @@ struct BrokerProperties {
     slave_read_enable: Option<bool>,
     which_broker_when_consume_slowly: Option<i64>,
     flush_disk_type: Option<String>,
+    listen_port: Option<u16>,
+    store_root: Option<String>,
+    namesrv: Option<String>,
+    queues: Option<i32>,
 }
 
 fn read_properties(path: &std::path::Path) -> Result<Vec<(String, String)>, String> {
@@ -229,6 +233,21 @@ impl BrokerProperties {
                         })?);
                 }
                 "flushDiskType" => properties.flush_disk_type = Some(value),
+                "listenPort" => {
+                    properties.listen_port = Some(
+                        value
+                            .parse()
+                            .map_err(|_| format!("listenPort is not a port: {value}"))?,
+                    );
+                }
+                "storePathRootDir" => properties.store_root = Some(value),
+                "namesrvAddr" => properties.namesrv = Some(value),
+                "defaultTopicQueueNums" => {
+                    properties.queues =
+                        Some(value.parse().map_err(|_| {
+                            format!("defaultTopicQueueNums is not a number: {value}")
+                        })?);
+                }
                 _ => {}
             }
         }
@@ -254,6 +273,20 @@ fn apply_config_file(args: &mut Args) -> Result<(), String> {
     if args.flush_disk_type.is_none() {
         args.flush_disk_type = properties.flush_disk_type;
     }
+    if args.listen.is_none() {
+        if let Some(port) = properties.listen_port {
+            args.listen = Some(format!("127.0.0.1:{port}"));
+        }
+    }
+    if args.store_root.is_none() {
+        args.store_root = properties.store_root;
+    }
+    if args.namesrv.is_none() {
+        args.namesrv = properties.namesrv;
+    }
+    if args.queues.is_none() {
+        args.queues = properties.queues;
+    }
     Ok(())
 }
 
@@ -262,7 +295,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
     mq_observability::init_tracing(false);
     let mut args = Args::parse();
     apply_config_file(&mut args)?;
-    let listen: std::net::SocketAddr = args.listen.parse()?;
+    let listen_str = args
+        .listen
+        .clone()
+        .unwrap_or_else(|| "127.0.0.1:10921".to_string());
+    let namesrv = args
+        .namesrv
+        .clone()
+        .unwrap_or_else(|| "127.0.0.1:9877".to_string());
+    let queues = args.queues.unwrap_or(8);
+    let store_root = args
+        .store_root
+        .clone()
+        .unwrap_or_else(|| "./data/broker".to_string());
+    let listen: std::net::SocketAddr = listen_str.parse()?;
     let commitlog_format = match args.commitlog_format.to_ascii_lowercase().as_str() {
         "mqrust" => mq_store::RecordFormat::MqRust,
         "rocketmq" => mq_store::RecordFormat::RocketMq,
@@ -273,8 +319,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     };
     let store = Arc::new(BrokerStore::open_sharded_with_group_segment_opts_format(
-        &args.store_root,
-        args.queues,
+        &store_root,
+        queues,
         args.commitlog_shards,
         args.group_commit,
         args.commitlog_segment_bytes,
@@ -340,10 +386,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let read_only = Arc::clone(&read_only);
         let raft_leader = Arc::clone(&raft_leader);
         let fallback_broker_id = args.raft_id.saturating_sub(1);
-        let meta_path = std::path::PathBuf::from(&args.store_root).join(".broker.meta");
+        let meta_path = std::path::PathBuf::from(&store_root).join(".broker.meta");
         let temp_meta = mq_broker::controller::BrokerIdentity::temp_path(&meta_path);
         let heartbeat_ms = args.controller_heartbeat_ms.max(500);
-        let view_path = std::path::PathBuf::from(&args.store_root).join("controller-view.json");
+        let view_path = std::path::PathBuf::from(&store_root).join("controller-view.json");
         std::thread::spawn(move || {
             use std::io::{Read, Write};
             let addr = controller
@@ -457,7 +503,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let read_only = Arc::clone(&read_only);
         let advertise = args.advertise_addr.clone();
         let interval = args.fence_interval_ms.max(500);
-        let epoch_path = std::path::Path::new(&args.store_root).join("fence_epoch");
+        let epoch_path = std::path::Path::new(&store_root).join("fence_epoch");
         let fence_token = args.fence_token.clone();
         std::thread::spawn(move || {
             let mut last_epoch = std::fs::read_to_string(&epoch_path)
@@ -605,7 +651,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         args.admin_token.clone(),
         Arc::clone(&trace),
         Arc::clone(&raft_slot),
-        args.store_root.clone(),
+        store_root.clone(),
     ));
     let metrics = Arc::new(Metrics::new());
     metrics.tx_pending.store(
@@ -620,8 +666,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         // NameServer heartbeat (there is no separate heartbeat to namesrv).
         // `--namesrv` accepts a comma-separated list so one broker can register
         // with every namesrv in the cluster.
-        let namesrvs: Vec<String> = args
-            .namesrv
+        let namesrvs: Vec<String> = namesrv
             .split(',')
             .map(str::trim)
             .filter(|entry| !entry.is_empty())
@@ -794,7 +839,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let target = std::sync::Arc::clone(&store);
             let batch_target = std::sync::Arc::clone(&store);
             let store_port = listen.port();
-            let marker = std::path::Path::new(&args.store_root).join(".raft-initialized");
+            let marker = std::path::Path::new(&store_root).join(".raft-initialized");
             let initialize = !marker.exists() && args.raft_id == 1;
             let batch_applier: mq_raft::BatchApplier = std::sync::Arc::new(move |cmds| {
                 let started = std::time::Instant::now();
@@ -836,8 +881,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     tracing::warn!(%err, "raft apply failed");
                 }
             });
-            let raft_log = std::path::Path::new(&args.store_root).join("raft.log");
-            let raft_snapshot = std::path::Path::new(&args.store_root).join("raft.snapshot");
+            let raft_log = std::path::Path::new(&store_root).join("raft.log");
+            let raft_snapshot = std::path::Path::new(&store_root).join("raft.snapshot");
             std::env::set_var(
                 "MQ_RAFT_SNAPSHOT_INTERVAL_SECS",
                 args.raft_snapshot_interval_secs.to_string(),
@@ -906,7 +951,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         slave_read_enable: args.slave_read_enable.unwrap_or(false),
         which_broker_when_consume_slowly: args.which_broker_when_consume_slowly.unwrap_or(1),
     };
-    tracing::info!(namesrv = %args.namesrv, "broker configured (static route in R1)");
+    tracing::info!(namesrv = %namesrv, "broker configured (static route in R1)");
     if args.leader_lease {
         if let Some(tc_url) = &args.tc_url {
             let urls = tc_url
@@ -1255,6 +1300,23 @@ mod config_tests {
         assert_eq!(args.slave_read_enable, Some(true));
         // flushDiskType has no CLI override here, so the file value applies.
         assert_eq!(args.flush_disk_type.as_deref(), Some("sync"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn properties_file_supplies_listen_store_namesrv_and_queues() {
+        let dir = temp_dir("endpoint");
+        let path = write_config(
+            &dir,
+            "broker.properties",
+            "listenPort=12345\nstorePathRootDir=/tmp/mq-store-r620\nnamesrvAddr=1.2.3.4:9876\ndefaultTopicQueueNums=2\n",
+        );
+        let mut args = Args::parse_from(["mq-broker", "--config-file", path.to_str().unwrap()]);
+        apply_config_file(&mut args).unwrap();
+        assert_eq!(args.listen.as_deref(), Some("127.0.0.1:12345"));
+        assert_eq!(args.store_root.as_deref(), Some("/tmp/mq-store-r620"));
+        assert_eq!(args.namesrv.as_deref(), Some("1.2.3.4:9876"));
+        assert_eq!(args.queues, Some(2));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
