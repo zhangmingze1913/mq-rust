@@ -376,6 +376,21 @@ message DescribeGroupAccumulationResponse {
   map<string, GroupAccumulation> lite_topic_accumulation = 4;
 }
 
+message ChangeLogLevelRequest {
+  enum Level {
+    TRACE = 0;
+    DEBUG = 1;
+    INFO = 2;
+    WARN = 3;
+    ERROR = 4;
+  }
+  Level level = 1;
+}
+
+message ChangeLogLevelResponse {
+  string remark = 1;
+}
+
 message ListMessageRequest {
   optional string deployment_name = 1;
   Resource topic = 2;
@@ -452,6 +467,7 @@ service Admin {
   rpc ListSubscription(ListSubscriptionRequest) returns (ListSubscriptionResponse) {}
   rpc DescribeGroupAccumulation(DescribeGroupAccumulationRequest) returns (DescribeGroupAccumulationResponse) {}
   rpc QueryMessage(ListMessageRequest) returns (ListMessageResponse) {}
+  rpc ChangeLogLevel(ChangeLogLevelRequest) returns (ChangeLogLevelResponse) {}
   rpc ResetGroupOffset(ResetGroupOffsetRequest) returns (ResetGroupOffsetResponse) {}
 }
 

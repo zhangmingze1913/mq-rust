@@ -12,13 +12,13 @@ use mq_broker::grpc::messaging::admin_client::AdminClient;
 use mq_broker::grpc::messaging::messaging_service_client::MessagingServiceClient;
 use mq_broker::grpc::messaging::{
     receive_message_response::Content, AckMessageEntry, AckMessageRequest, AdminSendMessageRequest,
-    ChangeInvisibleDurationRequest, ClientType, Code, DescribeGroupAccumulationRequest,
-    DescribeTopicStatusRequest, EndTransactionRequest, GetProxyRuntimeStatsRequest,
-    GetTopicRouteRequest, HeartbeatRequest, ListMessageRequest, ListSubscriptionRequest, Message,
-    MessageQueue, MessageType, NotifyClientTerminationRequest, Permission, QueryAssignmentRequest,
-    QueryRouteRequest, ReceiveMessageRequest, ResetGroupOffsetRequest, Resource,
-    SendMessageRequest, Settings, SystemProperties, TelemetryCommand, TransactionResolution,
-    TransactionSource,
+    ChangeInvisibleDurationRequest, ChangeLogLevelRequest, ClientType, Code,
+    DescribeGroupAccumulationRequest, DescribeTopicStatusRequest, EndTransactionRequest,
+    GetProxyRuntimeStatsRequest, GetTopicRouteRequest, HeartbeatRequest, ListMessageRequest,
+    ListSubscriptionRequest, Message, MessageQueue, MessageType, NotifyClientTerminationRequest,
+    Permission, QueryAssignmentRequest, QueryRouteRequest, ReceiveMessageRequest,
+    ResetGroupOffsetRequest, Resource, SendMessageRequest, Settings, SystemProperties,
+    TelemetryCommand, TransactionResolution, TransactionSource,
 };
 use mq_client::Consumer;
 
@@ -1180,6 +1180,73 @@ fn grpc_admin_query_message_and_reset_offset() {
         missing.status.as_ref().unwrap().code,
         Code::BadRequest as i32
     );
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_admin_change_log_level() {
+    let dir = temp_dir("grpc-log-level");
+    std::fs::create_dir_all(&dir).unwrap();
+    let remoting = free_port();
+    let grpc = free_port();
+    let mut child = spawn_broker(&dir, remoting, grpc);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut admin = runtime
+        .block_on(AdminClient::connect(format!("http://127.0.0.1:{grpc}")))
+        .expect("connect admin");
+
+    let level = |level: i32| ChangeLogLevelRequest { level };
+    for (value, expected) in [
+        (
+            mq_broker::grpc::messaging::change_log_level_request::Level::Debug as i32,
+            "debug",
+        ),
+        (
+            mq_broker::grpc::messaging::change_log_level_request::Level::Error as i32,
+            "error",
+        ),
+        (
+            mq_broker::grpc::messaging::change_log_level_request::Level::Trace as i32,
+            "trace",
+        ),
+    ] {
+        let response = runtime
+            .block_on(admin.change_log_level(level(value)))
+            .expect("change log level")
+            .into_inner();
+        assert!(
+            response.remark.contains(expected),
+            "expected `{expected}` in remark: {}",
+            response.remark
+        );
+    }
+
+    // The broker keeps serving after the filter reloads.
+    let sent = runtime
+        .block_on(admin.admin_send_message(AdminSendMessageRequest {
+            deployment_name: None,
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "log-level-topic".into(),
+            }),
+            tag: None,
+            key: None,
+            body: b"still-alive".to_vec(),
+            user_properties: std::collections::HashMap::new(),
+            system_properties: None,
+            ext_info: std::collections::HashMap::new(),
+        }))
+        .expect("send after reload")
+        .into_inner();
+    assert_eq!(sent.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert!(!sent.message_id.is_empty());
 
     let _ = child.kill();
     let _ = child.wait();

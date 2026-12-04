@@ -1143,6 +1143,24 @@ impl MqAdmin for MessagingAdminSvc {
             status: Some(status_ok()),
         }))
     }
+
+    async fn change_log_level(
+        &self,
+        request: Request<messaging::ChangeLogLevelRequest>,
+    ) -> Result<Response<messaging::ChangeLogLevelResponse>, Status> {
+        let level = match request.into_inner().level {
+            value if value == messaging::change_log_level_request::Level::Trace as i32 => "trace",
+            value if value == messaging::change_log_level_request::Level::Debug as i32 => "debug",
+            value if value == messaging::change_log_level_request::Level::Warn as i32 => "warn",
+            value if value == messaging::change_log_level_request::Level::Error as i32 => "error",
+            _ => "info",
+        };
+        let remark = match mq_observability::set_log_level(level) {
+            Ok(()) => format!("log level set to {level}"),
+            Err(err) => format!("failed to set log level: {err}"),
+        };
+        Ok(Response::new(messaging::ChangeLogLevelResponse { remark }))
+    }
 }
 
 pub struct GrpcTls {

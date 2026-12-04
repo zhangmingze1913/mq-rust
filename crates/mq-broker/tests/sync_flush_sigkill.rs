@@ -31,7 +31,7 @@ fn free_port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 
-fn start_broker(dir: &std::path::Path, port: u16, flush: &str) -> Broker {
+fn spawn_broker(dir: &std::path::Path, port: u16, flush: &str) -> Broker {
     let metrics = free_port();
     let admin = free_port();
     let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
@@ -67,21 +67,38 @@ fn start_broker(dir: &std::path::Path, port: u16, flush: &str) -> Broker {
     }
 }
 
-fn wait_ready(port: u16) -> TcpStream {
-    let deadline = Instant::now() + Duration::from_secs(30);
+fn wait_ready_opt(port: u16, timeout: Duration) -> Option<TcpStream> {
+    let deadline = Instant::now() + timeout;
     loop {
         if let Ok(stream) = TcpStream::connect(("127.0.0.1", port)) {
             stream
                 .set_read_timeout(Some(Duration::from_secs(10)))
                 .unwrap();
-            return stream;
+            return Some(stream);
         }
-        assert!(
-            Instant::now() < deadline,
-            "broker on port {port} did not accept connections"
-        );
+        if Instant::now() >= deadline {
+            return None;
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+fn wait_ready(port: u16) -> TcpStream {
+    wait_ready_opt(port, Duration::from_secs(30))
+        .unwrap_or_else(|| panic!("broker on port {port} did not accept connections"))
+}
+
+/// Start a broker, retrying on another ephemeral port when the OS hands the
+/// first choice to a parallel test between `free_port()` and the bind.
+fn start_broker(dir: &std::path::Path, flush: &str) -> (Broker, u16) {
+    for _ in 0..3 {
+        let port = free_port();
+        let broker = spawn_broker(dir, port, flush);
+        if wait_ready_opt(port, Duration::from_secs(10)).is_some() {
+            return (broker, port);
+        }
+    }
+    panic!("could not start a broker on an ephemeral port");
 }
 
 fn call(stream: &mut TcpStream, cmd: RemotingCommand) -> RemotingCommand {
@@ -135,8 +152,7 @@ fn sync_flush_ack_survives_sigkill() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
-    let port = free_port();
-    let mut broker = start_broker(&dir, port, "sync");
+    let (mut broker, port) = start_broker(&dir, "sync");
     {
         let mut stream = wait_ready(port);
         for seq in 0..MESSAGES {
@@ -155,8 +171,7 @@ fn sync_flush_ack_survives_sigkill() {
     );
 
     // Restart on the same store root and verify the acknowledged messages.
-    let port2 = free_port();
-    let mut restarted = start_broker(&dir, port2, "sync");
+    let (mut restarted, port2) = start_broker(&dir, "sync");
     {
         let mut stream = wait_ready(port2);
         assert_eq!(
