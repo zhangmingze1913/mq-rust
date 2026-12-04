@@ -108,9 +108,84 @@ message SendMessageResponse {
   repeated SendResultEntry entries = 2;
 }
 
+enum AddressScheme {
+  ADDRESS_SCHEME_UNSPECIFIED = 0;
+  IPv4 = 1;
+  IPv6 = 2;
+  DOMAIN_NAME = 3;
+}
+
+message Address {
+  string host = 1;
+  int32 port = 2;
+}
+
+message Endpoints {
+  AddressScheme scheme = 1;
+  repeated Address addresses = 2;
+}
+
+enum Permission {
+  PERMISSION_UNSPECIFIED = 0;
+  NONE = 1;
+  READ = 2;
+  WRITE = 3;
+  READ_WRITE = 4;
+}
+
+message Broker {
+  string name = 1;
+  int32 id = 2;
+  Endpoints endpoints = 3;
+}
+
+enum ClientType {
+  CLIENT_TYPE_UNSPECIFIED = 0;
+  PRODUCER = 1;
+  PUSH_CONSUMER = 2;
+  SIMPLE_CONSUMER = 3;
+}
+
 message MessageQueue {
   Resource topic = 1;
   int32 id = 2;
+  Permission permission = 3;
+  Broker broker = 4;
+  repeated MessageType accept_message_types = 5;
+}
+
+message Assignment {
+  MessageQueue message_queue = 1;
+}
+
+message QueryRouteRequest {
+  Resource topic = 1;
+  Endpoints endpoints = 2;
+}
+
+message QueryRouteResponse {
+  Status status = 1;
+  repeated MessageQueue message_queues = 2;
+}
+
+message QueryAssignmentRequest {
+  Resource topic = 1;
+  Resource group = 2;
+  Endpoints endpoints = 3;
+}
+
+message QueryAssignmentResponse {
+  Status status = 1;
+  repeated Assignment assignments = 2;
+}
+
+message HeartbeatRequest {
+  optional Resource group = 1;
+  ClientType client_type = 2;
+}
+
+message HeartbeatResponse {
+  Status status = 1;
 }
 
 enum FilterType {
@@ -167,4 +242,7 @@ service MessagingService {
   rpc SendMessage(SendMessageRequest) returns (SendMessageResponse) {}
   rpc ReceiveMessage(ReceiveMessageRequest) returns (stream ReceiveMessageResponse) {}
   rpc AckMessage(AckMessageRequest) returns (AckMessageResponse) {}
+  rpc QueryRoute(QueryRouteRequest) returns (QueryRouteResponse) {}
+  rpc QueryAssignment(QueryAssignmentRequest) returns (QueryAssignmentResponse) {}
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse) {}
 }

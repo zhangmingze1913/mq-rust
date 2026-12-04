@@ -563,11 +563,18 @@ mod tests {
         assert_eq!(result.messages[1].body, b"two");
     }
 
-    fn dead_addr() -> String {
+    /// An endpoint that accepts and immediately closes connections: the port
+    /// stays reserved, so a parallel test cannot bind it and turn the "dead"
+    /// route into a live one.
+    fn dead_addr() -> (String, std::thread::JoinHandle<()>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        format!("127.0.0.1:{port}")
+        let addr = listener.local_addr().unwrap().to_string();
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                drop(stream);
+            }
+        });
+        (addr, handle)
     }
 
     #[tokio::test]
@@ -578,7 +585,8 @@ mod tests {
             resp
         }))
         .await;
-        let dead_route = TopicRouteData::single_broker("c", "b", dead_addr(), 1)
+        let (dead, _dead_guard) = dead_addr();
+        let dead_route = TopicRouteData::single_broker("c", "b", dead, 1)
             .to_json()
             .unwrap();
         let live_route = TopicRouteData::single_broker("c", "b", broker_addr, 1)
@@ -657,7 +665,8 @@ mod tests {
 
     #[tokio::test]
     async fn send_fails_after_all_attempts() {
-        let dead_route = TopicRouteData::single_broker("c", "b", dead_addr(), 1)
+        let (dead, _dead_guard) = dead_addr();
+        let dead_route = TopicRouteData::single_broker("c", "b", dead, 1)
             .to_json()
             .unwrap();
         let queries = Arc::new(std::sync::atomic::AtomicUsize::new(0));

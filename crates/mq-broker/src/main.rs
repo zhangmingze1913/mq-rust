@@ -827,6 +827,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     if let Some(addr) = args.grpc_listen {
+        let advertise = args.advertise_addr.clone();
         let store = std::sync::Arc::clone(&config.store);
         let metrics = std::sync::Arc::clone(&config.metrics);
         let tls = match (&args.grpc_tls_cert, &args.grpc_tls_key) {
@@ -839,7 +840,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             _ => None,
         };
         tokio::spawn(async move {
-            if let Err(err) = mq_broker::grpc::serve(addr, store, metrics, tls).await {
+            let advertise = std::sync::Arc::new(advertise);
+            if let Err(err) = mq_broker::grpc::serve(addr, store, metrics, tls, advertise).await {
                 tracing::warn!(%addr, error = %err, "grpc admin server stopped");
             }
         });

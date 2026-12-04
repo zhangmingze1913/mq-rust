@@ -39,6 +39,7 @@ use messaging::messaging_service_server::{MessagingService, MessagingServiceServ
 #[derive(Clone)]
 pub struct MessagingSvc {
     store: Arc<BrokerStore>,
+    advertise: Arc<String>,
 }
 
 fn grpc_status(code: messaging::Code, message: impl Into<String>) -> messaging::Status {
@@ -177,6 +178,43 @@ fn status_frame(
         content: Some(messaging::receive_message_response::Content::Status(
             grpc_status(code, message),
         )),
+    }
+}
+
+fn advertise_endpoints(advertise: &str) -> messaging::Endpoints {
+    let trimmed = advertise
+        .trim_start_matches("http://")
+        .trim_start_matches("https://");
+    let (host, port) = trimmed
+        .rsplit_once(':')
+        .map(|(host, port)| (host.to_string(), port.parse::<i32>().unwrap_or(0)))
+        .unwrap_or((trimmed.to_string(), 0));
+    messaging::Endpoints {
+        scheme: messaging::AddressScheme::IPv4 as i32,
+        addresses: vec![messaging::Address { host, port }],
+    }
+}
+
+impl MessagingSvc {
+    /// One queue entry per configured queue, with this broker as owner.
+    fn queues_of(&self, topic: &str) -> Vec<messaging::MessageQueue> {
+        let broker = messaging::Broker {
+            name: self.advertise.to_string(),
+            id: 0,
+            endpoints: Some(advertise_endpoints(&self.advertise)),
+        };
+        (0..self.store.queue_nums().max(1))
+            .map(|id| messaging::MessageQueue {
+                topic: Some(messaging::Resource {
+                    resource_namespace: String::new(),
+                    name: topic.to_string(),
+                }),
+                id,
+                permission: messaging::Permission::ReadWrite as i32,
+                broker: Some(broker.clone()),
+                accept_message_types: vec![messaging::MessageType::Normal as i32],
+            })
+            .collect()
     }
 }
 
@@ -333,6 +371,79 @@ impl MessagingService for MessagingSvc {
         Ok(Response::new(messaging::AckMessageResponse {
             status: Some(status_ok()),
             entries,
+        }))
+    }
+
+    async fn query_route(
+        &self,
+        request: Request<messaging::QueryRouteRequest>,
+    ) -> Result<Response<messaging::QueryRouteResponse>, Status> {
+        let topic = request
+            .into_inner()
+            .topic
+            .map(|topic| topic.name)
+            .unwrap_or_default();
+        if topic.is_empty() {
+            return Ok(Response::new(messaging::QueryRouteResponse {
+                status: Some(grpc_status(
+                    messaging::Code::IllegalTopic,
+                    "topic is required",
+                )),
+                message_queues: Vec::new(),
+            }));
+        }
+        Ok(Response::new(messaging::QueryRouteResponse {
+            status: Some(status_ok()),
+            message_queues: self.queues_of(&topic),
+        }))
+    }
+
+    async fn query_assignment(
+        &self,
+        request: Request<messaging::QueryAssignmentRequest>,
+    ) -> Result<Response<messaging::QueryAssignmentResponse>, Status> {
+        let request = request.into_inner();
+        let topic = request.topic.map(|topic| topic.name).unwrap_or_default();
+        let group = request.group.map(|group| group.name).unwrap_or_default();
+        if topic.is_empty() || group.is_empty() {
+            return Ok(Response::new(messaging::QueryAssignmentResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "topic and group are required",
+                )),
+                assignments: Vec::new(),
+            }));
+        }
+        let assignments = self
+            .queues_of(&topic)
+            .into_iter()
+            .map(|message_queue| messaging::Assignment {
+                message_queue: Some(message_queue),
+            })
+            .collect();
+        Ok(Response::new(messaging::QueryAssignmentResponse {
+            status: Some(status_ok()),
+            assignments,
+        }))
+    }
+
+    async fn heartbeat(
+        &self,
+        request: Request<messaging::HeartbeatRequest>,
+    ) -> Result<Response<messaging::HeartbeatResponse>, Status> {
+        // 5.x clients must be able to keep alive even before their group is
+        // known; register-on-first-heartbeat semantics come with QueryAssignment.
+        let request = request.into_inner();
+        if request.client_type == messaging::ClientType::Unspecified as i32 {
+            return Ok(Response::new(messaging::HeartbeatResponse {
+                status: Some(grpc_status(
+                    messaging::Code::BadRequest,
+                    "client_type is required",
+                )),
+            }));
+        }
+        Ok(Response::new(messaging::HeartbeatResponse {
+            status: Some(status_ok()),
         }))
     }
 }
@@ -511,13 +622,14 @@ pub async fn serve(
     store: Arc<BrokerStore>,
     metrics: Arc<Metrics>,
     tls: Option<GrpcTls>,
+    advertise: Arc<String>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
     let svc = AdminSvc {
         store: Arc::clone(&store),
         metrics,
     };
-    let messaging = MessagingSvc { store };
+    let messaging = MessagingSvc { store, advertise };
     let Some(tls) = tls else {
         tonic::transport::Server::builder()
             .add_service(AdminServer::new(svc))

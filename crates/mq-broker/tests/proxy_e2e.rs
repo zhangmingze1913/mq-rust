@@ -67,7 +67,14 @@ async fn proxy_forwards_send_and_pull() {
     let store = Arc::new(BrokerStore::new(4));
     let metrics = Arc::new(Metrics::default());
     tokio::spawn(async move {
-        let _ = grpc::serve(broker_addr, store, metrics, None).await;
+        let _ = grpc::serve(
+            broker_addr,
+            store,
+            metrics,
+            None,
+            Arc::new("127.0.0.1:0".to_string()),
+        )
+        .await;
     });
 
     let broker_channel = wait_channel(&broker_url).await;

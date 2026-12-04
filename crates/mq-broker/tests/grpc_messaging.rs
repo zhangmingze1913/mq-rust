@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 
 use mq_broker::grpc::messaging::messaging_service_client::MessagingServiceClient;
 use mq_broker::grpc::messaging::{
-    receive_message_response::Content, AckMessageEntry, AckMessageRequest, Code, Message,
-    MessageQueue, ReceiveMessageRequest, Resource, SendMessageRequest, SystemProperties,
+    receive_message_response::Content, AckMessageEntry, AckMessageRequest, ClientType, Code,
+    HeartbeatRequest, Message, MessageQueue, Permission, QueryAssignmentRequest, QueryRouteRequest,
+    ReceiveMessageRequest, Resource, SendMessageRequest, SystemProperties,
 };
 use mq_client::Consumer;
 
@@ -228,6 +229,7 @@ fn grpc_receive_and_ack_advance_the_consumer_offset() {
                 name: "grpc-recv-topic".into(),
             }),
             id: 0,
+            ..Default::default()
         }),
         filter_expression: None,
         batch_size: 2,
@@ -294,6 +296,7 @@ fn grpc_receive_and_ack_advance_the_consumer_offset() {
                 name: "grpc-recv-topic".into(),
             }),
             id: 0,
+            ..Default::default()
         }),
         filter_expression: None,
         batch_size: 8,
@@ -311,6 +314,102 @@ fn grpc_receive_and_ack_advance_the_consumer_offset() {
         }
     }
     assert_eq!(extra, 0, "acked messages must not be redelivered");
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_route_assignment_and_heartbeat() {
+    let dir = temp_dir("grpc-route");
+    std::fs::create_dir_all(&dir).unwrap();
+    let remoting = free_port();
+    let grpc = free_port();
+    let mut child = spawn_broker(&dir, remoting, grpc);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let route = runtime
+        .block_on(client.query_route(QueryRouteRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-route-topic".into(),
+            }),
+            endpoints: None,
+        }))
+        .expect("query_route")
+        .into_inner();
+    assert_eq!(route.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert_eq!(
+        route.message_queues.len(),
+        4,
+        "one queue per --queues entry"
+    );
+    for (index, queue) in route.message_queues.iter().enumerate() {
+        assert_eq!(queue.id, index as i32);
+        assert_eq!(queue.permission, Permission::ReadWrite as i32);
+        let broker = queue.broker.as_ref().expect("broker");
+        let endpoints = broker.endpoints.as_ref().expect("endpoints");
+        let address = endpoints.addresses.first().expect("address");
+        assert_eq!(address.host, "127.0.0.1");
+        assert_eq!(address.port, i32::from(remoting));
+    }
+
+    let assignment = runtime
+        .block_on(client.query_assignment(QueryAssignmentRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-route-topic".into(),
+            }),
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-assign-group".into(),
+            }),
+            endpoints: None,
+        }))
+        .expect("query_assignment")
+        .into_inner();
+    assert_eq!(assignment.status.as_ref().unwrap().code, Code::Ok as i32);
+    assert_eq!(assignment.assignments.len(), 4);
+    let ids: Vec<i32> = assignment
+        .assignments
+        .iter()
+        .filter_map(|assignment| assignment.message_queue.as_ref().map(|queue| queue.id))
+        .collect();
+    assert_eq!(ids, vec![0, 1, 2, 3]);
+
+    let heartbeat = runtime
+        .block_on(client.heartbeat(HeartbeatRequest {
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-assign-group".into(),
+            }),
+            client_type: ClientType::PushConsumer as i32,
+        }))
+        .expect("heartbeat")
+        .into_inner();
+    assert_eq!(heartbeat.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let missing_type = runtime
+        .block_on(client.heartbeat(HeartbeatRequest {
+            group: None,
+            client_type: ClientType::Unspecified as i32,
+        }))
+        .expect("heartbeat without type")
+        .into_inner();
+    assert_eq!(
+        missing_type.status.as_ref().unwrap().code,
+        Code::BadRequest as i32
+    );
 
     let _ = child.kill();
     let _ = child.wait();
