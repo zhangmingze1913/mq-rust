@@ -507,6 +507,12 @@ fn pull_response(
     resp
 }
 
+/// RocketMQ answers `FLUSH_DISK_TIMEOUT(10)` when a SYNC-flush append waited
+/// longer than `syncFlushTimeout`; the message may still end up stored.
+fn flush_timeout_exceeded(sync: bool, elapsed_ms: u64, timeout_ms: u64) -> bool {
+    sync && timeout_ms > 0 && elapsed_ms > timeout_ms
+}
+
 async fn handle_command(
     cmd: RemotingCommand,
     config: &BrokerConfig,
@@ -706,6 +712,7 @@ async fn handle_command(
                 body: cmd.body,
                 properties: req.properties,
             };
+            let append_started = std::time::Instant::now();
             let saved = if is_transaction {
                 config.store.prepare_half(msg)?
             } else {
@@ -775,6 +782,7 @@ async fn handle_command(
                     config.store.append(msg)?
                 }
             };
+            let append_elapsed_ms = append_started.elapsed().as_millis() as u64;
             if is_transaction {
                 if let Some(raft) = &config.raft {
                     let command = mq_raft::MessageCommand {
@@ -854,7 +862,22 @@ async fn handle_command(
                 transaction = is_transaction,
                 "message stored"
             );
-            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            let mut resp = RemotingCommand::response(
+                if flush_timeout_exceeded(
+                    config.store.sync_flush(),
+                    append_elapsed_ms,
+                    crate::store::BrokerStore::flush_timeout_ms(),
+                ) {
+                    tracing::warn!(
+                        elapsed_ms = append_elapsed_ms,
+                        "sync flush exceeded timeout; reporting FLUSH_DISK_TIMEOUT"
+                    );
+                    response_code::FLUSH_DISK_TIMEOUT
+                } else {
+                    response_code::SUCCESS
+                },
+                opaque,
+            );
             SendMessageResponse {
                 msg_id: offset_msg_id(config.store_port, saved.physical_offset.max(0) as u64),
                 queue_id: saved.queue_id,
@@ -2076,6 +2099,17 @@ mod tests {
         assert_eq!(super::poll_wait_ms(0, 15_000), 1);
         assert_eq!(super::poll_wait_ms(-5, 15_000), 1);
         assert_eq!(super::poll_wait_ms(500, 1_000), 500);
+    }
+
+    #[test]
+    fn flush_timeout_only_applies_to_sync_mode() {
+        // ASYNC flush never reports a disk timeout (RocketMQ returns SUCCESS
+        // and lets the scheduler flush).
+        assert!(!super::flush_timeout_exceeded(false, 10_000, 5_000));
+        assert!(!super::flush_timeout_exceeded(true, 4_999, 5_000));
+        assert!(super::flush_timeout_exceeded(true, 5_001, 5_000));
+        // A zero threshold disables the check.
+        assert!(!super::flush_timeout_exceeded(true, 10_000, 0));
     }
 
     #[test]

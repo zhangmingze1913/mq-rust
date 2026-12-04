@@ -2307,7 +2307,35 @@ impl BrokerStore {
             let mut delay = delay.lock().unwrap();
             delay.sync()?;
         }
+        if let Some(op) = &self.op_log {
+            let mut op = op.lock().unwrap();
+            op.sync()?;
+        }
+        if let Some(offset) = &self.offset_log {
+            let mut offset = offset.lock().unwrap();
+            offset.sync()?;
+        }
+        // ConsumeQueue and IndexFile were never fsynced before R575: a SYNC
+        // flush ack could still lose the dispatch/index data on power loss.
+        for queue in self.cq.read().unwrap().values() {
+            queue.lock().unwrap().sync()?;
+        }
+        if let Some(index) = &self.index_file {
+            index.lock().unwrap().flush()?;
+        }
         Ok(())
+    }
+
+    /// `FLUSH_DISK_TIMEOUT` threshold for SYNC flush mode, from
+    /// `MQ_FLUSH_TIMEOUT_MS` (RocketMQ's `syncFlushTimeout`, default 5000 ms).
+    pub fn flush_timeout_ms() -> u64 {
+        static TIMEOUT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        *TIMEOUT.get_or_init(|| {
+            std::env::var("MQ_FLUSH_TIMEOUT_MS")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(5_000)
+        })
     }
 
     pub fn register_subscription(
@@ -3054,6 +3082,43 @@ mod tests {
         }
         let store = BrokerStore::open(&dir, 1).unwrap();
         assert!(store.find_by_msg_id("SYNC-1").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_flushes_consume_queue_and_index() {
+        // R575: SYNC flush used to fsync commitlog-family logs only. The
+        // ConsumeQueue and IndexFile (mmap) must be forced too, otherwise an
+        // acknowledged SYNC send can lose its dispatch data on power loss.
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-sync-cq-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = BrokerStore::open(&dir, 1).unwrap();
+        store.set_sync_flush(true);
+        let mut msg = sample("syncq", 0);
+        msg.msg_id = "SYNC-CQ-1".into();
+        store.append(msg).unwrap();
+        store.sync().unwrap();
+
+        let cq = dir
+            .join("cq")
+            .join("syncq")
+            .join("0")
+            .join("00000000000000000000");
+        assert!(cq.exists(), "consume queue file missing at {cq:?}");
+        assert!(
+            std::fs::metadata(&cq).unwrap().len() >= 20,
+            "consume queue entry not persisted"
+        );
+        let index = dir.join("indexfile");
+        assert!(index.exists(), "index file missing at {index:?}");
+        assert!(std::fs::metadata(&index).unwrap().len() > 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

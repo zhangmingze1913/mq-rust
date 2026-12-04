@@ -179,7 +179,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         !args.no_index_log,
         args.index_log_async,
     )?);
-    store.set_sync_flush(args.flush_disk_type.eq_ignore_ascii_case("sync"));
+    // RocketMQ's FlushDiskType is SYNC or ASYNC; reject anything else instead of
+    // silently falling back to ASYNC.
+    let flush_disk_type = args.flush_disk_type.to_ascii_lowercase();
+    if flush_disk_type != "sync" && flush_disk_type != "async" {
+        return Err(format!(
+            "--flush-disk-type must be 'sync' or 'async', got '{}'",
+            args.flush_disk_type
+        )
+        .into());
+    }
+    store.set_sync_flush(flush_disk_type == "sync");
     let audit = Arc::new(AuditLog::open(&args.audit_path)?);
     let trace = Arc::new(if !args.trace_enabled {
         mq_broker::trace::TraceLog::disabled()

@@ -72,6 +72,13 @@ impl IndexFile {
         Self::open_with_capacity(path, DEFAULT_SLOT_COUNT, DEFAULT_INDEX_COUNT)
     }
 
+    /// Flush the mapping to disk. mmap writes are visible to readers immediately
+    /// but only durable after this call; SYNC flush mode calls it per batch.
+    pub fn flush(&self) -> Result<()> {
+        self.map.flush()?;
+        Ok(())
+    }
+
     pub fn open_with_capacity(
         path: impl AsRef<Path>,
         slot_count: u32,
