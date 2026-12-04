@@ -669,6 +669,14 @@ fn grpc_telemetry_and_client_termination() {
         .expect("telemetry stream")
         .expect("frame");
     assert_eq!(frame.status.as_ref().unwrap().code, Code::Ok as i32);
+    match frame.command {
+        Some(mq_broker::grpc::messaging::telemetry_command::Command::Settings(echoed)) => {
+            // The 5.x client only resolves its settings future when the broker
+            // sends a Settings command back, so the settings must be echoed.
+            assert_eq!(echoed.client_type, Some(ClientType::Producer as i32));
+        }
+        other => panic!("expected echoed settings, got {other:?}"),
+    }
 
     let mut stream = runtime
         .block_on(client.telemetry(tokio_stream::iter(vec![settings(
@@ -2876,6 +2884,67 @@ fn grpc_acl_hot_reload_and_ack_group_authz() {
         .block_on(client.update_offset(denied_offset))
         .expect_err("other groups must be rejected");
     assert_eq!(denied.code(), tonic::Code::PermissionDenied);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_receive_always_ends_with_status() {
+    let dir = temp_dir("grpc-receive-status");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let receive = ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-status-group".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-status-topic".into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 8,
+        invisible_duration: None,
+        auto_renew: false,
+    };
+    let mut stream = runtime
+        .block_on(client.receive_message(receive))
+        .expect("receive")
+        .into_inner();
+    let mut messages = 0;
+    let mut last_status = None;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        match frame.content {
+            Some(Content::Message(_)) => messages += 1,
+            Some(Content::Status(status)) => {
+                assert_eq!(status.code, Code::Ok as i32, "status: {}", status.message);
+                last_status = Some(status);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(messages, 0, "empty queue must not deliver messages");
+    assert!(
+        last_status.is_some(),
+        "receive stream must end with a Status frame for 5.x clients"
+    );
 
     let _ = child.kill();
     let _ = child.wait();

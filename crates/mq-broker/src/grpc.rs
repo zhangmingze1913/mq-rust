@@ -548,18 +548,18 @@ impl MessagingService for MessagingSvc {
                 delivered.push(message);
             }
         }
-        let frames: Vec<messaging::ReceiveMessageResponse> = if delivered.is_empty() {
-            vec![status_frame(messaging::Code::Ok, "")]
-        } else {
-            delivered
-                .into_iter()
-                .map(|message| messaging::ReceiveMessageResponse {
-                    content: Some(messaging::receive_message_response::Content::Message(
-                        message_to_proto(&group, message),
-                    )),
-                })
-                .collect()
-        };
+        let mut frames: Vec<messaging::ReceiveMessageResponse> = delivered
+            .into_iter()
+            .map(|message| messaging::ReceiveMessageResponse {
+                content: Some(messaging::receive_message_response::Content::Message(
+                    message_to_proto(&group, message),
+                )),
+            })
+            .collect();
+        // The 5.x client keeps the last Status frame of the stream and fails with
+        // "status was not set by server" when there is none, so always terminate
+        // the batch with an explicit status.
+        frames.push(status_frame(messaging::Code::Ok, ""));
         Ok(Response::new(tokio_stream::iter(
             frames.into_iter().map(Ok).collect::<Vec<_>>(),
         )))
@@ -1143,26 +1143,39 @@ impl MessagingService for MessagingSvc {
         let (tx, rx) = tokio::sync::mpsc::channel(16);
         tokio::spawn(async move {
             while let Ok(Some(command)) = inbound.message().await {
-                let status = match command.command {
+                let reply = match command.command {
                     Some(messaging::telemetry_command::Command::Settings(settings)) => {
                         if settings.client_type.unwrap_or(0)
                             == messaging::ClientType::Unspecified as i32
                         {
-                            grpc_status(
-                                messaging::Code::BadRequest,
-                                "client_type is required in settings",
-                            )
+                            messaging::TelemetryCommand {
+                                status: Some(grpc_status(
+                                    messaging::Code::BadRequest,
+                                    "client_type is required in settings",
+                                )),
+                                command: None,
+                            }
                         } else {
-                            status_ok()
+                            // The 5.x client's ClientSessionImpl resolves its
+                            // settingsInitFuture only when the broker sends a
+                            // Settings command back; a bare Status is ignored and
+                            // the route fetch then times out. Echo the client
+                            // settings (our vendored subset keeps client_type).
+                            messaging::TelemetryCommand {
+                                status: Some(status_ok()),
+                                command: Some(messaging::telemetry_command::Command::Settings(
+                                    settings,
+                                )),
+                            }
                         }
                     }
-                    None => {
-                        grpc_status(messaging::Code::BadRequest, "telemetry command is required")
-                    }
-                };
-                let reply = messaging::TelemetryCommand {
-                    status: Some(status),
-                    command: None,
+                    None => messaging::TelemetryCommand {
+                        status: Some(grpc_status(
+                            messaging::Code::BadRequest,
+                            "telemetry command is required",
+                        )),
+                        command: None,
+                    },
                 };
                 if tx.send(Ok(reply)).await.is_err() {
                     break;

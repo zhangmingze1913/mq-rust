@@ -2,8 +2,8 @@
 # One-command SDK interoperability smoke for mq-rust.
 #
 #   scripts/sdk-smoke.sh 4x        official rocketmq-client:4.9.8 (must pass)
-#   scripts/sdk-smoke.sh 5x        official rocketmq-client-java 5.2.2 (tracked gap)
-#   scripts/sdk-smoke.sh all       4x first, then 5x (fails today)
+#   scripts/sdk-smoke.sh 5x        official rocketmq-client-java 5.2.2
+#   scripts/sdk-smoke.sh all       run both back to back
 #
 # Requires: cargo, JDK 17+, Maven, openssl (5x TLS), network for the first
 # Maven dependency download.
@@ -64,7 +64,7 @@ echo "== summary =="
 echo "4.9.8 SDK: ${status_4x}"
 echo "5.x SDK:   ${status_5x}"
 
-# 4.9.8 has to stay green; 5.x is a known tracked gap until it is fixed.
+# Both channels are expected to stay green (R635 made 5.x pass).
 if [ "$status_4x" = "fail" ] || [ "$status_5x" = "fail" ]; then
     exit 1
 fi
