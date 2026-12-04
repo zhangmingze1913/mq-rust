@@ -95,6 +95,8 @@ fn spawn_broker_with_env(
     grpc: u16,
     extra_env: &[(&str, &str)],
 ) -> Option<Child> {
+    let log = std::fs::File::create(dir.join(format!("broker-{grpc}.log"))).ok()?;
+    let err = log.try_clone().ok()?;
     let mut command = Command::new(env!("CARGO_BIN_EXE_mq-broker"));
     command
         .arg("--listen")
@@ -119,17 +121,31 @@ fn spawn_broker_with_env(
         .arg(dir.join("audit.log"))
         .arg("--inbox-path")
         .arg(dir.join("inbox.log"))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(err));
     // Keep empty-queue receives fast in tests; individual tests override it.
     command.env("MQ_GRPC_LONG_POLL_MS", "200");
     for (key, value) in extra_env {
         command.env(key, value);
     }
     let mut child = command.spawn().expect("spawn mq-broker");
+    let log_path = dir.join(format!("broker-{grpc}.log"));
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
-        if TcpStream::connect(("127.0.0.1", grpc)).is_ok() {
+        // If the child already exited (usually AddrInUse after a concurrent
+        // test grabbed the same ephemeral port) retry with fresh ports.
+        if child.try_wait().ok().flatten().is_some() {
+            break;
+        }
+        // Only connect once our broker logged that the gRPC listener is up;
+        // otherwise the connection may land on another test's broker.
+        let started = std::fs::read_to_string(&log_path)
+            .map(|log| log.contains("grpc messaging server listening"))
+            .unwrap_or(false);
+        if started
+            && TcpStream::connect(("127.0.0.1", grpc)).is_ok()
+            && TcpStream::connect(("127.0.0.1", remoting)).is_ok()
+        {
             return Some(child);
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -3350,6 +3366,150 @@ fn grpc_delivery_attempt_grows_after_invisible_duration_change() {
         }
     }
     assert_eq!(count, 0, "acked message must not be redelivered");
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_forward_message_to_dlq_stores_it_in_dlq_topic() {
+    let dir = temp_dir("grpc-dlq");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let topic = "grpc-dlq-topic";
+    let group = "grpc-dlq-group";
+    let sent = runtime
+        .block_on(client.send_message(SendMessageRequest {
+            messages: vec![Message {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: topic.into(),
+                }),
+                body: b"dlq-body".to_vec(),
+                system_properties: Some(SystemProperties {
+                    message_id: "dlq-msg".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        }))
+        .expect("send")
+        .into_inner();
+    assert_eq!(
+        sent.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    let receive = |read_topic: &str, read_group: &str| ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: read_group.into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: read_topic.into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 1,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
+        auto_renew: false,
+    };
+
+    let mut stream = runtime
+        .block_on(client.receive_message(receive(topic, group)))
+        .expect("receive")
+        .into_inner();
+    let mut delivered = None;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            delivered = Some(message);
+        }
+    }
+    let delivered = delivered.expect("original delivery");
+    let properties = delivered.system_properties.as_ref().expect("properties");
+    let receipt = properties.receipt_handle.clone().expect("receipt handle");
+
+    let forwarded = runtime
+        .block_on(client.forward_message_to_dead_letter_queue(
+            ForwardMessageToDeadLetterQueueRequest {
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: group.into(),
+                }),
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: topic.into(),
+                }),
+                receipt_handle: receipt,
+                message_id: properties.message_id.clone(),
+                delivery_attempt: 3,
+                max_delivery_attempts: 3,
+                lite_topic: None,
+            },
+        ))
+        .expect("forward to dlq")
+        .into_inner();
+    assert_eq!(forwarded.status.unwrap().code, Code::Ok as i32);
+
+    // The client acks the original delivery after forwarding it.
+    let acked = runtime
+        .block_on(client.ack_message(AckMessageRequest {
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: group.into(),
+            }),
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: topic.into(),
+            }),
+            entries: vec![AckMessageEntry {
+                receipt_handle: properties.receipt_handle.clone().unwrap(),
+                message_id: properties.message_id.clone(),
+                lite_topic: None,
+            }],
+        }))
+        .expect("ack")
+        .into_inner();
+    assert_eq!(acked.status.unwrap().code, Code::Ok as i32);
+
+    let dlq_topic = format!("%DLQ%{group}");
+    let mut stream = runtime
+        .block_on(client.receive_message(receive(&dlq_topic, group)))
+        .expect("receive dlq")
+        .into_inner();
+    let mut dead = None;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            dead = Some(message);
+        }
+    }
+    let dead = dead.expect("message in %DLQ%");
+    assert_eq!(dead.body, b"dlq-body");
+    let user_properties = dead.user_properties.clone();
+    assert_eq!(
+        user_properties.get("REAL_TOPIC").map(String::as_str),
+        Some(topic),
+        "DLQ message keeps REAL_TOPIC: {user_properties:?}"
+    );
 
     let _ = child.kill();
     let _ = child.wait();

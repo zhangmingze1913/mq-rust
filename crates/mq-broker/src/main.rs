@@ -1052,7 +1052,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 mq_broker::grpc::serve(addr, store, metrics, tls, advertise, auth, delivery_notify)
                     .await
             {
-                tracing::warn!(%addr, error = %err, "grpc admin server stopped");
+                // An explicitly configured listener that cannot bind must not
+                // leave a half-working broker (tests and operators would talk
+                // to a stranger on the port).
+                tracing::error!(%addr, error = %err, "grpc admin server stopped");
+                std::process::exit(1);
             }
         });
     }

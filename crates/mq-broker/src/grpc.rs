@@ -1238,7 +1238,8 @@ impl MessagingService for MessagingSvc {
                 receipt_handle: request.receipt_handle,
             }));
         };
-        let deadline = std::time::Instant::now()
+        let now = std::time::Instant::now();
+        let deadline = now
             + std::time::Duration::from_millis(duration_ms(&request.invisible_duration, 60_000));
         {
             let mut invisible = self.invisible.lock().unwrap();
@@ -1258,6 +1259,18 @@ impl MessagingService for MessagingSvc {
                     visible_at: deadline,
                 });
             }
+        }
+        // A retried message becomes deliverable without a new append, so wake
+        // parked receives now (or when the invisibility window ends).
+        let delay = deadline.saturating_duration_since(now);
+        if delay.is_zero() {
+            self.delivery_notify.notify_waiters();
+        } else if delay <= std::time::Duration::from_secs(300) {
+            let notify = Arc::clone(&self.delivery_notify);
+            tokio::spawn(async move {
+                tokio::time::sleep(delay).await;
+                notify.notify_waiters();
+            });
         }
         Ok(Response::new(messaging::ChangeInvisibleDurationResponse {
             status: Some(status_ok()),
@@ -2340,6 +2353,7 @@ pub async fn serve(
     delivery_notify: Arc<tokio::sync::Notify>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
+    tracing::info!(%addr, tls = tls.is_some(), "grpc messaging server listening");
     let svc = AdminSvc {
         store: Arc::clone(&store),
         metrics,

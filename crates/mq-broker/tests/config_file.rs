@@ -68,18 +68,23 @@ fn start(
         for arg in extra_args {
             command.arg(arg);
         }
+        let log_path = dir.join(format!("broker-{port}.log"));
         let mut broker = Broker {
             child: command.spawn().expect("spawn mq-broker"),
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
             // A concurrent test may have taken the same ephemeral port; the
-            // child then exits with AddrInUse, so retry instead of talking to
-            // somebody else's broker.
+            // child then exits with AddrInUse. Only accept the listener after
+            // *our* broker logged its startup line, otherwise the connect can
+            // land on somebody else's broker.
             if broker.child.try_wait().ok().flatten().is_some() {
                 break;
             }
-            if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            let started = std::fs::read_to_string(&log_path)
+                .map(|log| log.contains("mq-broker listening"))
+                .unwrap_or(false);
+            if started && TcpStream::connect(("127.0.0.1", port)).is_ok() {
                 return (broker, port);
             }
             std::thread::sleep(Duration::from_millis(50));
