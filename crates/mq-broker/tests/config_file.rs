@@ -1,0 +1,166 @@
+//! R620: broker.properties subset. brokerRole/slaveReadEnable
+//! (whichBrokerWhenConsumeSlowly is unit-tested in main.rs) drive the same
+//! behavior as the CLI flags, and explicit CLI flags win over the file.
+use bytes::BytesMut;
+use mq_protocol::{decode_frame, request_code, RemotingCommand};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct Broker {
+    child: Child,
+}
+
+impl Drop for Broker {
+    fn drop(&mut self) {
+        // Keep the directory: start() may retry on a fresh port and the store
+        // root must survive; scenario() removes it at the end.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn free_port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+    listener.local_addr().unwrap().port()
+}
+
+fn start(dir: &std::path::Path, config: &str, extra_args: &[&str]) -> (Broker, u16) {
+    let config_path = dir.join("broker.properties");
+    std::fs::write(&config_path, config).unwrap();
+    for _ in 0..5 {
+        let port = free_port();
+        let metrics = free_port();
+        let admin = free_port();
+        let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
+        let err = log.try_clone().unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mq-broker"));
+        command
+            .arg("--listen")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--advertise-addr")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--store-root")
+            .arg(dir)
+            .arg("--queues")
+            .arg("1")
+            .arg("--metrics-listen")
+            .arg(format!("127.0.0.1:{metrics}"))
+            .arg("--admin-listen")
+            .arg(format!("127.0.0.1:{admin}"))
+            .arg("--audit-path")
+            .arg(dir.join("audit.log"))
+            .arg("--inbox-path")
+            .arg(dir.join("inbox.log"))
+            .arg("--config-file")
+            .arg(&config_path)
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(err));
+        for arg in extra_args {
+            command.arg(arg);
+        }
+        let mut broker = Broker {
+            child: command.spawn().expect("spawn mq-broker"),
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                return (broker, port);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = broker.child.kill();
+        let _ = broker.child.wait();
+        let _ = std::fs::write(&config_path, config);
+    }
+    panic!("could not start a broker");
+}
+
+fn call(stream: &mut TcpStream, cmd: RemotingCommand) -> RemotingCommand {
+    stream.write_all(&cmd.encode().unwrap()).unwrap();
+    let mut buf = BytesMut::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let n = stream.read(&mut chunk).expect("read response");
+        assert!(n > 0, "broker closed the connection");
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(frame) = decode_frame(&mut buf).unwrap() {
+            return RemotingCommand::decode(frame).unwrap();
+        }
+    }
+}
+
+fn send(stream: &mut TcpStream) -> RemotingCommand {
+    let mut cmd = RemotingCommand::request(request_code::SEND_MESSAGE, 1);
+    cmd.put_ext("producerGroup", "cfg-producer");
+    cmd.put_ext("topic", "cfg-topic");
+    cmd.put_ext("queueId", "0");
+    cmd.put_ext("sysFlag", "0");
+    cmd.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+    cmd.put_ext("flag", "0");
+    cmd.body = bytes::Bytes::from_static(b"cfg-payload");
+    call(stream, cmd)
+}
+
+fn pull(stream: &mut TcpStream) -> RemotingCommand {
+    let mut cmd = RemotingCommand::request(request_code::PULL_MESSAGE, 2);
+    cmd.put_ext("consumerGroup", "cfg-group");
+    cmd.put_ext("topic", "cfg-topic");
+    cmd.put_ext("queueId", "0");
+    cmd.put_ext("queueOffset", "0");
+    cmd.put_ext("maxMsgNums", "8");
+    cmd.put_ext("sysFlag", "0");
+    cmd.put_ext("commitOffset", "0");
+    cmd.put_ext("suspendTimeoutMillis", "0");
+    cmd.put_ext("subscription", "*");
+    cmd.put_ext("subVersion", "0");
+    cmd.put_ext("expressionType", "TAG");
+    call(stream, cmd)
+}
+
+fn scenario(config: &str, extra_args: &[&str], expect_send: i32, expect_pull: i32) {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-cfg-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, config, extra_args);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let sent = send(&mut stream);
+    assert_eq!(sent.code, expect_send, "send: {:?}", sent.remark);
+    let pulled = pull(&mut stream);
+    assert_eq!(pulled.code, expect_pull, "pull: {:?}", pulled.remark);
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn config_file_slave_role_rejects_writes_and_pulls() {
+    scenario("brokerRole=slave\n", &[], 11, 20);
+}
+
+#[test]
+fn config_file_slave_read_enable_allows_reads() {
+    scenario("brokerRole=slave\nslaveReadEnable=true\n", &[], 11, 19);
+}
+
+#[test]
+fn cli_role_overrides_config_file() {
+    scenario(
+        "brokerRole=slave\n",
+        &["--broker-role", "async-master"],
+        0,
+        0,
+    );
+}

@@ -25,14 +25,18 @@ struct Args {
     #[arg(long, default_value_t = 0)]
     broker_number: u64,
     /// Broker role: async-master, sync-master or slave (4.9.8 brokerRole).
-    #[arg(long, default_value = "async-master")]
-    broker_role: String,
+    #[arg(long)]
+    broker_role: Option<String>,
     /// 4.9.8 slaveReadEnable: allow reads on a slave.
-    #[arg(long, default_value_t = false)]
-    slave_read_enable: bool,
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    slave_read_enable: Option<bool>,
     /// SubscriptionGroupConfig.whichBrokerWhenConsumeSlowly.
-    #[arg(long, default_value_t = 1)]
-    which_broker_when_consume_slowly: i64,
+    #[arg(long)]
+    which_broker_when_consume_slowly: Option<i64>,
+    /// RocketMQ-style properties file (brokerRole, slaveReadEnable,
+    /// whichBrokerWhenConsumeSlowly, flushDiskType).
+    #[arg(long)]
+    config_file: Option<std::path::PathBuf>,
     /// Register with the NameServer every N ms (0 disables registration).
     #[arg(long, default_value_t = 30000)]
     register_interval_ms: u64,
@@ -131,8 +135,8 @@ struct Args {
     trace_topic: bool,
     #[arg(long)]
     sync_replicate: bool,
-    #[arg(long, default_value = "async")]
-    flush_disk_type: String,
+    #[arg(long)]
+    flush_disk_type: Option<String>,
     #[arg(long, default_value_t = 1000)]
     replica_timeout_ms: u64,
     #[arg(long, default_value_t = 1)]
@@ -183,10 +187,81 @@ struct Args {
     tc_outbox_path: String,
 }
 
+#[derive(Debug, Default)]
+struct BrokerProperties {
+    broker_role: Option<String>,
+    slave_read_enable: Option<bool>,
+    which_broker_when_consume_slowly: Option<i64>,
+    flush_disk_type: Option<String>,
+}
+
+fn read_properties(path: &std::path::Path) -> Result<Vec<(String, String)>, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('!') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        entries.push((key.trim().to_string(), value.trim().to_string()));
+    }
+    Ok(entries)
+}
+
+impl BrokerProperties {
+    fn load(path: &std::path::Path) -> Result<Self, String> {
+        let mut properties = Self::default();
+        for (key, value) in read_properties(path)? {
+            match key.as_str() {
+                "brokerRole" => properties.broker_role = Some(value),
+                "slaveReadEnable" => {
+                    properties.slave_read_enable =
+                        Some(value.eq_ignore_ascii_case("true") || value == "1");
+                }
+                "whichBrokerWhenConsumeSlowly" => {
+                    properties.which_broker_when_consume_slowly =
+                        Some(value.parse().map_err(|_| {
+                            format!("whichBrokerWhenConsumeSlowly is not a number: {value}")
+                        })?);
+                }
+                "flushDiskType" => properties.flush_disk_type = Some(value),
+                _ => {}
+            }
+        }
+        Ok(properties)
+    }
+}
+
+/// CLI flags win over the properties file, which wins over built-in defaults.
+fn apply_config_file(args: &mut Args) -> Result<(), String> {
+    let Some(path) = args.config_file.clone() else {
+        return Ok(());
+    };
+    let properties = BrokerProperties::load(&path)?;
+    if args.broker_role.is_none() {
+        args.broker_role = properties.broker_role;
+    }
+    if args.slave_read_enable.is_none() {
+        args.slave_read_enable = properties.slave_read_enable;
+    }
+    if args.which_broker_when_consume_slowly.is_none() {
+        args.which_broker_when_consume_slowly = properties.which_broker_when_consume_slowly;
+    }
+    if args.flush_disk_type.is_none() {
+        args.flush_disk_type = properties.flush_disk_type;
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     mq_observability::init_tracing(false);
-    let args = Args::parse();
+    let mut args = Args::parse();
+    apply_config_file(&mut args)?;
     let listen: std::net::SocketAddr = args.listen.parse()?;
     let commitlog_format = match args.commitlog_format.to_ascii_lowercase().as_str() {
         "mqrust" => mq_store::RecordFormat::MqRust,
@@ -210,22 +285,30 @@ async fn main() -> Result<(), Box<dyn Error>> {
     )?);
     // RocketMQ's FlushDiskType is SYNC or ASYNC; reject anything else instead of
     // silently falling back to ASYNC.
-    let flush_disk_type = args.flush_disk_type.to_ascii_lowercase();
+    let flush_disk_type = args
+        .flush_disk_type
+        .clone()
+        .unwrap_or_else(|| "async".to_string())
+        .to_ascii_lowercase();
     if flush_disk_type != "sync" && flush_disk_type != "async" {
         return Err(format!(
-            "--flush-disk-type must be 'sync' or 'async', got '{}'",
-            args.flush_disk_type
+            "flushDiskType/--flush-disk-type must be 'sync' or 'async', got '{}'",
+            args.flush_disk_type.as_deref().unwrap_or("async")
         )
         .into());
     }
-    let broker_role = args.broker_role.to_ascii_lowercase();
+    let broker_role = args
+        .broker_role
+        .clone()
+        .unwrap_or_else(|| "async-master".to_string())
+        .to_ascii_lowercase();
     if !matches!(
         broker_role.as_str(),
         "async-master" | "sync-master" | "slave"
     ) {
         return Err(format!(
-            "--broker-role must be async-master, sync-master or slave, got '{}'",
-            args.broker_role
+            "brokerRole/--broker-role must be async-master, sync-master or slave, got '{}'",
+            args.broker_role.as_deref().unwrap_or("async-master")
         )
         .into());
     }
@@ -820,8 +903,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         tls_reload_ms: args.tls_reload_ms,
         raft,
         broker_is_slave: broker_role == "slave",
-        slave_read_enable: args.slave_read_enable,
-        which_broker_when_consume_slowly: args.which_broker_when_consume_slowly,
+        slave_read_enable: args.slave_read_enable.unwrap_or(false),
+        which_broker_when_consume_slowly: args.which_broker_when_consume_slowly.unwrap_or(1),
     };
     tracing::info!(namesrv = %args.namesrv, "broker configured (static route in R1)");
     if args.leader_lease {
@@ -1106,5 +1189,72 @@ async fn register_broker(
                 mq_protocol::RemotingCommand::decode(frame).map_err(|err| err.to_string())?;
             return Ok(resp.code);
         }
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    fn write_config(dir: &std::path::Path, name: &str, text: &str) -> std::path::PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-config-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn properties_parser_skips_comments_and_unknown_keys() {
+        let dir = temp_dir("parse");
+        let path = write_config(
+            &dir,
+            "broker.properties",
+            "# comment\n! also a comment\n\nbrokerRole=slave\nslaveReadEnable=true\nwhichBrokerWhenConsumeSlowly=2\nunknownKey=whatever\n",
+        );
+        let properties = BrokerProperties::load(&path).unwrap();
+        assert_eq!(properties.broker_role.as_deref(), Some("slave"));
+        assert_eq!(properties.slave_read_enable, Some(true));
+        assert_eq!(properties.which_broker_when_consume_slowly, Some(2));
+        assert_eq!(properties.flush_disk_type, None);
+        let entries = read_properties(&path).unwrap();
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[3].0, "unknownKey");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_flags_override_the_config_file() {
+        let dir = temp_dir("override");
+        let path = write_config(
+            &dir,
+            "broker.properties",
+            "brokerRole=slave\nslaveReadEnable=false\nflushDiskType=sync\n",
+        );
+        let mut args = Args::parse_from([
+            "mq-broker",
+            "--config-file",
+            path.to_str().unwrap(),
+            "--broker-role",
+            "async-master",
+            "--slave-read-enable",
+        ]);
+        apply_config_file(&mut args).unwrap();
+        assert_eq!(args.broker_role.as_deref(), Some("async-master"));
+        assert_eq!(args.slave_read_enable, Some(true));
+        // flushDiskType has no CLI override here, so the file value applies.
+        assert_eq!(args.flush_disk_type.as_deref(), Some("sync"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
