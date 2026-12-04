@@ -322,6 +322,7 @@ fn grpc_receive_and_ack_advance_the_consumer_offset() {
             AckMessageEntry {
                 message_id: system.message_id.clone(),
                 receipt_handle: system.receipt_handle.clone().unwrap_or_default(),
+                lite_topic: None,
             }
         })
         .collect();
@@ -571,6 +572,7 @@ fn grpc_invisible_duration_controls_redelivery() {
             name: topic.into(),
         }),
         receipt_handle: handle.clone(),
+        lite_topic: None,
         invisible_duration: Some(prost_types::Duration {
             seconds: 0,
             nanos: 0,
@@ -609,6 +611,7 @@ fn grpc_invisible_duration_controls_redelivery() {
             entries: vec![AckMessageEntry {
                 message_id: second.message_id.clone(),
                 receipt_handle: handle,
+                lite_topic: None,
             }],
         }))
         .expect("ack")
@@ -1032,6 +1035,7 @@ fn grpc_admin_accumulation_and_subscriptions() {
             entries: vec![AckMessageEntry {
                 message_id: system.message_id.clone(),
                 receipt_handle: system.receipt_handle.clone().unwrap_or_default(),
+                lite_topic: None,
             }],
         }))
         .expect("ack")
@@ -2736,6 +2740,147 @@ fn grpc_admin_and_group_authorization() {
         }
     }
     assert_eq!(delivered, 1);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_acl_hot_reload_and_ack_group_authz() {
+    let dir = temp_dir("grpc-acl-reload");
+    std::fs::create_dir_all(&dir).unwrap();
+    let acl_path = dir.join("acl.json");
+    let write_acl = |perm: &str| {
+        std::fs::write(
+            &acl_path,
+            format!(
+                r#"{{"accounts":[
+                    {{"accessKey":"hot","secretKey":"hot-secret","permissions":[{{"topic":"hot-topic","perm":"{perm}"}}]}},
+                    {{"accessKey":"grouped","secretKey":"grouped-secret","permissions":[{{"topic":"hot-topic","group":"allowed-group","perm":"READ"}}]}},
+                    {{"accessKey":"committer","secretKey":"committer-secret","permissions":[{{"topic":"hot-topic","group":"allowed-group","perm":"WRITE"}}]}}
+                ]}}"#
+            ),
+        )
+        .unwrap();
+    };
+    write_acl("WRITE");
+    let acl = acl_path.to_str().unwrap().to_string();
+    let (mut child, _remoting, grpc) =
+        spawn_broker_retry(&dir, &[("MQ_GRPC_ACL_FILE", acl.as_str())]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect messaging");
+
+    fn signed<T>(header: String, request: &mut tonic::Request<T>) {
+        request.metadata_mut().insert(
+            "x-mq-authorization",
+            header.parse().expect("metadata value"),
+        );
+    }
+
+    let send = || SendMessageRequest {
+        messages: vec![Message {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "hot-topic".into(),
+            }),
+            body: b"hot-body".to_vec(),
+            system_properties: Some(SystemProperties {
+                message_id: format!("hot-{}", mq_common::now_ms()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }],
+    };
+
+    let mut first = tonic::Request::new(send());
+    signed(auth_header("hot", "hot-secret", "h1"), &mut first);
+    let sent = runtime
+        .block_on(client.send_message(first))
+        .expect("first send")
+        .into_inner();
+    assert_eq!(
+        sent.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    write_acl("READ");
+    std::thread::sleep(Duration::from_millis(1200));
+    let mut second = tonic::Request::new(send());
+    signed(auth_header("hot", "hot-secret", "h2"), &mut second);
+    let denied = runtime
+        .block_on(client.send_message(second))
+        .expect_err("reloaded ACL must drop WRITE");
+    assert_eq!(denied.code(), tonic::Code::PermissionDenied);
+
+    let receipt = "denied-group\u{1}hot-topic\u{1}0\u{1}0".to_string();
+    let mut denied_ack = tonic::Request::new(AckMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "denied-group".into(),
+        }),
+        topic: Some(Resource {
+            resource_namespace: String::new(),
+            name: "hot-topic".into(),
+        }),
+        entries: vec![AckMessageEntry {
+            message_id: String::new(),
+            receipt_handle: receipt,
+            lite_topic: None,
+        }],
+    });
+    signed(
+        auth_header("grouped", "grouped-secret", "h3"),
+        &mut denied_ack,
+    );
+    let denied = runtime
+        .block_on(client.ack_message(denied_ack))
+        .expect_err("group without permission cannot ack");
+    assert_eq!(denied.code(), tonic::Code::PermissionDenied);
+
+    let offset_request = |group: &str| UpdateOffsetRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: group.into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "hot-topic".into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        offset: 1,
+    };
+    let mut allowed_offset = tonic::Request::new(offset_request("allowed-group"));
+    signed(
+        auth_header("committer", "committer-secret", "h4"),
+        &mut allowed_offset,
+    );
+    let updated = runtime
+        .block_on(client.update_offset(allowed_offset))
+        .expect("committer can commit")
+        .into_inner();
+    assert_eq!(updated.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let mut denied_offset = tonic::Request::new(offset_request("denied-group"));
+    signed(
+        auth_header("committer", "committer-secret", "h5"),
+        &mut denied_offset,
+    );
+    let denied = runtime
+        .block_on(client.update_offset(denied_offset))
+        .expect_err("other groups must be rejected");
+    assert_eq!(denied.code(), tonic::Code::PermissionDenied);
 
     let _ = child.kill();
     let _ = child.wait();

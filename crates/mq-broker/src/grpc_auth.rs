@@ -23,12 +23,30 @@ use crate::hmac::{base64, hmac_sha1};
 #[derive(Clone, Debug)]
 pub struct AccessKey(pub String);
 
+struct AclState {
+    policy: AclPolicy,
+    mtime: Option<std::time::SystemTime>,
+    checked: std::time::Instant,
+}
+
 #[derive(Debug)]
 pub struct GrpcAuth {
-    policy: AclPolicy,
+    path: Option<std::path::PathBuf>,
+    state: std::sync::RwLock<AclState>,
+}
+
+impl std::fmt::Debug for AclState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AclState")
+            .field("mtime", &self.mtime)
+            .finish_non_exhaustive()
+    }
 }
 
 impl GrpcAuth {
+    const RELOAD_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
+
     pub fn from_env() -> Result<Option<Arc<Self>>, String> {
         let Some(path) = std::env::var("MQ_GRPC_ACL_FILE").ok() else {
             return Ok(None);
@@ -40,12 +58,61 @@ impl GrpcAuth {
         if policy.is_empty() {
             return Ok(None);
         }
+        let mtime = std::fs::metadata(&path)
+            .and_then(|metadata| metadata.modified())
+            .ok();
         tracing::info!(%path, "gRPC authentication enabled");
-        Ok(Some(Arc::new(Self { policy })))
+        Ok(Some(Arc::new(Self {
+            path: Some(std::path::PathBuf::from(path)),
+            state: std::sync::RwLock::new(AclState {
+                policy,
+                mtime,
+                checked: std::time::Instant::now(),
+            }),
+        })))
     }
 
     pub fn new(policy: AclPolicy) -> Arc<Self> {
-        Arc::new(Self { policy })
+        Arc::new(Self {
+            path: None,
+            state: std::sync::RwLock::new(AclState {
+                policy,
+                mtime: None,
+                checked: std::time::Instant::now(),
+            }),
+        })
+    }
+
+    /// Reload the ACL file when its mtime changes (checked at most every
+    /// `RELOAD_INTERVAL`). A failed reload keeps the previous policy.
+    fn refresh(&self) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        {
+            let state = self.state.read().unwrap();
+            if state.checked.elapsed() < Self::RELOAD_INTERVAL {
+                return;
+            }
+        }
+        let mtime = std::fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .ok();
+        let mut state = self.state.write().unwrap();
+        state.checked = std::time::Instant::now();
+        if mtime == state.mtime {
+            return;
+        }
+        match AclPolicy::load(path.to_str().unwrap_or_default()) {
+            Ok(policy) => {
+                state.policy = policy;
+                state.mtime = mtime;
+                tracing::info!(path = %path.display(), "gRPC ACL reloaded");
+            }
+            Err(err) => {
+                tracing::warn!(%err, path = %path.display(), "gRPC ACL reload failed");
+            }
+        }
     }
 
     /// Validate the authorization header and return the access key.
@@ -76,10 +143,15 @@ impl GrpcAuth {
                 "authorization header is missing Credential, SignedContent or Signature",
             ));
         };
-        let secret = self
-            .policy
-            .secret(&access_key)
-            .ok_or_else(|| Status::unauthenticated("unknown access key"))?;
+        self.refresh();
+        let secret = {
+            let state = self.state.read().unwrap();
+            state
+                .policy
+                .secret(&access_key)
+                .map(str::to_string)
+                .ok_or_else(|| Status::unauthenticated("unknown access key"))?
+        };
         let content = decode_base64(&signed_content)
             .ok_or_else(|| Status::unauthenticated("SignedContent is not valid base64"))?;
         let expected = base64(&hmac_sha1(secret.as_bytes(), &content));
@@ -91,18 +163,32 @@ impl GrpcAuth {
 
     /// Topic-scoped authorization for an authenticated access key.
     pub fn allows(&self, access_key: &str, topic: &str, action: &str) -> bool {
-        self.policy.allows(access_key, topic, action, "")
+        self.refresh();
+        self.state
+            .read()
+            .unwrap()
+            .policy
+            .allows(access_key, topic, action, "")
     }
 
     /// Group-scoped authorization for an authenticated access key.
     pub fn allows_group(&self, access_key: &str, topic: &str, group: &str, action: &str) -> bool {
-        self.policy
+        self.refresh();
+        self.state
+            .read()
+            .unwrap()
+            .policy
             .allows_group(access_key, topic, group, action, "")
     }
 
     /// Administrative keys are accounts with an `ANY`/`ALL` permission on `*`.
     pub fn is_admin(&self, access_key: &str) -> bool {
-        self.policy.allows(access_key, "*", "ANY", "")
+        self.refresh();
+        self.state
+            .read()
+            .unwrap()
+            .policy
+            .allows(access_key, "*", "ANY", "")
     }
 }
 

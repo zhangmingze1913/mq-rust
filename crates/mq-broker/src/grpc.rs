@@ -311,6 +311,7 @@ impl MessagingSvc {
         request: &Request<T>,
         topic: &str,
         group: &str,
+        action: &str,
     ) -> Result<(), Status> {
         let Some(auth) = &self.auth else {
             return Ok(());
@@ -320,11 +321,11 @@ impl MessagingSvc {
                 "x-mq-authorization metadata is missing",
             ));
         };
-        if auth.allows_group(&access_key.0, topic, group, "READ") {
+        if auth.allows_group(&access_key.0, topic, group, action) {
             Ok(())
         } else {
             Err(Status::permission_denied(format!(
-                "access key is not allowed to read group {group} on topic {topic}"
+                "access key is not allowed to {action} group {group} on topic {topic}"
             )))
         }
     }
@@ -487,7 +488,7 @@ impl MessagingService for MessagingSvc {
                 .map(|group| group.name.as_str())
                 .unwrap_or_default();
             if !topic.is_empty() && !group.is_empty() {
-                self.authorize_group(&request, topic, group)?;
+                self.authorize_group(&request, topic, group, "READ")?;
             }
         }
         let request = request.into_inner();
@@ -575,6 +576,11 @@ impl MessagingService for MessagingSvc {
                 .unwrap_or_default();
             if !topic.is_empty() {
                 self.authorize(&request, topic, "READ")?;
+            }
+            for entry in &request.get_ref().entries {
+                if let Some((group, entry_topic, _, _)) = decode_receipt(&entry.receipt_handle) {
+                    self.authorize_group(&request, &entry_topic, &group, "READ")?;
+                }
             }
         }
         let request = request.into_inner();
@@ -734,6 +740,24 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::UpdateOffsetRequest>,
     ) -> Result<Response<messaging::UpdateOffsetResponse>, Status> {
+        if self.auth.is_some() {
+            let group = request
+                .get_ref()
+                .group
+                .as_ref()
+                .map(|group| group.name.as_str())
+                .unwrap_or_default();
+            let topic = request
+                .get_ref()
+                .message_queue
+                .as_ref()
+                .and_then(|queue| queue.topic.as_ref())
+                .map(|topic| topic.name.as_str())
+                .unwrap_or_default();
+            if !group.is_empty() && !topic.is_empty() {
+                self.authorize_group(&request, topic, group, "WRITE")?;
+            }
+        }
         let request = request.into_inner();
         let group = request.group.map(|group| group.name).unwrap_or_default();
         let Some(queue) = request.message_queue else {

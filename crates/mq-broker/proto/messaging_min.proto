@@ -223,6 +223,7 @@ message ReceiveMessageResponse {
 message AckMessageEntry {
   string message_id = 1;
   string receipt_handle = 2;
+  optional string lite_topic = 3;
 }
 
 message AckMessageRequest {
@@ -248,6 +249,7 @@ message ChangeInvisibleDurationRequest {
   string receipt_handle = 3;
   google.protobuf.Duration invisible_duration = 4;
   string message_id = 5;
+  optional string lite_topic = 6;
 }
 
 message ChangeInvisibleDurationResponse {
