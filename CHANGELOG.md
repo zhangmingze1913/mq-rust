@@ -53,6 +53,7 @@
 - gRPC Admin/group 授权：管理类 RPC（`ChangeLogLevel`/`DeleteSubscription`/`ResetGroupOffset`）要求 `*`+`ANY/ALL` 的管理密钥；`ReceiveMessage` 追加 group READ 校验。
 - gRPC ACL 热加载：`MQ_GRPC_ACL_FILE` 指向的文件 mtime 变化后自动重载（500ms 节流，失败保留旧策略）；`AckMessage` 按 receipt handle 的 group 逐条校验，`UpdateOffset` 要求 group WRITE。
 - 4.9.8 读扩散：`PULL_MESSAGE` 的 `suggestWhichBrokerId` 不再固定 0；`MQ_SLAVE_READ_ENABLE` 开启且队列有积压时返回 `MQ_WHICH_BROKER_WHEN_CONSUME_SLOWLY`（默认 1），追平后回到 0。
+- 性能基线：`mq-bench` 新增 `--addr` 端到端模式（同步发送 + 批量拉取，输出 ops/s 与 p50/p99），并记录本机 store/Remoting 基线数据。
 
 ### 环境
 
