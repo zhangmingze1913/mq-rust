@@ -41,6 +41,7 @@
 - 5.x gRPC Admin 扩展：按上游 main 修正 Admin 消息字段号（新增 `deployment_name`/`ext_info`，`NetworkType` 调整）；新增 `ListSubscription`（订阅表查询）与 `DescribeGroupAccumulation`（按 topic/队列计算 lag）。
 - 5.x gRPC Admin 诊断：新增 `QueryMessage`（按 message id/key/时间范围查消息，≤200 条）与 `ResetGroupOffset`（按时间戳逐队列重置消费位点）。
 - 动态日志级别：`mq-observability` 的过滤器改为 reload 层（`set_log_filter`/`set_log_level`/`log_filter`），Admin 新增 `ChangeLogLevel` 无需重启即可调整 broker 日志级别。
+- gRPC 客户端跟踪：`Heartbeat` 按 `x-mq-client-id`（或对端地址）登记客户端；Admin 新增 `ListConsumerConnection`、`GetConsumerRunningInfo`；`GetProxyRuntimeStats` 的 connections/producers/consumers 与 `ListSubscription.online` 改为真实值。
 
 ### 环境
 
@@ -48,7 +49,7 @@
 
 ### 质量
 
-- Rust 194 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 195 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
