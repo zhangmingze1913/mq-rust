@@ -74,6 +74,7 @@ async fn proxy_forwards_send_and_pull() {
             None,
             Arc::new("127.0.0.1:0".to_string()),
             None,
+            Arc::new(tokio::sync::Notify::new()),
         )
         .await;
     });

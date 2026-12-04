@@ -131,6 +131,8 @@ pub struct BrokerConfig {
     pub rebalance_locks: RebalanceLocks,
     /// Consumer connections for `NOTIFY_CONSUMER_IDS_CHANGED (40)`.
     pub consumers: Arc<crate::connections::ConsumerConnections>,
+    /// Wakes parked gRPC long-poll receives when a message is appended.
+    pub delivery_notify: Arc<tokio::sync::Notify>,
 }
 
 static INFLIGHT_SENDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -925,7 +927,11 @@ async fn handle_command(
                             })?
                     }
                 } else {
-                    config.store.append(msg)?
+                    {
+                        let saved = config.store.append(msg)?;
+                        config.delivery_notify.notify_waiters();
+                        saved
+                    }
                 }
             };
             let append_elapsed_ms = append_started.elapsed().as_millis() as u64;
@@ -1110,7 +1116,11 @@ async fn handle_command(
                             MqError::Store("raft applied batch message not found".into())
                         })?
                 } else {
-                    crate::store::MessageMeta::from(config.store.append(msg)?)
+                    {
+                        let saved = config.store.append(msg)?;
+                        config.delivery_notify.notify_waiters();
+                        crate::store::MessageMeta::from(saved)
+                    }
                 };
                 config.trace.record(
                     "send",
@@ -2175,6 +2185,7 @@ async fn handle_command(
                 retry.store_port = config.store_port;
                 let (queue_offset, delay_ms) = if is_dlq {
                     let saved = config.store.append(retry)?;
+                    config.delivery_notify.notify_waiters();
                     (Some(saved.queue_offset), 0)
                 } else {
                     // 4.9.8 delays retries through delayLevel = 3 + reconsumeTimes.

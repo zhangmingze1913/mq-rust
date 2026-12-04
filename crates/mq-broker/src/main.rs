@@ -967,6 +967,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         mq_broker::server::spawn_raft_route(std::sync::Arc::clone(raft), admin.clone(), advertise);
     }
     let shutdown_raft = raft.clone();
+    let delivery_notify = Arc::new(tokio::sync::Notify::new());
     let config = BrokerConfig {
         listen,
         store,
@@ -994,6 +995,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         which_broker_when_consume_slowly: args.which_broker_when_consume_slowly.unwrap_or(1),
         rebalance_locks: mq_broker::server::new_rebalance_locks(),
         consumers,
+        delivery_notify: Arc::clone(&delivery_notify),
     };
     tracing::info!(namesrv = %namesrv, "broker configured (static route in R1)");
     if args.leader_lease {
@@ -1047,7 +1049,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 }
             };
             if let Err(err) =
-                mq_broker::grpc::serve(addr, store, metrics, tls, advertise, auth).await
+                mq_broker::grpc::serve(addr, store, metrics, tls, advertise, auth, delivery_notify)
+                    .await
             {
                 tracing::warn!(%addr, error = %err, "grpc admin server stopped");
             }

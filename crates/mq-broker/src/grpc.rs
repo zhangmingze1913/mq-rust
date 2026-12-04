@@ -94,6 +94,8 @@ pub struct MessagingSvc {
     clients: ClientRegistry,
     /// Present when `MQ_GRPC_ACL_FILE` is configured.
     auth: Option<Arc<crate::grpc_auth::GrpcAuth>>,
+    /// Wakes parked long-poll receives when a message is appended.
+    delivery_notify: Arc<tokio::sync::Notify>,
 }
 
 /// Long-polling window for gRPC `ReceiveMessage`; 0 disables holding. Read on
@@ -528,17 +530,20 @@ impl MessagingService for MessagingSvc {
                 self.store.append(stored)
             };
             match saved {
-                Ok(saved) => entries.push(messaging::SendResultEntry {
-                    status: Some(status_ok()),
-                    transaction_id: if is_transaction {
-                        saved.msg_id.clone()
-                    } else {
-                        String::new()
-                    },
-                    message_id: saved.msg_id,
-                    offset: saved.queue_offset,
-                    recall_handle: String::new(),
-                }),
+                Ok(saved) => {
+                    self.delivery_notify.notify_waiters();
+                    entries.push(messaging::SendResultEntry {
+                        status: Some(status_ok()),
+                        transaction_id: if is_transaction {
+                            saved.msg_id.clone()
+                        } else {
+                            String::new()
+                        },
+                        message_id: saved.msg_id,
+                        offset: saved.queue_offset,
+                        recall_handle: String::new(),
+                    });
+                }
                 Err(err) => entries.push(messaging::SendResultEntry {
                     status: Some(grpc_status(
                         messaging::Code::InternalServerError,
@@ -644,7 +649,10 @@ impl MessagingService for MessagingSvc {
             if !delivered.is_empty() || std::time::Instant::now() >= deadline {
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            // Wake as soon as an append happens; the timeout keeps the window.
+            let notified = self.delivery_notify.notified();
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            let _ = tokio::time::timeout(remaining, notified).await;
         }
         let mut frames: Vec<messaging::ReceiveMessageResponse> = delivered
             .into_iter()
@@ -2302,6 +2310,7 @@ pub async fn serve(
     tls: Option<GrpcTls>,
     advertise: Arc<String>,
     auth: Option<Arc<crate::grpc_auth::GrpcAuth>>,
+    delivery_notify: Arc<tokio::sync::Notify>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
     let svc = AdminSvc {
@@ -2321,6 +2330,7 @@ pub async fn serve(
         invisible: Arc::new(std::sync::Mutex::new(Vec::new())),
         clients,
         auth: auth.clone(),
+        delivery_notify,
     };
     let Some(tls) = tls else {
         let interceptor = crate::grpc_auth::interceptor(auth);
