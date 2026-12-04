@@ -1,5 +1,7 @@
 # Shell scripts run inside WSL/Linux: they must keep LF or bash sees "\r".
 *.sh text eol=lf
+# Node scripts are run by the Windows node binary too; LF keeps them POSIX-safe.
+*.mjs text eol=lf
 # Windows tooling keeps CRLF for readability in Notepad/Signature tools.
 *.ps1 text eol=crlf
 # Rust/doc sources: LF everywhere (rustfmt and git diffs are line-based).
