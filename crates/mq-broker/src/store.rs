@@ -535,6 +535,9 @@ pub struct BrokerStore {
     cq: RwLock<HashMap<(String, i32), Mutex<ConsumeQueue>>>,
     cq_root: Option<PathBuf>,
     cq_segment_entries: AtomicU64,
+    /// RocketMQ names CQ segments by byte offset; enabled with the RocketMQ
+    /// commitlog format.
+    cq_byte_offset_names: bool,
     replicas: Mutex<Vec<std::net::TcpStream>>,
     replica_tx: Mutex<Option<Sender<ReplicaCmd>>>,
     replica_acked: Arc<AtomicI64>,
@@ -585,6 +588,7 @@ impl BrokerStore {
             cq: RwLock::new(HashMap::new()),
             cq_root: None,
             cq_segment_entries: AtomicU64::new(300_000),
+            cq_byte_offset_names: false,
             replicas: Mutex::new(Vec::new()),
             replica_tx: Mutex::new(None),
             replica_acked: Arc::new(AtomicI64::new(0)),
@@ -769,6 +773,7 @@ impl BrokerStore {
             cq: RwLock::new(HashMap::new()),
             cq_root,
             cq_segment_entries: AtomicU64::new(300_000),
+            cq_byte_offset_names: commitlog_format == mq_store::RecordFormat::RocketMq,
             replicas: Mutex::new(Vec::new()),
             replica_tx: Mutex::new(None),
             replica_acked: Arc::new(AtomicI64::new(0)),
@@ -1076,7 +1081,8 @@ impl BrokerStore {
         let key = (topic.to_string(), queue_id);
         let mut map = self.cq.write().unwrap();
         if !map.contains_key(&key) {
-            match ConsumeQueue::open_with_segment(&path, segment) {
+            match ConsumeQueue::open_with_segment_naming(&path, segment, self.cq_byte_offset_names)
+            {
                 Ok(cq) => {
                     map.insert(key.clone(), Mutex::new(cq));
                 }
@@ -1283,9 +1289,10 @@ impl BrokerStore {
                     .join(&topic_dir)
                     .join(queue_id.to_string())
                     .join("00000000000000000000");
-                let mut cq = ConsumeQueue::open_with_segment(
+                let mut cq = ConsumeQueue::open_with_segment_naming(
                     &path,
                     self.cq_segment_entries.load(Ordering::Relaxed),
+                    self.cq_byte_offset_names,
                 )?;
                 if cq.len() as usize == messages.len() {
                     continue;
@@ -1976,9 +1983,10 @@ impl BrokerStore {
             if let std::collections::hash_map::Entry::Vacant(entry) =
                 map.entry((topic.clone(), queue_id))
             {
-                match ConsumeQueue::open_with_segment(
+                match ConsumeQueue::open_with_segment_naming(
                     &path,
                     self.cq_segment_entries.load(Ordering::Relaxed),
+                    self.cq_byte_offset_names,
                 ) {
                     Ok(cq) => {
                         entry.insert(Mutex::new(cq));
@@ -2015,9 +2023,10 @@ impl BrokerStore {
         if let std::collections::hash_map::Entry::Vacant(entry) =
             map.entry((msg.topic.clone(), msg.queue_id))
         {
-            match ConsumeQueue::open_with_segment(
+            match ConsumeQueue::open_with_segment_naming(
                 &path,
                 self.cq_segment_entries.load(Ordering::Relaxed),
+                self.cq_byte_offset_names,
             ) {
                 Ok(cq) => {
                     entry.insert(Mutex::new(cq));
@@ -2519,9 +2528,12 @@ impl BrokerStore {
             return None;
         }
         let path = self.cq_path(topic, queue_id)?;
-        let mut cq =
-            ConsumeQueue::open_with_segment(&path, self.cq_segment_entries.load(Ordering::Relaxed))
-                .ok()?;
+        let mut cq = ConsumeQueue::open_with_segment_naming(
+            &path,
+            self.cq_segment_entries.load(Ordering::Relaxed),
+            self.cq_byte_offset_names,
+        )
+        .ok()?;
         if cq.is_empty() {
             return None;
         }

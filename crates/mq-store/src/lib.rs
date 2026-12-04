@@ -1032,14 +1032,22 @@ pub struct ConsumeQueue {
     maps: Vec<Option<Mmap>>,
     entries: u64,
     segment_entries: u64,
+    /// RocketMQ names CQ segments by their start byte offset (`0, 6_000_000,
+    /// ...` for 300k×20B). The historical mq-rust layout used the entry index.
+    byte_offset_names: bool,
 }
 
 const CQ_SEGMENT_ENTRIES: u64 = 300_000;
 
-fn cq_segment_path(base: &Path, index: usize, segment_entries: u64) -> PathBuf {
+fn cq_segment_path(base: &Path, index: usize, segment_entries: u64, byte_offsets: bool) -> PathBuf {
     let dir = base.parent().unwrap_or_else(|| Path::new("."));
     if index == 0 {
         dir.join("00000000000000000000")
+    } else if byte_offsets {
+        dir.join(format!(
+            "{:020}",
+            index as u64 * segment_entries * CQ_ENTRY_LEN as u64
+        ))
     } else {
         dir.join(format!("{:020}", index as u64 * segment_entries))
     }
@@ -1055,7 +1063,12 @@ fn cq_legacy_path(base: &Path, index: usize) -> PathBuf {
 
 impl ConsumeQueue {
     fn segment_path(&self, index: usize) -> PathBuf {
-        cq_segment_path(&self.path, index, self.segment_entries)
+        cq_segment_path(
+            &self.path,
+            index,
+            self.segment_entries,
+            self.byte_offset_names,
+        )
     }
 
     /// Migrate `<topic>/<queueId>.cq` (+ `.1`, `.2`, ...) into the modern
@@ -1097,6 +1110,17 @@ impl ConsumeQueue {
     }
 
     pub fn open_with_segment(path: impl AsRef<Path>, segment_entries: u64) -> Result<Self> {
+        Self::open_with_segment_naming(path, segment_entries, false)
+    }
+
+    /// Open a ConsumeQueue with explicit segment naming. `byte_offset_names`
+    /// selects the RocketMQ layout (`<index * entries * 20>`); the historical
+    /// entry-index names are still accepted and migrated on first touch.
+    pub fn open_with_segment_naming(
+        path: impl AsRef<Path>,
+        segment_entries: u64,
+        byte_offset_names: bool,
+    ) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         let segment_entries = segment_entries.max(1);
         Self::migrate_legacy_cq(&path)?;
@@ -1107,10 +1131,21 @@ impl ConsumeQueue {
         let mut maps = Vec::new();
         let mut entries = 0u64;
         for index in 0..100_000usize {
-            let modern = cq_segment_path(&path, index, segment_entries);
+            let modern = cq_segment_path(&path, index, segment_entries, byte_offset_names);
+            let alternate = cq_segment_path(&path, index, segment_entries, !byte_offset_names);
             let legacy = cq_legacy_path(&path, index);
             let segment = if modern.exists() {
                 modern
+            } else if alternate.exists() {
+                if byte_offset_names {
+                    // One-time migration to RocketMQ byte-offset file names.
+                    let _ = std::fs::rename(&alternate, &modern);
+                }
+                if byte_offset_names {
+                    modern
+                } else {
+                    alternate
+                }
             } else if legacy.exists() {
                 legacy
             } else if index == 0 {
@@ -1139,6 +1174,7 @@ impl ConsumeQueue {
             maps,
             entries,
             segment_entries,
+            byte_offset_names,
         })
     }
 
@@ -1488,6 +1524,39 @@ mod tests {
         next[0..4].copy_from_slice(&(100i32).to_be_bytes());
         next[4] = 99;
         assert_eq!(reopened.append(&next).unwrap().physical_offset, 4196);
+    }
+
+    #[test]
+    fn consume_queue_byte_offset_names_match_rocketmq() {
+        let dir = temp_dir("cq-byte-names");
+        let path = dir
+            .join("cq")
+            .join("orders")
+            .join("0")
+            .join("00000000000000000000");
+        let mut cq = ConsumeQueue::open_with_segment_naming(&path, 4, true).unwrap();
+        for index in 0..5i64 {
+            cq.append(CqEntry {
+                commitlog_offset: index * 100,
+                msg_size: 100,
+                tag_hash: 0,
+            })
+            .unwrap();
+        }
+        cq.sync().unwrap();
+        let queue_dir = path.parent().unwrap();
+        // 4 entries per segment × 20 bytes = the second segment starts at 80.
+        assert!(
+            queue_dir.join("00000000000000000080").exists(),
+            "RocketMQ names CQ segments by byte offset"
+        );
+        assert!(!queue_dir.join("00000000000000000004").exists());
+
+        let reopened = ConsumeQueue::open_with_segment_naming(&path, 4, true).unwrap();
+        assert_eq!(reopened.len(), 5);
+        // The legacy entry-index mode still finds byte-offset named files.
+        let legacy = ConsumeQueue::open_with_segment(&path, 4).unwrap();
+        assert_eq!(legacy.len(), 5);
     }
 
     #[test]
