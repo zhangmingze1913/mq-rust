@@ -10,11 +10,12 @@
 - `QUERY_CONSUMER_OFFSET` 在从未提交位点时返回 `QUERY_NOT_FOUND(22)`，不再返回 `SUCCESS+0`（新消费组不再全量重放）。
 - 批量写路径落盘真实 `physical_offset`（原 Raft 批处理写入 0），修复重启后物理索引塌缩与 trim 判定失效。
 
-### 新增（R572–R573）
+### 新增（R572–R574）
 
 - 实现 `SEARCH_OFFSET_BY_TIMESTAMP(29)`（按时间找队列位点，负时间=当前 max）、`GET_EARLIEST_MSG_STORETIME(32)`（无消息为 -1）、`VIEW_MESSAGE_BY_ID(33)`（按物理偏移取单条消息原始字节）；三者归入 ACL `READ`。
 - 新增 `Store::offset_by_timestamp` / `earliest_store_time` / `find_by_physical`。
 - 拉取偏移越界（`< minOffset` 或 `> maxOffset`）返回 `PULL_OFFSET_MOVED(21)` 并给出 `nextBeginOffset`；响应 `minOffset` 改为真实值（原恒 0）。
+- Tag/SQL92 过滤后无匹配返回 `PULL_RETRY_IMMEDIATELY(20)`；长轮询上限由硬编码 1s 改为可配（`MQ_LONG_POLL_MAX_MS`，默认 15000）。
 
 ### 环境
 
@@ -22,7 +23,7 @@
 
 ### 质量
 
-- Rust 148 项测试（R571 +4、R572 +3、R573 +1）；fmt/clippy/test 全绿。
+- Rust 150 项测试（R571 +4、R572 +3、R573 +1、R574 +2）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
