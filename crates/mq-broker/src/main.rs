@@ -24,6 +24,15 @@ struct Args {
     /// Numeric broker id in the NameServer route table (0 = master, 1+ = slave).
     #[arg(long, default_value_t = 0)]
     broker_number: u64,
+    /// Broker role: async-master, sync-master or slave (4.9.8 brokerRole).
+    #[arg(long, default_value = "async-master")]
+    broker_role: String,
+    /// 4.9.8 slaveReadEnable: allow reads on a slave.
+    #[arg(long, default_value_t = false)]
+    slave_read_enable: bool,
+    /// SubscriptionGroupConfig.whichBrokerWhenConsumeSlowly.
+    #[arg(long, default_value_t = 1)]
+    which_broker_when_consume_slowly: i64,
     /// Register with the NameServer every N ms (0 disables registration).
     #[arg(long, default_value_t = 30000)]
     register_interval_ms: u64,
@@ -206,6 +215,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Err(format!(
             "--flush-disk-type must be 'sync' or 'async', got '{}'",
             args.flush_disk_type
+        )
+        .into());
+    }
+    let broker_role = args.broker_role.to_ascii_lowercase();
+    if !matches!(
+        broker_role.as_str(),
+        "async-master" | "sync-master" | "slave"
+    ) {
+        return Err(format!(
+            "--broker-role must be async-master, sync-master or slave, got '{}'",
+            args.broker_role
         )
         .into());
     }
@@ -799,6 +819,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         tls_client_ca: args.tls_client_ca.clone(),
         tls_reload_ms: args.tls_reload_ms,
         raft,
+        broker_is_slave: broker_role == "slave",
+        slave_read_enable: args.slave_read_enable,
+        which_broker_when_consume_slowly: args.which_broker_when_consume_slowly,
     };
     tracing::info!(namesrv = %args.namesrv, "broker configured (static route in R1)");
     if args.leader_lease {

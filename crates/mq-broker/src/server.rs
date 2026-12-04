@@ -102,6 +102,12 @@ pub struct BrokerConfig {
     pub tls_client_ca: Option<String>,
     pub tls_reload_ms: u64,
     pub raft: Option<Arc<mq_raft::MessageRaft>>,
+    /// 4.9.8 `brokerRole=SLAVE`: reject writes and redirect pulls.
+    pub broker_is_slave: bool,
+    /// 4.9.8 `slaveReadEnable`.
+    pub slave_read_enable: bool,
+    /// `SubscriptionGroupConfig.whichBrokerWhenConsumeSlowly`.
+    pub which_broker_when_consume_slowly: i64,
 }
 
 static INFLIGHT_SENDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -121,47 +127,16 @@ fn long_poll_max_ms() -> u64 {
     })
 }
 
-/// 4.9.8 `slaveReadEnable`: when enabled, a master may answer a pull with the
-/// broker id a client should read from instead (normally a slave).
-static SLAVE_READ_ENABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-fn slave_read_enable() -> bool {
-    *SLAVE_READ_ENABLE.get_or_init(|| {
-        std::env::var("MQ_SLAVE_READ_ENABLE")
-            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-            .unwrap_or(false)
-    })
-}
-
-/// 4.9.8 `brokerRole=SLAVE`: slaves reject writes and (unless
-/// `slaveReadEnable`) every pull answers PULL_RETRY_IMMEDIATELY.
-static BROKER_IS_SLAVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-fn broker_is_slave() -> bool {
-    *BROKER_IS_SLAVE.get_or_init(|| {
-        std::env::var("MQ_BROKER_ROLE")
-            .map(|value| value.eq_ignore_ascii_case("slave"))
-            .unwrap_or(false)
-    })
-}
-
-/// `SubscriptionGroupConfig.whichBrokerWhenConsumeSlowly` (4.9.8 default 1).
-static WHICH_BROKER_WHEN_CONSUME_SLOWLY: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
-
-fn which_broker_when_consume_slowly() -> i64 {
-    *WHICH_BROKER_WHEN_CONSUME_SLOWLY.get_or_init(|| {
-        std::env::var("MQ_WHICH_BROKER_WHEN_CONSUME_SLOWLY")
-            .ok()
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(1)
-    })
-}
-
-/// `suggestWhichBrokerId` for a pull: redirect to the slow-consumer broker while
-/// there is a backlog, otherwise stay on this broker (master id 0).
-fn pull_suggest_broker_id(next_begin: i64, max_offset: i64) -> i64 {
-    if slave_read_enable() && max_offset > next_begin {
-        which_broker_when_consume_slowly()
+/// `suggestWhichBrokerId` for a pull: with `slaveReadEnable` and a backlog,
+/// redirect to the slow-consumer broker; otherwise stay on this broker (0).
+fn pull_suggest_broker_id(
+    next_begin: i64,
+    max_offset: i64,
+    slave_read_enable: bool,
+    which_broker_when_consume_slowly: i64,
+) -> i64 {
+    if slave_read_enable && max_offset > next_begin {
+        which_broker_when_consume_slowly
     } else {
         0
     }
@@ -581,7 +556,7 @@ async fn handle_command(
                 .with_remark("read-only: namesrv route points to another broker"),
         ));
     }
-    if broker_is_slave()
+    if config.broker_is_slave
         && matches!(
             cmd.code,
             request_code::SEND_MESSAGE
@@ -1146,7 +1121,7 @@ async fn handle_command(
         }
         request_code::PULL_MESSAGE => {
             let req = PullMessageRequest::from_ext(ext)?;
-            if broker_is_slave() && !slave_read_enable() {
+            if config.broker_is_slave && !config.slave_read_enable {
                 let min_offset = config.store.min_offset(&req.topic, req.queue_id);
                 let max_offset = config.store.max_offset(&req.topic, req.queue_id);
                 let next_begin = req.queue_offset.clamp(min_offset, max_offset);
@@ -1259,7 +1234,12 @@ async fn handle_command(
                     .fetch_add(msgs.len() as u64, std::sync::atomic::Ordering::Relaxed);
             }
             let next_begin = next + raw_len as i64;
-            let suggest = pull_suggest_broker_id(next_begin, max_offset);
+            let suggest = pull_suggest_broker_id(
+                next_begin,
+                max_offset,
+                config.slave_read_enable,
+                config.which_broker_when_consume_slowly,
+            );
             let mut resp = pull_response(code, opaque, next_begin, min_offset, max_offset, suggest);
             let mut body = Vec::new();
             for m in &msgs {

@@ -26,7 +26,7 @@ fn free_port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 
-fn start(dir: &std::path::Path, extra_env: &[(&str, &str)]) -> (Broker, u16) {
+fn start(dir: &std::path::Path, extra_args: &[&str]) -> (Broker, u16) {
     for _ in 0..5 {
         let port = free_port();
         let metrics = free_port();
@@ -55,8 +55,8 @@ fn start(dir: &std::path::Path, extra_env: &[(&str, &str)]) -> (Broker, u16) {
             .arg(dir.join("inbox.log"))
             .stdout(Stdio::from(log))
             .stderr(Stdio::from(err));
-        for (key, value) in extra_env {
-            command.env(key, value);
+        for arg in extra_args {
+            command.arg(arg);
         }
         let broker = Broker {
             child: command.spawn().expect("spawn mq-broker"),
@@ -115,7 +115,7 @@ fn pull(stream: &mut TcpStream) -> RemotingCommand {
     call(stream, cmd)
 }
 
-fn scenario(extra_env: &[(&str, &str)], expect_send: i32, expect_pull: i32, expect_suggest: &str) {
+fn scenario(extra_args: &[&str], expect_send: i32, expect_pull: i32, expect_suggest: &str) {
     let dir = std::env::temp_dir().join(format!(
         "mq-rust-slave-{}-{}",
         std::process::id(),
@@ -126,7 +126,7 @@ fn scenario(extra_env: &[(&str, &str)], expect_send: i32, expect_pull: i32, expe
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let (broker, port) = start(&dir, extra_env);
+    let (broker, port) = start(&dir, extra_args);
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -135,19 +135,19 @@ fn scenario(extra_env: &[(&str, &str)], expect_send: i32, expect_pull: i32, expe
     let sent = send(&mut stream);
     assert_eq!(
         sent.code, expect_send,
-        "send code with env {extra_env:?}: {:?}",
+        "send code with args {extra_args:?}: {:?}",
         sent.remark
     );
     let pulled = pull(&mut stream);
     assert_eq!(
         pulled.code, expect_pull,
-        "pull code with env {extra_env:?}: {:?}",
+        "pull code with args {extra_args:?}: {:?}",
         pulled.remark
     );
     assert_eq!(
         pulled.ext("suggestWhichBrokerId"),
         Some(expect_suggest),
-        "suggest with env {extra_env:?}"
+        "suggest with args {extra_args:?}"
     );
 
     drop(broker);
@@ -155,13 +155,13 @@ fn scenario(extra_env: &[(&str, &str)], expect_send: i32, expect_pull: i32, expe
 
 #[test]
 fn slave_role_rejects_writes_and_pulls() {
-    scenario(&[("MQ_BROKER_ROLE", "slave")], 11, 20, "0");
+    scenario(&["--broker-role", "slave"], 11, 20, "0");
 }
 
 #[test]
 fn slave_role_with_slave_read_serves_pulls() {
     scenario(
-        &[("MQ_BROKER_ROLE", "slave"), ("MQ_SLAVE_READ_ENABLE", "1")],
+        &["--broker-role", "slave", "--slave-read-enable"],
         11,
         19,
         "0",

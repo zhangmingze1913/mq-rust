@@ -26,7 +26,7 @@ fn free_port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 
-fn spawn_broker(dir: &std::path::Path, port: u16, extra_env: &[(&str, &str)]) -> Broker {
+fn spawn_broker(dir: &std::path::Path, port: u16, extra_args: &[&str]) -> Broker {
     let metrics = free_port();
     let admin = free_port();
     let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
@@ -53,8 +53,8 @@ fn spawn_broker(dir: &std::path::Path, port: u16, extra_env: &[(&str, &str)]) ->
         .arg(dir.join("inbox.log"))
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(err));
-    for (key, value) in extra_env {
-        command.env(key, value);
+    for arg in extra_args {
+        command.arg(arg);
     }
     Broker {
         child: command.spawn().expect("spawn mq-broker"),
@@ -121,7 +121,7 @@ fn pull(stream: &mut TcpStream, offset: i64) -> RemotingCommand {
     call(stream, cmd)
 }
 
-fn run_scenario(extra_env: &[(&str, &str)], expect_backlog_suggest: i64) {
+fn run_scenario(extra_args: &[&str], expect_backlog_suggest: i64) {
     let dir = std::env::temp_dir().join(format!(
         "mq-rust-suggest-{}-{}",
         std::process::id(),
@@ -133,7 +133,7 @@ fn run_scenario(extra_env: &[(&str, &str)], expect_backlog_suggest: i64) {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let port = free_port();
-    let broker = spawn_broker(&dir, port, extra_env);
+    let broker = spawn_broker(&dir, port, extra_args);
     let mut stream = wait_ready(port);
 
     send(&mut stream, 0);
@@ -157,7 +157,7 @@ fn run_scenario(extra_env: &[(&str, &str)], expect_backlog_suggest: i64) {
 
 #[test]
 fn suggest_which_broker_id_redirects_to_slow_consumer_broker() {
-    run_scenario(&[("MQ_SLAVE_READ_ENABLE", "1")], 1);
+    run_scenario(&["--slave-read-enable"], 1);
 }
 
 #[test]
