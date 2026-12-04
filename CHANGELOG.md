@@ -35,6 +35,7 @@
 - 5.x gRPC 消费链路：`ReceiveMessage`（服务端流，receipt handle 编码 group/topic/queue/offset）+ `AckMessage`（推进与 Remoting 共用的消费位点）；无消息返回单帧 `Status(OK)`。
 - 5.x gRPC 路由与保活：`QueryRoute`（队列 + broker 端点）、`QueryAssignment`（队列分配）、`Heartbeat`（校验 client_type）；`grpc::serve` 新增 advertise 参数。
 - 5.x gRPC 不可见时长：`ReceiveMessage` 维护投递窗口（默认 60s，可请求指定），窗口内不重投；`AckMessage` 移除窗口项且位点不回退；新增 `ChangeInvisibleDuration`（时长 0 立即重投）。
+- 5.x gRPC 会话与退出：`Telemetry`（双向流首个 `Settings` 确认、校验 client_type）与 `NotifyClientTermination`（可选 group，返回 OK）。
 
 ### 环境
 
@@ -42,7 +43,7 @@
 
 ### 质量
 
-- Rust 188 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 189 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
