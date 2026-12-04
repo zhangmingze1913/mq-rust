@@ -3,8 +3,8 @@
 > Rust 实现的分布式事务消息中间件，兼容 Apache RocketMQ 4.9.x Remoting 协议与 Java SDK。
 > 面向电商/金融等对“低延迟、高可靠、可审计、最终一致”有要求的场景。
 
-- **当前阶段**：R1–R575；R571 完成对标复评、R572–R575 补齐 4.9.8 查询/位点/长轮询/刷盘语义（见 [33-对标复评与实施计划](docs/33-对标复评与实施计划.md)）
-- **测试**：152 项 Rust 测试通过（2026-12，WSL Ubuntu 24.04）；RocketMQ 4.9.8 Java SDK 回归为历史结果（当前宿主无 JDK）
+- **当前阶段**：R1–R576；R571 完成对标复评、R572–R576 补齐 4.9.8 查询/位点/长轮询/刷盘/崩溃持久化（见 [33-对标复评与实施计划](docs/33-对标复评与实施计划.md)）
+- **测试**：153 项 Rust 测试通过（2026-12，WSL Ubuntu 24.04）；RocketMQ 4.9.8 Java SDK 回归为历史结果（当前宿主无 JDK）
 - **性能**：单条 100k 长跑 **9,347 TPS**；1M 长跑 **8,438 TPS/0 失败**；批量 64 条 **24,982 msg/s**；消费 20 线程 **11,130 TPS**；三副本 Raft 批量 256：600s **1.0–1.14M**、1200s **1.43M**，无 Raft 600s **4.92M**
 - **目标**：兼容 RocketMQ 协议/SDK 的单机事务消息中间件 + TC Raft 集群
 
@@ -627,6 +627,7 @@ Producer/Consumer (RocketMQ Java SDK)
 | [R573-位点语义](docs/rounds/R573-pull-offset-moved.md) | 21/minOffset，148 项 |
 | [R574-重试与长轮询](docs/rounds/R574-pull-retry-longpoll.md) | 20/15s，150 项 |
 | [R575-刷盘语义](docs/rounds/R575-flush-semantics.md) | SYNC 超时/CQ fsync，152 项 |
+| [R576-SIGKILL 持久化](docs/rounds/R576-sigkill-durability.md) | 50 条 SYNC 消息不丢，153 项 |
 | [图表索引](docs/图表索引.md) | PNG/PlantUML |
 | [33-对标复评与实施计划](docs/33-对标复评与实施计划.md) | 1:1 差距、里程碑、验收 |
 | [审计-存储](docs/research/audit-2026-12-store.md) | CommitLog/CQ/IndexFile/刷盘 |

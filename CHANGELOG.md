@@ -17,6 +17,7 @@
 - 拉取偏移越界（`< minOffset` 或 `> maxOffset`）返回 `PULL_OFFSET_MOVED(21)` 并给出 `nextBeginOffset`；响应 `minOffset` 改为真实值（原恒 0）。
 - Tag/SQL92 过滤后无匹配返回 `PULL_RETRY_IMMEDIATELY(20)`；长轮询上限由硬编码 1s 改为可配（`MQ_LONG_POLL_MAX_MS`，默认 15000）。
 - 刷盘语义：`--flush-disk-type` 仅接受 `sync`/`async`（非法值启动失败）；SYNC 模式 append 超过 `MQ_FLUSH_TIMEOUT_MS`（默认 5000）返回 `FLUSH_DISK_TIMEOUT(10)`；`BrokerStore::sync()` 增加 ConsumeQueue、IndexFile（mmap flush）、op/offset 日志。
+- 新增端到端集成测试 `sync_flush_ack_survives_sigkill`：真实 broker 进程、50 条 SYNC 消息、SIGKILL 后重启仍为 50 条。
 
 ### 环境
 
@@ -24,7 +25,7 @@
 
 ### 质量
 
-- Rust 152 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2）；fmt/clippy/test 全绿。
+- Rust 153 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
