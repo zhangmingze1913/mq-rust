@@ -47,6 +47,7 @@
 - gRPC 位点三件套：`GetOffset`（查询 group 已提交位点）、`UpdateOffset`（提交位点，与 Remoting 共用 offset 表）、`QueryOffset`（BEGINNING/END/TIMESTAMP 策略查询队列位点）。
 - gRPC `PullMessage`：按显式 offset 的服务端流拉取（消息帧 + `next_offset` 帧，不修改位点/不可见状态），与 `ReceiveMessage` 互补。
 - gRPC Admin 补齐至 **16/16**：`DescribeSubscription`、`DeleteSubscription`、`QueryTimeSpan`、`PrintThreadStackTrace`、`VerifyMessage`；订阅表达式按 TAG/SQL 正确区分（修正此前把表达式类型当作表达式的问题）。
+- gRPC 数据面补齐至 **17/17**：`SendMessage` 支持 `delivery_timestamp` 延迟投递并返回 `recall_handle`；新增 `RecallMessage`（撤回延迟消息，写入 recalled 事件）与 `SyncLiteSubscription`（PARTIAL/COMPLETE 增删 lite 主题集合）。
 
 ### 环境
 
@@ -54,7 +55,7 @@
 
 ### 质量
 
-- Rust 200 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 202 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
