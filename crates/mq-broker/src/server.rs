@@ -107,6 +107,39 @@ pub struct BrokerConfig {
 static INFLIGHT_SENDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static INFLIGHT_LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 
+/// Long-polling ceiling for PULL_MESSAGE suspensions. RocketMQ's push consumer
+/// sends `suspendTimeoutMillis=15000`; the broker's `longPollingEnable` allows
+/// it. The cap is env-tunable so tests can keep it short.
+static LONG_POLL_MAX_MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+fn long_poll_max_ms() -> u64 {
+    *LONG_POLL_MAX_MS.get_or_init(|| {
+        std::env::var("MQ_LONG_POLL_MAX_MS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(15_000)
+    })
+}
+
+/// Clamp the client's requested suspension to `[1, max]` milliseconds.
+fn poll_wait_ms(requested: i64, max: u64) -> u64 {
+    let max = max.min(i64::MAX as u64).max(1) as i64;
+    requested.clamp(1, max) as u64
+}
+
+/// Response code for a pull: `PULL_RETRY_IMMEDIATELY(20)` when messages were
+/// read but the subscription (Tag/SQL92) filtered all of them out
+/// (`NO_MATCHED_MESSAGE` upstream), otherwise `SUCCESS`/`PULL_NOT_FOUND`.
+fn pull_result_code(raw_len: usize, matched: usize) -> i32 {
+    if matched > 0 {
+        response_code::SUCCESS
+    } else if raw_len > 0 {
+        response_code::PULL_RETRY_IMMEDIATELY
+    } else {
+        response_code::PULL_NOT_FOUND
+    }
+}
+
 struct InflightGuard {
     counted: bool,
 }
@@ -1069,7 +1102,7 @@ async fn handle_command(
             // forever; the production long-polling service uses a proper
             // per-queue wait list.
             if raw.is_empty() && req.suspend_timeout_millis > 0 {
-                let wait = req.suspend_timeout_millis.clamp(1, 1000) as u64;
+                let wait = poll_wait_ms(req.suspend_timeout_millis, long_poll_max_ms());
                 let _ = timeout(Duration::from_millis(wait), config.store.wait_for_message()).await;
                 let again = config
                     .store
@@ -1111,11 +1144,7 @@ async fn handle_command(
                     Some(&req.consumer_group),
                 );
             }
-            let code = if msgs.is_empty() {
-                response_code::PULL_NOT_FOUND
-            } else {
-                response_code::SUCCESS
-            };
+            let code = pull_result_code(raw_len, msgs.len());
             config
                 .metrics
                 .pull_total
@@ -2019,6 +2048,34 @@ mod tests {
             super::pull_response(mq_protocol::response_code::PULL_NOT_FOUND, 9, 250, 100, 250);
         assert_eq!(not_found.code, mq_protocol::response_code::PULL_NOT_FOUND);
         assert_eq!(not_found.ext("nextBeginOffset"), Some("250"));
+    }
+
+    #[test]
+    fn pull_result_code_matches_upstream() {
+        // FOUND / NO_MATCHED_MESSAGE / NO_MESSAGE_IN_QUEUE.
+        assert_eq!(
+            super::pull_result_code(3, 2),
+            mq_protocol::response_code::SUCCESS
+        );
+        assert_eq!(
+            super::pull_result_code(3, 0),
+            mq_protocol::response_code::PULL_RETRY_IMMEDIATELY
+        );
+        assert_eq!(
+            super::pull_result_code(0, 0),
+            mq_protocol::response_code::PULL_NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn long_poll_wait_is_bounded() {
+        // Push consumers normally ask for 15s; tests and misconfigured clients
+        // must not pin a broker task longer than the configured ceiling.
+        assert_eq!(super::poll_wait_ms(15_000, 15_000), 15_000);
+        assert_eq!(super::poll_wait_ms(30_000, 15_000), 15_000);
+        assert_eq!(super::poll_wait_ms(0, 15_000), 1);
+        assert_eq!(super::poll_wait_ms(-5, 15_000), 1);
+        assert_eq!(super::poll_wait_ms(500, 1_000), 500);
     }
 
     #[test]
