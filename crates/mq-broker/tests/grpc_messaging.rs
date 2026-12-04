@@ -45,7 +45,17 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 }
 
 fn spawn_broker(dir: &std::path::Path, remoting: u16, grpc: u16) -> Child {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_mq-broker"))
+    spawn_broker_with_env(dir, remoting, grpc, &[])
+}
+
+fn spawn_broker_with_env(
+    dir: &std::path::Path,
+    remoting: u16,
+    grpc: u16,
+    extra_env: &[(&str, &str)],
+) -> Child {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mq-broker"));
+    command
         .arg("--listen")
         .arg(format!("127.0.0.1:{remoting}"))
         .arg("--store-root")
@@ -69,9 +79,11 @@ fn spawn_broker(dir: &std::path::Path, remoting: u16, grpc: u16) -> Child {
         .arg("--inbox-path")
         .arg(dir.join("inbox.log"))
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn mq-broker");
+        .stderr(Stdio::null());
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
+    let mut child = command.spawn().expect("spawn mq-broker");
     let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if TcpStream::connect(("127.0.0.1", grpc)).is_ok() {
@@ -1346,6 +1358,148 @@ fn grpc_admin_client_connection_tracking() {
         .into_inner();
     assert!(stats.connections >= 1);
     assert!(stats.consumers >= 1);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_admin_client_ttl_and_running_tables() {
+    let dir = temp_dir("grpc-clients-ttl");
+    std::fs::create_dir_all(&dir).unwrap();
+    let remoting = free_port();
+    let grpc = free_port();
+    let mut child =
+        spawn_broker_with_env(&dir, remoting, grpc, &[("MQ_GRPC_CLIENT_TTL_MS", "400")]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let address = format!("http://127.0.0.1:{grpc}");
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(address.clone()))
+        .expect("connect messaging");
+    let mut admin = runtime
+        .block_on(AdminClient::connect(address))
+        .expect("connect admin");
+
+    let heartbeat = |client_id: &'static str, group: &'static str| {
+        let mut request = tonic::Request::new(HeartbeatRequest {
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: group.into(),
+            }),
+            client_type: ClientType::PushConsumer as i32,
+        });
+        request
+            .metadata_mut()
+            .insert("x-mq-client-id", client_id.parse().expect("metadata value"));
+        request
+    };
+
+    runtime
+        .block_on(client.heartbeat(heartbeat("ttl-client", "ttl-group")))
+        .expect("heartbeat");
+    let listed = runtime
+        .block_on(
+            admin.list_consumer_connection(ListConsumerConnectionRequest {
+                deployment_name: None,
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "ttl-group".into(),
+                }),
+                topic: None,
+                lite_topic: None,
+            }),
+        )
+        .expect("list")
+        .into_inner();
+    assert_eq!(listed.client_info.len(), 1);
+
+    std::thread::sleep(Duration::from_millis(700));
+    let pruned = runtime
+        .block_on(
+            admin.list_consumer_connection(ListConsumerConnectionRequest {
+                deployment_name: None,
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "ttl-group".into(),
+                }),
+                topic: None,
+                lite_topic: None,
+            }),
+        )
+        .expect("list after ttl")
+        .into_inner();
+    assert!(
+        pruned.client_info.is_empty(),
+        "clients must expire after the TTL"
+    );
+
+    // Seed a subscription through a real Remoting HEART_BEAT, then ask for the
+    // running info of a tracked gRPC client of the same group.
+    let mut stream =
+        std::net::TcpStream::connect(("127.0.0.1", remoting)).expect("connect remoting");
+    let body = serde_json::json!({
+        "clientID": "raw-consumer-1",
+        "consumerDataSet": [{
+            "groupName": "tbl-group",
+            "messageModel": "CLUSTERING",
+            "subscriptionDataSet": [{
+                "topic": "tbl-topic",
+                "subString": "*",
+                "expressionType": "TAG",
+                "classFilterMode": false,
+                "tagsSet": [],
+                "codeSet": [],
+                "subVersion": 1
+            }]
+        }]
+    });
+    let mut command =
+        mq_protocol::RemotingCommand::request(mq_protocol::request_code::HEART_BEAT, 11);
+    command.body = bytes::Bytes::from(serde_json::to_vec(&body).unwrap());
+    use std::io::{Read, Write};
+    stream.write_all(&command.encode().unwrap()).unwrap();
+    let mut buf = [0u8; 4096];
+    let read = stream.read(&mut buf).unwrap();
+    assert!(read > 0, "heartbeat response expected");
+
+    runtime
+        .block_on(client.heartbeat(heartbeat("tbl-client", "tbl-group")))
+        .expect("heartbeat tbl");
+    let running = runtime
+        .block_on(
+            admin.get_consumer_running_info(GetConsumerRunningInfoRequest {
+                deployment_name: None,
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "tbl-group".into(),
+                }),
+                client_id: "tbl-client".into(),
+            }),
+        )
+        .expect("running info")
+        .into_inner();
+    assert_eq!(running.status.as_ref().unwrap().code, Code::Ok as i32);
+    let info = running.consumer_running_info.expect("running info");
+    assert!(
+        info.subscriptions.contains_key("tbl-topic"),
+        "subscription from Remoting heartbeat missing: {:?}",
+        info.subscriptions
+    );
+    assert!(
+        info.consume_status_table.contains_key("tbl-topic"),
+        "consume status table missing the topic"
+    );
+    assert!(
+        !info.message_queue_table.is_empty(),
+        "process queue table must list the queues"
+    );
+    let item = &info.message_queue_table[0];
+    assert!(item.process_queue_info.as_ref().unwrap().locked);
 
     let _ = child.kill();
     let _ = child.wait();

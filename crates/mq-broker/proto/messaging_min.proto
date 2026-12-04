@@ -385,9 +385,39 @@ message ClientInfo {
   MessageModel message_model = 6;
 }
 
+message ProcessQueueInfo {
+  int64 commit_offset = 1;
+  int64 cached_msg_min_offset = 2;
+  int64 cached_msg_max_offset = 3;
+  int32 cached_msg_count = 4;
+  int32 cached_msg_size_in_mib = 5;
+  bool locked = 9;
+  int64 try_unlock_times = 10;
+  int64 last_lock_timestamp = 11;
+  bool dropped = 12;
+  int64 last_pull_timestamp = 13;
+  int64 last_consume_timestamp = 14;
+}
+
+message MessageQueueItem {
+  MessageQueue message_queue = 1;
+  ProcessQueueInfo process_queue_info = 2;
+}
+
+message ConsumeStatus {
+  double receive_rt = 1;
+  double receive_tps = 2;
+  double consume_rt = 3;
+  double consume_ok_tps = 4;
+  double consume_failed_tps = 5;
+  int64 consume_failed_msgs = 6;
+}
+
 message ConsumerRunningInfo {
   map<string, string> properties = 1;
   map<string, FilterExpression> subscriptions = 2;
+  repeated MessageQueueItem message_queue_table = 3;
+  map<string, ConsumeStatus> consume_status_table = 4;
 }
 
 message ListConsumerConnectionRequest {

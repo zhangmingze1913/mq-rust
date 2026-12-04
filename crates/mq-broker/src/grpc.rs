@@ -49,6 +49,23 @@ struct ClientEntry {
 
 type ClientRegistry = Arc<std::sync::Mutex<Vec<ClientEntry>>>;
 
+/// Clients that stop heartbeating are dropped after this many milliseconds.
+fn client_ttl_ms() -> i64 {
+    std::env::var("MQ_GRPC_CLIENT_TTL_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(120_000)
+}
+
+fn prune_clients(registry: &ClientRegistry) {
+    let ttl = client_ttl_ms();
+    let now = mq_common::now_ms();
+    registry
+        .lock()
+        .unwrap()
+        .retain(|client| now - client.last_seen_ms <= ttl);
+}
+
 #[derive(Clone)]
 struct InvisibleEntry {
     group: String,
@@ -554,6 +571,7 @@ impl MessagingService for MessagingSvc {
             .as_ref()
             .map(|group| group.name.clone())
             .unwrap_or_default();
+        prune_clients(&self.clients);
         {
             let mut clients = self.clients.lock().unwrap();
             if let Some(entry) = clients
@@ -999,6 +1017,7 @@ impl MqAdmin for MessagingAdminSvc {
         &self,
         _request: Request<messaging::GetProxyRuntimeStatsRequest>,
     ) -> Result<Response<messaging::GetProxyRuntimeStatsResponse>, Status> {
+        prune_clients(&self.clients);
         let clients = self.clients.lock().unwrap();
         let producers = clients
             .iter()
@@ -1032,6 +1051,7 @@ impl MqAdmin for MessagingAdminSvc {
         let request = request.into_inner();
         let topic_filter = request.topic.map(|topic| topic.name).unwrap_or_default();
         let group_filter = request.group.map(|group| group.name).unwrap_or_default();
+        prune_clients(&self.clients);
         let online_groups: std::collections::HashSet<String> = self
             .clients
             .lock()
@@ -1229,6 +1249,7 @@ impl MqAdmin for MessagingAdminSvc {
     ) -> Result<Response<messaging::ListConsumerConnectionResponse>, Status> {
         let request = request.into_inner();
         let group = request.group.map(|group| group.name).unwrap_or_default();
+        prune_clients(&self.clients);
         let clients = self
             .clients
             .lock()
@@ -1256,6 +1277,7 @@ impl MqAdmin for MessagingAdminSvc {
     ) -> Result<Response<messaging::GetConsumerRunningInfoResponse>, Status> {
         let request = request.into_inner();
         let group = request.group.map(|group| group.name).unwrap_or_default();
+        prune_clients(&self.clients);
         let client = self
             .clients
             .lock()
@@ -1277,28 +1299,77 @@ impl MqAdmin for MessagingAdminSvc {
         properties.insert("group".to_string(), client.group.clone());
         properties.insert("clientType".to_string(), client.client_type.to_string());
         properties.insert("lastSeenMs".to_string(), client.last_seen_ms.to_string());
-        let subscriptions = self
+        let group_subscriptions: Vec<(String, String, String)> = self
             .store
             .subscriptions()
             .into_iter()
             .filter(|(subscription_group, _, _, _)| {
                 subscription_group == &group || group.is_empty()
             })
-            .map(|(_, topic, _, expression)| {
+            .map(|(_, topic, sub, expression)| (topic, sub, expression))
+            .collect();
+        let subscriptions = group_subscriptions
+            .iter()
+            .map(|(topic, _, expression)| {
                 (
-                    topic,
+                    topic.clone(),
                     messaging::FilterExpression {
                         r#type: messaging::FilterType::Tag as i32,
-                        expression,
+                        expression: expression.clone(),
                     },
                 )
             })
             .collect();
+        let mut message_queue_table = Vec::new();
+        let mut consume_status_table = std::collections::HashMap::new();
+        for (topic, _, _) in &group_subscriptions {
+            consume_status_table.insert(
+                topic.clone(),
+                messaging::ConsumeStatus {
+                    receive_rt: 0.0,
+                    receive_tps: 0.0,
+                    consume_rt: 0.0,
+                    consume_ok_tps: 0.0,
+                    consume_failed_tps: 0.0,
+                    consume_failed_msgs: 0,
+                },
+            );
+            for queue_id in 0..self.store.queue_nums().max(1) {
+                let commit_offset = self.store.query_offset(&group, topic, queue_id);
+                let min_offset = self.store.min_offset(topic, queue_id);
+                let max_offset = self.store.max_offset(topic, queue_id);
+                message_queue_table.push(messaging::MessageQueueItem {
+                    message_queue: Some(messaging::MessageQueue {
+                        topic: Some(messaging::Resource {
+                            resource_namespace: String::new(),
+                            name: topic.clone(),
+                        }),
+                        id: queue_id,
+                        ..Default::default()
+                    }),
+                    process_queue_info: Some(messaging::ProcessQueueInfo {
+                        commit_offset,
+                        cached_msg_min_offset: min_offset,
+                        cached_msg_max_offset: max_offset,
+                        cached_msg_count: (max_offset - min_offset).max(0) as i32,
+                        cached_msg_size_in_mib: 0,
+                        locked: true,
+                        try_unlock_times: 0,
+                        last_lock_timestamp: 0,
+                        dropped: false,
+                        last_pull_timestamp: 0,
+                        last_consume_timestamp: 0,
+                    }),
+                });
+            }
+        }
         Ok(Response::new(messaging::GetConsumerRunningInfoResponse {
             status: Some(status_ok()),
             consumer_running_info: Some(messaging::ConsumerRunningInfo {
                 properties,
                 subscriptions,
+                message_queue_table,
+                consume_status_table,
             }),
         }))
     }
