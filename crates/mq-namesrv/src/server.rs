@@ -35,6 +35,8 @@ pub struct NameServerConfig {
     pub fence_token: Option<String>,
     pub admin_token: Option<String>,
     pub route_file: Option<std::path::PathBuf>,
+    /// Brokers that stop re-registering are pruned after this many ms.
+    pub broker_ttl_ms: i64,
     pub controller_file: std::path::PathBuf,
     pub controller_ttl_ms: i64,
     pub tls_cert: Option<String>,
@@ -50,6 +52,21 @@ pub async fn run(config: NameServerConfig) -> std::io::Result<()> {
         let admin_state = Arc::clone(&state);
         tokio::spawn(async move {
             let _ = run_admin(admin_state, addr).await;
+        });
+    }
+    {
+        // RocketMQ expires brokers that stop re-registering (brokerExpiredTime,
+        // 2 min by default); the sweep also persists the pruned table.
+        let prune_state = Arc::clone(&state);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                let removed = prune_state.routes.prune_stale(prune_state.broker_ttl_ms);
+                if removed > 0 {
+                    tracing::info!(removed, "pruned stale brokers");
+                    persist_routes(&prune_state);
+                }
+            }
         });
     }
     tracing::info!(listen = %state.listen, "mq-namesrv listening");
@@ -422,6 +439,49 @@ fn to_io(e: mq_common::MqError) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())
 }
 
+/// Persist the registry (and the legacy broker_addr/epoch fields the native
+/// admin tooling reads) to `--route-file`, atomically.
+fn persist_routes(state: &NameServerConfig) {
+    let Some(path) = &state.route_file else {
+        return;
+    };
+    let mut value: serde_json::Value = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let brokers: Vec<serde_json::Value> = state
+        .routes
+        .list()
+        .into_iter()
+        .map(|route| {
+            serde_json::json!({
+                "cluster": route.cluster,
+                "brokerName": route.broker_name,
+                "brokerId": route.broker_id,
+                "addr": route.addr,
+                "lastSeenMs": route.last_seen_ms,
+            })
+        })
+        .collect();
+    value["brokers"] = serde_json::Value::Array(brokers);
+    value["broker_addr"] = serde_json::Value::String(state.broker_addr.read().unwrap().clone());
+    value["epoch"] = serde_json::Value::Number((*state.broker_epoch.read().unwrap()).into());
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("tmp");
+    match serde_json::to_vec_pretty(&value) {
+        Ok(bytes) => {
+            if let Err(err) = std::fs::write(&tmp, bytes) {
+                tracing::warn!(path = %tmp.display(), error = %err, "failed to write route file");
+            } else if let Err(err) = std::fs::rename(&tmp, path) {
+                tracing::warn!(path = %path.display(), error = %err, "failed to replace route file");
+            }
+        }
+        Err(err) => tracing::warn!(error = %err, "failed to encode route file"),
+    }
+}
+
 /// Build `TopicRouteData` from the live registry, falling back to the static
 /// single-broker route when no broker has registered.
 fn route_for(state: &NameServerConfig) -> TopicRouteData {
@@ -580,6 +640,7 @@ fn handle_command(
                         *state.broker_addr.write().unwrap() = addr.to_string();
                     }
                     tracing::info!(%cluster, %broker_name, broker_id, addr, "broker registered");
+                    persist_routes(state);
                 }
                 _ => {
                     resp = RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
@@ -602,6 +663,7 @@ fn handle_command(
                 .unwrap_or(0);
             state.routes.unregister(&cluster, &broker_name, broker_id);
             tracing::info!(%cluster, %broker_name, broker_id, "broker unregistered");
+            persist_routes(state);
         }
         request_code::HEART_BEAT => {
             // Broker heartbeats may carry broker identity; client heartbeats do
@@ -651,6 +713,7 @@ mod tests {
             fence_token: None,
             admin_token: None,
             route_file: None,
+            broker_ttl_ms: 120_000,
             controller_file: std::env::temp_dir().join("mq-namesrv-controller-test.json"),
             controller_ttl_ms: 10_000,
             tls_cert: None,
