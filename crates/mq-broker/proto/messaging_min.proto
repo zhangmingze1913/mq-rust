@@ -1,0 +1,113 @@
+// Minimal subset of apache/rocketmq-apis v2 (definition.proto + service.proto)
+// used by the first gRPC data-plane service. Field numbers and names match the
+// upstream protos so generated clients interoperate.
+syntax = "proto3";
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+package apache.rocketmq.v2;
+
+enum Code {
+  CODE_UNSPECIFIED = 0;
+  OK = 20000;
+  MULTIPLE_RESULTS = 30000;
+  BAD_REQUEST = 40000;
+  ILLEGAL_TOPIC = 40002;
+  ILLEGAL_MESSAGE_ID = 40009;
+  MESSAGE_BODY_TOO_LARGE = 41301;
+  INTERNAL_ERROR = 50000;
+  INTERNAL_SERVER_ERROR = 50001;
+  HA_NOT_AVAILABLE = 50002;
+}
+
+message Status {
+  Code code = 1;
+  string message = 2;
+}
+
+message Resource {
+  string resource_namespace = 1;
+  string name = 2;
+}
+
+enum DigestType {
+  DIGEST_TYPE_UNSPECIFIED = 0;
+  CRC32 = 1;
+  MD5 = 2;
+  SHA1 = 3;
+}
+
+message Digest {
+  DigestType type = 1;
+  string checksum = 2;
+}
+
+enum Encoding {
+  ENCODING_UNSPECIFIED = 0;
+  IDENTITY = 1;
+  GZIP = 2;
+}
+
+enum MessageType {
+  MESSAGE_TYPE_UNSPECIFIED = 0;
+  NORMAL = 1;
+  FIFO = 2;
+  DELAY = 3;
+  TRANSACTION = 4;
+}
+
+message DeadLetterQueue {
+  string topic = 1;
+  string message_id = 2;
+}
+
+message SystemProperties {
+  optional string tag = 1;
+  repeated string keys = 2;
+  string message_id = 3;
+  Digest body_digest = 4;
+  Encoding body_encoding = 5;
+  MessageType message_type = 6;
+  google.protobuf.Timestamp born_timestamp = 7;
+  string born_host = 8;
+  optional google.protobuf.Timestamp store_timestamp = 9;
+  string store_host = 10;
+  optional google.protobuf.Timestamp delivery_timestamp = 11;
+  optional string receipt_handle = 12;
+  int32 queue_id = 13;
+  optional int64 queue_offset = 14;
+  optional google.protobuf.Duration invisible_duration = 15;
+  optional int32 delivery_attempt = 16;
+  optional string message_group = 17;
+  optional string trace_context = 18;
+  optional google.protobuf.Duration orphaned_transaction_recovery_duration = 19;
+  optional DeadLetterQueue dead_letter_queue = 20;
+}
+
+message Message {
+  Resource topic = 1;
+  map<string, string> user_properties = 2;
+  SystemProperties system_properties = 3;
+  bytes body = 4;
+}
+
+message SendMessageRequest {
+  repeated Message messages = 1;
+}
+
+message SendResultEntry {
+  Status status = 1;
+  string message_id = 2;
+  string transaction_id = 3;
+  int64 offset = 4;
+}
+
+message SendMessageResponse {
+  Status status = 1;
+  repeated SendResultEntry entries = 2;
+}
+
+service MessagingService {
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse) {}
+}

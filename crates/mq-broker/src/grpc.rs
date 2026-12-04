@@ -28,6 +28,137 @@ pub struct AdminSvc {
     metrics: Arc<Metrics>,
 }
 
+/// Minimal `apache.rocketmq.v2.MessagingService` data plane (SendMessage only).
+#[allow(clippy::result_large_err)]
+pub mod messaging {
+    include!(concat!(env!("OUT_DIR"), "/apache.rocketmq.v2.rs"));
+}
+
+use messaging::messaging_service_server::{MessagingService, MessagingServiceServer};
+
+#[derive(Clone)]
+pub struct MessagingSvc {
+    store: Arc<BrokerStore>,
+}
+
+fn grpc_status(code: messaging::Code, message: impl Into<String>) -> messaging::Status {
+    messaging::Status {
+        code: code as i32,
+        message: message.into(),
+    }
+}
+
+fn status_ok() -> messaging::Status {
+    grpc_status(messaging::Code::Ok, "")
+}
+
+fn timestamp_ms(timestamp: &Option<prost_types::Timestamp>, fallback: i64) -> i64 {
+    timestamp
+        .as_ref()
+        .map(|value| value.seconds * 1_000 + i64::from(value.nanos) / 1_000_000)
+        .unwrap_or(fallback)
+}
+
+fn rocketmq_properties(
+    user: &std::collections::HashMap<String, String>,
+    system: &messaging::SystemProperties,
+    msg_id: &str,
+) -> String {
+    let mut out = String::new();
+    let mut push = |key: &str, value: &str| {
+        out.push_str(key);
+        out.push('\u{1}');
+        out.push_str(value);
+        out.push('\u{2}');
+    };
+    for (key, value) in user {
+        push(key, value);
+    }
+    if let Some(tag) = system.tag.as_deref().filter(|tag| !tag.is_empty()) {
+        push("TAGS", tag);
+    }
+    if !system.keys.is_empty() {
+        push("KEYS", &system.keys.join(" "));
+    }
+    push("UNIQ_KEY", msg_id);
+    out
+}
+
+#[tonic::async_trait]
+impl MessagingService for MessagingSvc {
+    async fn send_message(
+        &self,
+        request: Request<messaging::SendMessageRequest>,
+    ) -> Result<Response<messaging::SendMessageResponse>, Status> {
+        let messages = request.into_inner().messages;
+        let mut entries = Vec::with_capacity(messages.len());
+        for message in messages {
+            let topic = message
+                .topic
+                .as_ref()
+                .map(|topic| topic.name.clone())
+                .unwrap_or_default();
+            if topic.is_empty() {
+                entries.push(messaging::SendResultEntry {
+                    status: Some(grpc_status(
+                        messaging::Code::IllegalTopic,
+                        "topic is required",
+                    )),
+                    ..Default::default()
+                });
+                continue;
+            }
+            let system = message.system_properties.clone().unwrap_or_default();
+            let msg_id = if system.message_id.is_empty() {
+                mq_protocol::message::new_msg_id()
+            } else {
+                system.message_id.clone()
+            };
+            let properties = rocketmq_properties(&message.user_properties, &system, &msg_id);
+            let now = mq_common::now_ms();
+            let stored = StoredMessage {
+                msg_id: msg_id.clone(),
+                topic,
+                queue_id: system.queue_id.max(0),
+                queue_offset: 0,
+                physical_offset: 0,
+                sys_flag: 0,
+                flag: 0,
+                born_timestamp: timestamp_ms(&system.born_timestamp, now),
+                born_host: [127, 0, 0, 1],
+                born_port: 0,
+                store_timestamp: now,
+                store_host: [127, 0, 0, 1],
+                store_port: 0,
+                reconsume_times: 0,
+                prepared_transaction_offset: 0,
+                body: bytes::Bytes::from(message.body),
+                properties,
+            };
+            match self.store.append(stored) {
+                Ok(saved) => entries.push(messaging::SendResultEntry {
+                    status: Some(status_ok()),
+                    message_id: saved.msg_id,
+                    transaction_id: String::new(),
+                    offset: saved.queue_offset,
+                }),
+                Err(err) => entries.push(messaging::SendResultEntry {
+                    status: Some(grpc_status(
+                        messaging::Code::InternalServerError,
+                        err.to_string(),
+                    )),
+                    message_id: msg_id,
+                    ..Default::default()
+                }),
+            }
+        }
+        Ok(Response::new(messaging::SendMessageResponse {
+            status: Some(status_ok()),
+            entries,
+        }))
+    }
+}
+
 #[tonic::async_trait]
 impl Admin for AdminSvc {
     async fn health(
@@ -204,10 +335,15 @@ pub async fn serve(
     tls: Option<GrpcTls>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let svc = AdminSvc { store, metrics };
+    let svc = AdminSvc {
+        store: Arc::clone(&store),
+        metrics,
+    };
+    let messaging = MessagingSvc { store };
     let Some(tls) = tls else {
         tonic::transport::Server::builder()
             .add_service(AdminServer::new(svc))
+            .add_service(MessagingServiceServer::new(messaging))
             .serve(addr)
             .await?;
         return Ok(());
@@ -220,6 +356,7 @@ pub async fn serve(
         builder = builder.tls_config(config.clone())?;
         let server = builder
             .add_service(AdminServer::new(svc.clone()))
+            .add_service(MessagingServiceServer::new(messaging.clone()))
             .serve_with_shutdown(addr, async move {
                 let _ = shutdown_rx.await;
             });
