@@ -60,6 +60,7 @@
 - 配置文件：新增 `--config-file`，解析 RocketMQ properties 子集（brokerRole/slaveReadEnable/whichBrokerWhenConsumeSlowly/flushDiskType），优先级 CLI > 文件 > 默认。
 - 配置扩展：`listenPort`/`storePathRootDir`/`namesrvAddr`/`defaultTopicQueueNums` 也可由配置文件提供；`--listen`/`--store-root`/`--namesrv`/`--queues` 改为可选并计算生效值。
 - 配置身份：`brokerName`/`brokerClusterName`/`brokerIP1` 由配置文件提供；`brokerIP1` 与生效 `listenPort` 拼成 advertise 地址，`--broker-id`/`--cluster`/`--advertise-addr` 改为可选。
+- 文档复核：R623 逐项核对 4.9.8 G1–G20 的代码证据，修正 G5（39 为出站回查）、G6（配置改 CLI）、G11/G12（假锁与重试无退避的具体位置）。
 
 ### 环境
 
