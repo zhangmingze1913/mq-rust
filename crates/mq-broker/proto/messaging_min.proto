@@ -540,6 +540,23 @@ service Admin {
   rpc ResetGroupOffset(ResetGroupOffsetRequest) returns (ResetGroupOffsetResponse) {}
 }
 
+message PullMessageRequest {
+  Resource group = 1;
+  MessageQueue message_queue = 2;
+  int64 offset = 3;
+  int32 batch_size = 4;
+  FilterExpression filter_expression = 5;
+  google.protobuf.Duration long_polling_timeout = 6;
+}
+
+message PullMessageResponse {
+  oneof content {
+    Status status = 1;
+    Message message = 2;
+    int64 next_offset = 3;
+  }
+}
+
 message GetOffsetRequest {
   Resource group = 1;
   MessageQueue message_queue = 2;
@@ -607,4 +624,5 @@ service MessagingService {
   rpc GetOffset(GetOffsetRequest) returns (GetOffsetResponse) {}
   rpc UpdateOffset(UpdateOffsetRequest) returns (UpdateOffsetResponse) {}
   rpc QueryOffset(QueryOffsetRequest) returns (QueryOffsetResponse) {}
+  rpc PullMessage(PullMessageRequest) returns (stream PullMessageResponse) {}
 }

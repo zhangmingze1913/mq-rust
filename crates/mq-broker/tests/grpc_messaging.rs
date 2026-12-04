@@ -17,10 +17,11 @@ use mq_broker::grpc::messaging::{
     ForwardMessageToDeadLetterQueueRequest, GetConsumerRunningInfoRequest, GetOffsetRequest,
     GetProxyRuntimeStatsRequest, GetTopicRouteRequest, HeartbeatRequest,
     ListConsumerConnectionRequest, ListMessageRequest, ListSubscriptionRequest, Message,
-    MessageQueue, MessageType, NotifyClientTerminationRequest, Permission, QueryAssignmentRequest,
-    QueryOffsetPolicy, QueryOffsetRequest, QueryRouteRequest, ReceiveMessageRequest,
-    ResetGroupOffsetRequest, Resource, SendMessageRequest, Settings, SystemProperties,
-    TelemetryCommand, TransactionResolution, TransactionSource, UpdateOffsetRequest,
+    MessageQueue, MessageType, NotifyClientTerminationRequest, Permission, PullMessageRequest,
+    QueryAssignmentRequest, QueryOffsetPolicy, QueryOffsetRequest, QueryRouteRequest,
+    ReceiveMessageRequest, ResetGroupOffsetRequest, Resource, SendMessageRequest, Settings,
+    SystemProperties, TelemetryCommand, TransactionResolution, TransactionSource,
+    UpdateOffsetRequest,
 };
 use mq_client::Consumer;
 
@@ -1792,6 +1793,138 @@ fn grpc_offsets_query_and_update() {
         invalid.status.as_ref().unwrap().code,
         Code::BadRequest as i32
     );
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_pull_message_by_offset() {
+    let dir = temp_dir("grpc-pull");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect messaging");
+
+    for seq in 0..3 {
+        let sent = runtime
+            .block_on(client.send_message(SendMessageRequest {
+                messages: vec![Message {
+                    topic: Some(Resource {
+                        resource_namespace: String::new(),
+                        name: "pull-topic".into(),
+                    }),
+                    body: format!("pull-{seq}").into_bytes(),
+                    system_properties: Some(SystemProperties {
+                        message_id: format!("pull-id-{seq}"),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }],
+            }))
+            .expect("send")
+            .into_inner();
+        assert_eq!(
+            sent.entries[0].status.as_ref().unwrap().code,
+            Code::Ok as i32
+        );
+    }
+
+    let request = |offset: i64| PullMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "pull-group".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "pull-topic".into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        offset,
+        batch_size: 8,
+        filter_expression: None,
+        long_polling_timeout: None,
+    };
+
+    let mut stream = runtime
+        .block_on(client.pull_message(request(1)))
+        .expect("pull")
+        .into_inner();
+    let mut bodies = Vec::new();
+    let mut next_offset = None;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        match frame.content {
+            Some(mq_broker::grpc::messaging::pull_message_response::Content::Message(message)) => {
+                bodies.push(message.body)
+            }
+            Some(mq_broker::grpc::messaging::pull_message_response::Content::NextOffset(
+                offset,
+            )) => next_offset = Some(offset),
+            Some(mq_broker::grpc::messaging::pull_message_response::Content::Status(status)) => {
+                panic!("unexpected status: {status:?}")
+            }
+            None => {}
+        }
+    }
+    assert_eq!(bodies, vec![b"pull-1".to_vec(), b"pull-2".to_vec()]);
+    assert_eq!(next_offset, Some(3));
+
+    let mut stream = runtime
+        .block_on(client.pull_message(request(3)))
+        .expect("pull at end")
+        .into_inner();
+    let mut at_end = 0;
+    let mut end_next = None;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        match frame.content {
+            Some(mq_broker::grpc::messaging::pull_message_response::Content::Message(_)) => {
+                at_end += 1
+            }
+            Some(mq_broker::grpc::messaging::pull_message_response::Content::NextOffset(
+                offset,
+            )) => end_next = Some(offset),
+            _ => {}
+        }
+    }
+    assert_eq!(at_end, 0);
+    assert_eq!(end_next, Some(3));
+
+    let mut stream = runtime
+        .block_on(client.pull_message(PullMessageRequest {
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "pull-group".into(),
+            }),
+            message_queue: None,
+            offset: 0,
+            batch_size: 8,
+            filter_expression: None,
+            long_polling_timeout: None,
+        }))
+        .expect("pull without queue")
+        .into_inner();
+    let frame = runtime
+        .block_on(stream.message())
+        .expect("stream")
+        .expect("frame");
+    match frame.content {
+        Some(mq_broker::grpc::messaging::pull_message_response::Content::Status(status)) => {
+            assert_eq!(status.code, Code::BadRequest as i32)
+        }
+        _ => panic!("expected a status frame"),
+    }
 
     let _ = child.kill();
     let _ = child.wait();

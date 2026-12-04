@@ -271,12 +271,25 @@ impl MessagingSvc {
     }
 }
 
+fn status_pull_frame(
+    code: messaging::Code,
+    message: impl Into<String>,
+) -> messaging::PullMessageResponse {
+    messaging::PullMessageResponse {
+        content: Some(messaging::pull_message_response::Content::Status(
+            grpc_status(code, message),
+        )),
+    }
+}
+
 #[tonic::async_trait]
 impl MessagingService for MessagingSvc {
     type ReceiveMessageStream =
         tokio_stream::Iter<std::vec::IntoIter<Result<messaging::ReceiveMessageResponse, Status>>>;
     type TelemetryStream =
         tokio_stream::Iter<std::vec::IntoIter<Result<messaging::TelemetryCommand, Status>>>;
+    type PullMessageStream =
+        tokio_stream::Iter<std::vec::IntoIter<Result<messaging::PullMessageResponse, Status>>>;
 
     async fn send_message(
         &self,
@@ -668,6 +681,45 @@ impl MessagingService for MessagingSvc {
             status: Some(status_ok()),
             offset,
         }))
+    }
+
+    async fn pull_message(
+        &self,
+        request: Request<messaging::PullMessageRequest>,
+    ) -> Result<Response<Self::PullMessageStream>, Status> {
+        let request = request.into_inner();
+        let group = request.group.map(|group| group.name).unwrap_or_default();
+        let Some(queue) = request.message_queue else {
+            let frame = status_pull_frame(messaging::Code::BadRequest, "message_queue is required");
+            return Ok(Response::new(tokio_stream::iter(vec![Ok(frame)])));
+        };
+        let topic = queue.topic.map(|topic| topic.name).unwrap_or_default();
+        if group.is_empty() || topic.is_empty() {
+            let frame =
+                status_pull_frame(messaging::Code::BadRequest, "group and topic are required");
+            return Ok(Response::new(tokio_stream::iter(vec![Ok(frame)])));
+        }
+        let batch = request.batch_size.clamp(1, 32) as usize;
+        let (messages, start, _) = self
+            .store
+            .read(&topic, queue.id, request.offset.max(0), batch)
+            .map_err(|err| Status::internal(err.to_string()))?;
+        // store.read returns the offset it actually started at (which can be
+        // ahead of the requested one after retention); the next pull position
+        // is that start plus the number of delivered messages.
+        let next = start + messages.len() as i64;
+        let mut frames: Vec<Result<messaging::PullMessageResponse, Status>> = Vec::new();
+        for message in messages {
+            frames.push(Ok(messaging::PullMessageResponse {
+                content: Some(messaging::pull_message_response::Content::Message(
+                    message_to_proto(&group, message),
+                )),
+            }));
+        }
+        frames.push(Ok(messaging::PullMessageResponse {
+            content: Some(messaging::pull_message_response::Content::NextOffset(next)),
+        }));
+        Ok(Response::new(tokio_stream::iter(frames)))
     }
 
     async fn query_route(
