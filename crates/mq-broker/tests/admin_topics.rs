@@ -849,3 +849,59 @@ fn topic_stats_table_reports_put_counts() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn topic_stats_table_reports_get_counts() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-topic-get-202-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, seq);
+        send.put_ext("producerGroup", "stats202-get");
+        send.put_ext("topic", "stats202-get-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from_static(b"get-body");
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
+
+    let mut pull = RemotingCommand::request(request_code::PULL_MESSAGE, 10);
+    pull.put_ext("consumerGroup", "stats202-get-group");
+    pull.put_ext("topic", "stats202-get-topic");
+    pull.put_ext("queueId", "0");
+    pull.put_ext("queueOffset", "0");
+    pull.put_ext("maxMsgNums", "10");
+    pull.put_ext("sysFlag", "0");
+    pull.put_ext("commitOffset", "0");
+    pull.put_ext("suspendTimeoutMillis", "0");
+    pull.put_ext("subscription", "*");
+    pull.put_ext("subVersion", "1");
+    pull.put_ext("expressionType", "TAG");
+    let pulled = call(&mut stream, pull);
+    assert_eq!(pulled.code, response_code::SUCCESS, "pull: {pulled:?}");
+
+    let stats = call(&mut stream, RemotingCommand::request(202, 20));
+    assert_eq!(stats.code, response_code::SUCCESS);
+    let body: serde_json::Value = serde_json::from_slice(&stats.body).expect("stats json");
+    let entry = &body["topicStatsTable"]["stats202-get-topic"];
+    assert_eq!(entry["topicGetNums"].as_u64(), Some(2));
+    assert!(entry["topicGetSize"].as_u64().unwrap_or(0) > 0);
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

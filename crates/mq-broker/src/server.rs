@@ -147,6 +147,11 @@ fn pending_client_requests(
     PENDING_CLIENT_REQUESTS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
+static GET_NUMS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u64>>> =
+    std::sync::OnceLock::new();
+static GET_BYTES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u64>>> =
+    std::sync::OnceLock::new();
+
 static PRODUCED: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u64>>> =
     std::sync::OnceLock::new();
 static CONSUMED: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), u64>>> =
@@ -246,6 +251,33 @@ fn record_consume_latency(group: &str, topic: &str, ms: u64) {
     {
         queue.pop_front();
     }
+}
+
+fn record_topic_get(topic: &str, count: usize, bytes: u64) {
+    let nums = GET_NUMS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    *nums.lock().unwrap().entry(topic.to_string()).or_insert(0) += count as u64;
+    let sizes = GET_BYTES.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    *sizes.lock().unwrap().entry(topic.to_string()).or_insert(0) += bytes;
+}
+
+fn topic_get_nums(topic: &str) -> u64 {
+    GET_NUMS
+        .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap()
+        .get(topic)
+        .copied()
+        .unwrap_or(0)
+}
+
+fn topic_get_bytes(topic: &str) -> u64 {
+    GET_BYTES
+        .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap()
+        .get(topic)
+        .copied()
+        .unwrap_or(0)
 }
 
 fn record_consumed(group: &str, topic: &str, count: usize) {
@@ -1500,6 +1532,11 @@ async fn handle_command(
                     .store
                     .read(&req.topic, req.queue_id, req.queue_offset, max)?;
             record_consumed(&req.consumer_group, &req.topic, raw.len());
+            record_topic_get(
+                &req.topic,
+                raw.len(),
+                raw.iter().map(|message| message.body.len() as u64).sum(),
+            );
             record_consume_latency(
                 &req.consumer_group,
                 &req.topic,
@@ -2453,13 +2490,15 @@ async fn handle_command(
             // 4.9.8 TopicStatsTable: per-topic put/get counters and sizes.
             let mut stats = serde_json::Map::new();
             for (topic, count, bytes) in config.store.topic_stats() {
+                let get_nums = topic_get_nums(&topic);
+                let get_bytes = topic_get_bytes(&topic);
                 stats.insert(
                     topic,
                     serde_json::json!({
                         "topicPutNums": count,
                         "topicPutSize": bytes,
-                        "topicGetNums": 0,
-                        "topicGetSize": 0,
+                        "topicGetNums": get_nums,
+                        "topicGetSize": get_bytes,
                     }),
                 );
             }
