@@ -86,7 +86,7 @@
 | G1 | NameServer 动态注册与路由 | ✅（版本通知留 M2.4） |
 | G2 | CommitLog 文件格式 | 🟡 R650 提供 4.9.8 → mq-rust 导入（单向、offset 重排）；反向互读/目录遍历仍缺 |
 | G3 | 刷盘语义 | ✅（组提交留 M7） |
-| G4 | checkpoint/abort | ❌ 未实现 |
+| G4 | checkpoint/abort | 🟡 R664：abort 标记 + checkpoint 元数据；快速启动回放待做 |
 | G5 | 4.9.8 请求码补全 | ✅ |
 | G6 | 消费位点/读扩散 | ✅ |
 | G7 | Raft/TC fsync | ✅（掉电验证留 M7） |
