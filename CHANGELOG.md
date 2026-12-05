@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 验收 quick 纳入 admin_smoke（R727）：gate/sdk4/sdk5/sdk_lazy/admin_smoke 全 PASS。
 - 官方 MQAdmin 冒烟：`tools/admin-smoke-4x` 验证 26/28/25 实机通过，并接入 `acceptance.sh`。
 - 终审刷新（R725）：docs/36 与发行说明更新到 293 项并纳入 Broker KV。
 - Broker KV：100/101/102/219 真实内存 KV（namespace 隔离，PUT/DELETE 需 admin）。
