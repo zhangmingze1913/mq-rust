@@ -167,6 +167,67 @@ fn record_produced(topic: &str) {
     *map.lock().unwrap().entry(topic.to_string()).or_insert(0) += 1;
 }
 
+static PRODUCE_MS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u64>>> =
+    std::sync::OnceLock::new();
+static CONSUME_MS: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), u64>>> =
+    std::sync::OnceLock::new();
+
+fn record_produce_latency(topic: &str, ms: u64) {
+    let map = PRODUCE_MS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    *map.lock().unwrap().entry(topic.to_string()).or_insert(0) += ms;
+}
+
+fn record_consume_latency(group: &str, topic: &str, ms: u64) {
+    let map = CONSUME_MS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    *map.lock()
+        .unwrap()
+        .entry((group.to_string(), topic.to_string()))
+        .or_insert(0) += ms;
+}
+
+fn avg_produce_ms(topics: &[String]) -> f64 {
+    let counts = PRODUCED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let counts = counts.lock().unwrap();
+    let times = PRODUCE_MS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let times = times.lock().unwrap();
+    let (total_ms, total) = topics.iter().fold((0u64, 0u64), |acc, topic| {
+        (
+            acc.0 + times.get(topic).copied().unwrap_or(0),
+            acc.1 + counts.get(topic).copied().unwrap_or(0),
+        )
+    });
+    if total == 0 {
+        0.0
+    } else {
+        total_ms as f64 / total as f64
+    }
+}
+
+fn avg_consume_ms(topic: &str) -> f64 {
+    let counts = CONSUMED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let counts = counts.lock().unwrap();
+    let times = CONSUME_MS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let times = times.lock().unwrap();
+    let (total_ms, total) = counts.iter().filter(|((_, known), _)| known == topic).fold(
+        (0u64, 0u64),
+        |acc, ((group, _), count)| {
+            (
+                acc.0
+                    + times
+                        .get(&(group.clone(), topic.to_string()))
+                        .copied()
+                        .unwrap_or(0),
+                acc.1 + *count,
+            )
+        },
+    );
+    if total == 0 {
+        0.0
+    } else {
+        total_ms as f64 / total as f64
+    }
+}
+
 fn record_consumed(group: &str, topic: &str, count: usize) {
     let map = CONSUMED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
     *map.lock()
@@ -1103,6 +1164,7 @@ async fn handle_command(
                     // its beans are indexed here instead of one generic event.
                 }
                 record_produced(&saved.topic);
+                record_produce_latency(&saved.topic, append_elapsed_ms);
                 config.trace.record(
                     "send",
                     &saved.topic,
@@ -1430,11 +1492,17 @@ async fn handle_command(
                     0,
                 )));
             }
+            let pull_started = std::time::Instant::now();
             let (mut raw, mut next, mut max_offset) =
                 config
                     .store
                     .read(&req.topic, req.queue_id, req.queue_offset, max)?;
             record_consumed(&req.consumer_group, &req.topic, raw.len());
+            record_consume_latency(
+                &req.consumer_group,
+                &req.topic,
+                pull_started.elapsed().as_millis() as u64,
+            );
             // Push consumers ask the broker to suspend when there is no data.
             // R2 caps the hold at 1s so a slow/closed client does not pin a task
             // forever; the production long-polling service uses a proper
@@ -1806,10 +1874,20 @@ async fn handle_command(
                 } else {
                     consumed_count(&[], stats_key.as_str()) as f64 / uptime
                 };
+                let avgpt = if stats_name == "SEND_NUMS" {
+                    let topics = if stats_key.is_empty() {
+                        config.store.topic_names()
+                    } else {
+                        vec![stats_key.clone()]
+                    };
+                    avg_produce_ms(&topics)
+                } else {
+                    avg_consume_ms(stats_key.as_str())
+                };
                 let item = serde_json::json!({
                     "sum": sum,
                     "tps": tps,
-                    "avgpt": 0.0,
+                    "avgpt": avgpt,
                 });
                 let body = serde_json::json!({
                     "statsMinute": item.clone(),

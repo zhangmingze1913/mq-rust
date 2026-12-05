@@ -695,6 +695,10 @@ fn stats_report_real_tps_after_send_and_pull() {
     let body: serde_json::Value = serde_json::from_slice(&response.body).expect("stats json");
     let tps = body["statsMinute"]["tps"].as_f64().unwrap_or(0.0);
     assert!(tps > 0.0, "send tps must be real: {body}");
+    assert!(
+        body["statsMinute"]["avgpt"].is_number(),
+        "avgpt is sampled: {body}"
+    );
 
     let mut pull = RemotingCommand::request(request_code::PULL_MESSAGE, 20);
     pull.put_ext("consumerGroup", "stats-group");
