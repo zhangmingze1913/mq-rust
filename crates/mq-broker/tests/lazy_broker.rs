@@ -168,12 +168,12 @@ fn lazy_broker_serves_messages_and_guards_timestamp_search() {
     search.put_ext("queueId", "0");
     search.put_ext("timestamp", "0");
     let searched = call(&mut stream, search);
-    assert_eq!(searched.code, response_code::SYSTEM_ERROR);
-    assert!(searched
-        .remark
-        .as_deref()
-        .unwrap_or_default()
-        .contains("lazy startup"));
+    assert_eq!(
+        searched.code,
+        response_code::SUCCESS,
+        "search: {searched:?}"
+    );
+    assert_eq!(searched.ext("offset"), Some("0"), "earliest offset");
 
     // VIEW_MESSAGE_BY_ID is physical-offset based; lazy mode resolves it by
     // scanning the CQ entries for the matching commitlog offset.

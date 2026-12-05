@@ -539,6 +539,9 @@ pub fn schedule_level_for_delay_ms(delay_ms: i64) -> i32 {
     18
 }
 
+/// (topic, queue) -> positions with their store timestamps (lazy startup).
+type TimeIndex = HashMap<(String, i32), Vec<(i64, i64)>>;
+
 pub struct BrokerStore {
     topics: RwLock<HashMap<String, Arc<RwLock<TopicState>>>>,
     offsets: RwLock<HashMap<OffsetKey, i64>>,
@@ -565,6 +568,7 @@ pub struct BrokerStore {
     dedup: Vec<Mutex<DedupMap>>,
     retry_counts: RwLock<HashMap<String, i32>>,
     msg_index: parking_lot::RwLock<HashMap<String, (String, i32, i64)>>,
+    time_index: parking_lot::RwLock<TimeIndex>,
     index_log: Option<Arc<Mutex<CommitLog>>>,
     index_log_tx: Option<SyncSender<Vec<Vec<u8>>>>,
     index_log_enabled: bool,
@@ -634,6 +638,7 @@ impl BrokerStore {
             dedup: (0..16).map(|_| Mutex::new(HashMap::new())).collect(),
             retry_counts: RwLock::new(HashMap::new()),
             msg_index: parking_lot::RwLock::new(HashMap::new()),
+            time_index: parking_lot::RwLock::new(HashMap::new()),
             index_log: None,
             index_log_tx: None,
             index_log_enabled: true,
@@ -923,6 +928,7 @@ impl BrokerStore {
             dedup: (0..16).map(|_| Mutex::new(HashMap::new())).collect(),
             retry_counts: RwLock::new(HashMap::new()),
             msg_index: parking_lot::RwLock::new(HashMap::new()),
+            time_index: parking_lot::RwLock::new(HashMap::new()),
             index_log: Some(Arc::new(Mutex::new(index_log))),
             index_log_tx: None,
             index_log_enabled,
@@ -2347,7 +2353,7 @@ impl BrokerStore {
         // Decode the commitlog once to map physical offset -> msg id, then walk
         // the CQ to turn each entry's physical offset into a queue offset. CQ
         // entries are the source of truth after retention trimming.
-        let mut by_physical: std::collections::HashMap<u64, String> =
+        let mut by_physical: std::collections::HashMap<u64, (String, i64)> =
             std::collections::HashMap::new();
         for shard_id in 0..self.logs.len() {
             let path = self.root.join(format!("commitlog-{shard_id}"));
@@ -2359,7 +2365,10 @@ impl BrokerStore {
             };
             for payload in payloads {
                 if let Ok((msg, _)) = StoredMessage::decode(&payload) {
-                    by_physical.insert(msg.physical_offset as u64, msg.msg_id.clone());
+                    by_physical.insert(
+                        msg.physical_offset as u64,
+                        (msg.msg_id.clone(), msg.store_timestamp),
+                    );
                 }
             }
         }
@@ -2392,11 +2401,16 @@ impl BrokerStore {
                         break;
                     }
                     for entry in &entries {
-                        if let Some(msg_id) =
+                        if let Some((msg_id, timestamp)) =
                             by_physical.get(&(entry.commitlog_offset.max(0) as u64))
                         {
                             let position = queue.base_offset + read as i64;
                             index.insert(msg_id.clone(), (name.clone(), queue_id as i32, position));
+                            self.time_index
+                                .write()
+                                .entry((name.clone(), queue_id as i32))
+                                .or_default()
+                                .push((position, *timestamp));
                         }
                         read += 1;
                     }
@@ -3609,6 +3623,7 @@ impl BrokerStore {
         if timestamp_ms < 0 {
             return self.max_offset(topic, queue_id);
         }
+        let topic_key = topic.to_string();
         let topic_lock = self.topics.read().unwrap().get(topic).cloned();
         let Some(topic_lock) = topic_lock else {
             return 0;
@@ -3618,6 +3633,18 @@ impl BrokerStore {
             return 0;
         };
         let queue = queue_lock.read().unwrap();
+        if self.lazy {
+            self.ensure_lazy_id_index();
+            let max = queue.base_offset + queue.len;
+            if let Some(entries) = self.time_index.read().get(&(topic_key, queue_id)) {
+                for (position, stored_at) in entries {
+                    if *stored_at >= timestamp_ms {
+                        return *position;
+                    }
+                }
+            }
+            return max;
+        }
         let Some(first) = queue.messages.first() else {
             return queue.base_offset;
         };
