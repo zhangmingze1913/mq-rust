@@ -2525,6 +2525,33 @@ async fn handle_command(
                 window_count as f64 / STATS_WINDOW.as_secs_f64(),
                 window_count as f64 / STATS_WINDOW.as_secs_f64()
             );
+            let total_get: u64 = {
+                let nums = GET_NUMS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+                let guard = nums.lock().unwrap();
+                guard.values().copied().sum()
+            };
+            let consumed_window: u64 = {
+                let root = CONSUMED_WINDOW.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+                let mut map = root.lock().unwrap();
+                let now = std::time::Instant::now();
+                let mut count = 0u64;
+                for queue in map.values_mut() {
+                    while queue
+                        .front()
+                        .is_some_and(|(at, _)| now.duration_since(*at) > STATS_WINDOW)
+                    {
+                        queue.pop_front();
+                    }
+                    count += queue.len() as u64;
+                }
+                count
+            };
+            let get_tps = format!(
+                "{:.2} {:.2} {:.2}",
+                consumed_window as f64 / STATS_WINDOW.as_secs_f64(),
+                consumed_window as f64 / STATS_WINDOW.as_secs_f64(),
+                consumed_window as f64 / STATS_WINDOW.as_secs_f64()
+            );
             let body = serde_json::json!({
                 "table": {
                     "msgPutTotalYesterdayMorning": "0",
@@ -2532,9 +2559,9 @@ async fn handle_command(
                     "msgPutTotalTodayNow": total_put.to_string(),
                     "msgGetTotalYesterdayMorning": "0",
                     "msgGetTotalTodayMorning": "0",
-                    "msgGetTotalTodayNow": "0",
+                    "msgGetTotalTodayNow": total_get.to_string(),
                     "putTps": tps,
-                    "getTransferedTps": "0.00 0.00 0.00",
+                    "getTransferedTps": get_tps,
                     "sendThreadPoolQueueSize": "0",
                     "pullThreadPoolQueueSize": "0",
                     "sendThreadPoolQueueHeadWaitTimeMills": "0",

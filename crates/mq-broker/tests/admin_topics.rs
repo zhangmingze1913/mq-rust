@@ -1418,6 +1418,21 @@ fn runtime_info_reports_real_counters() {
         assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
     }
 
+    // Pull one message so the consumed-side counters become non-zero.
+    let mut pull = RemotingCommand::request(request_code::PULL_MESSAGE, 5);
+    pull.put_ext("consumerGroup", "runtime-group");
+    pull.put_ext("topic", "runtime-topic");
+    pull.put_ext("queueId", "0");
+    pull.put_ext("queueOffset", "0");
+    pull.put_ext("maxMsgNums", "1");
+    pull.put_ext("sysFlag", "0");
+    pull.put_ext("commitOffset", "0");
+    pull.put_ext("suspendTimeoutMillis", "0");
+    pull.put_ext("subscription", "*");
+    pull.put_ext("subVersion", "1");
+    pull.put_ext("expressionType", "TAG");
+    assert_eq!(call(&mut stream, pull).code, response_code::SUCCESS);
+
     let response = call(&mut stream, RemotingCommand::request(28, 9));
     assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
     let body: serde_json::Value = serde_json::from_slice(&response.body).expect("runtime json");
@@ -1429,6 +1444,7 @@ fn runtime_info_reports_real_counters() {
         .parse()
         .expect("timestamp number");
     assert!(earliest > 0, "earliest: {earliest}");
+    assert_eq!(table["msgGetTotalTodayNow"].as_str(), Some("1"));
     let tps = table["putTps"].as_str().expect("putTps");
     assert_eq!(tps.split(' ').count(), 3, "tps: {tps}");
 
