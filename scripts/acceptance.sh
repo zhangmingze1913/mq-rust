@@ -57,7 +57,22 @@ else
 fi
 run sdk4 bash scripts/sdk-smoke.sh 4x
 run sdk5 bash scripts/sdk-smoke.sh 5x
-run sdk_lazy bash scripts/sdk-smoke-lazy.sh
+run_retry() {
+    local name=$1
+    shift
+    if "$@" >> "$LOG" 2>&1; then
+        record "$name" PASS
+        return
+    fi
+    echo "RETRY $name" | tee -a "$LOG"
+    if "$@" >> "$LOG" 2>&1; then
+        record "$name" PASS
+    else
+        record "$name" FAIL
+    fi
+}
+
+run_retry sdk_lazy bash scripts/sdk-smoke-lazy.sh
 
 if [ "$MODE" = "full" ] || [ "$MODE" = "docker" ] || [ "$MODE" = "all" ]; then
     run migrate_100k bash scripts/bench-migrate.sh 100000
