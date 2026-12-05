@@ -51,6 +51,15 @@
 | 15 | ChangeLogLevel | `change_log_level` L2342 | 🟡 仅调整请求级日志过滤 | `grpc_admin_change_log_level` |
 | 16 | ResetGroupOffset | `reset_group_offset` L1956 | ✅ 位点重置 | `grpc_admin_*` |
 
+### 2.1 4.9.8 管理请求码（Remoting）
+
+| 码 | 名称 | 状态 |
+|---|---|---|
+| 21 | GET_ALL_TOPIC_CONFIG（`topicConfigTable`） | ✅ R648 |
+| 22 | GET_TOPIC_CONFIG_LIST（按 `topicList` 过滤） | ✅ R648 |
+| 23 | GET_TOPIC_NAME_LIST | ✅ R648 |
+| 224 | GET_TOPICS_BY_CLUSTER | ✅ R648 |
+
 ## 3. 官方 SDK 冒烟覆盖（`tools/sdk-smoke`）
 
 | 客户端 | 覆盖 | 结果 |
@@ -81,7 +90,7 @@
 | G13 | `SCHEDULE_TOPIC_XXXX` | ❌ 延时不落该 topic |
 | G14 | Trace `TraceBean/TraceContext` | ❌ 结构不同 |
 | G15 | `plain_acl.yml` | ❌ 自研 JSON ACL |
-| G16 | 管理请求码 10+ | ❌ 未补 |
+| G16 | 管理请求码 10+ | 🟡 21/22/23/224 已补（R648）；303/307/315/317/321/328/329 待补 |
 | G17 | mq-client | 🟢 4.9.8 SDK 互操作已验证 |
 | G18 | 5.x gRPC + SDK | ✅ 17/17 + 16/16 + 认证/授权/热加载 + 4 个 SDK 客户端 |
 | G19 | 部署清单接线 | 🟡 部分（leadership/readiness） |
@@ -92,7 +101,7 @@
 | 优先级 | 事项 | 关联 |
 |---|---|---|
 | P1 | 4.9.8 同格式迁移工具（记录级转换 + 工具互读） | G2 |
-| P1 | 管理请求码 10+（22/23/33/224/303/307/315/317/321/328/329） | G16 |
+| P1 | 管理请求码剩余（303/307/315/317/321/328/329） | G16 |
 | P2 | 延时消息走 `SCHEDULE_TOPIC_XXXX` | G13 |
 | P2 | `plain_acl.yml` 兼容 + 管理面逐命令授权 | G15 |
 | P2 | 主从分叉尾部截断 | G10 |
