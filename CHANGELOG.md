@@ -82,6 +82,7 @@
 - FIFO 与 DLQ：`MQ_GRPC_FIFO_GROUPS` 指定消费组返回 `fifo=true`/批量 1；消息组经 `MESSAGE_GROUP` 属性透传；官方 FIFO PushConsumer 失败后调用 `ForwardMessageToDeadLetterQueue`，可从 `%DLQ%` 读回。
 - FIFO 配置化：新增 `--fifo-groups` 与配置文件 `fifoGroups`（CLI > 配置 > 环境变量），SDK 冒烟改用 CLI 验证。
 - FIFO 队头串行：FIFO 消费组遇到不可见队头时不再跳过、直接返回空批次，保证按 offset 顺序消费。
+- Raft 分叉截断：`truncate_after` + 同 index 覆盖 + 重启持久性的存储层测试（openraft 冲突路径）。
 - 就绪探针：`/ready` 现在反映 Raft 领导权（follower 返回 503），部署清单原有 probes 可直接使用。
 - 管理码 328：`GET_ALL_PRODUCER_INFO` 返回 `ProducerTableInfo`（group → clientId/remoteIP/lastUpdateTimestamp）。
 - 管理命令 ACL：17/215/200/207 等管理命令要求 `admin: true` 账号，非 admin 返回 `NO_PERMISSION`（admin permission required）。
@@ -103,7 +104,7 @@
 
 ### 质量
 
-- Rust 252 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 253 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25

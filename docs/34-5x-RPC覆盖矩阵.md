@@ -89,7 +89,7 @@
 | G7 | Raft/TC fsync | ✅（掉电验证留 M7） |
 | G8 | 快照追赶 | ✅ |
 | G9 | 批量写 physical_offset | ✅（已修） |
-| G10 | 主从 quorum | 🟡 分叉尾部截断未做 |
+| G10 | 主从 quorum | 🟡 存储层分叉截断已验证（R659）；多节点真实分叉未验证 |
 | G11 | 批量锁 | ✅ |
 | G12 | 重试退避 | ✅ |
 | G13 | `SCHEDULE_TOPIC_XXXX` | 🟢 R652 镜像写入 + R653 启动恢复 + R654 取消墓碑；retention 联动待做 |
