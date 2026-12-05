@@ -1323,3 +1323,39 @@ fn reset_offset_parameter_validation() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn check_client_config_and_query_bounds() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-check46-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    // 46 CHECK_CLIENT_CONFIG answers "true" (client config is current).
+    let response = call(&mut stream, RemotingCommand::request(46, 1));
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    assert_eq!(response.body.as_ref(), b"true");
+
+    // 321 QUERY_CONSUME_QUEUE rejects an out-of-range queue id.
+    let mut query = RemotingCommand::request(321, 2);
+    query.put_ext("topic", "query-topic");
+    query.put_ext("queueId", "-1");
+    query.put_ext("index", "0");
+    query.put_ext("count", "10");
+    let response = call(&mut stream, query);
+    assert_eq!(response.code, response_code::SYSTEM_ERROR, "{response:?}");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

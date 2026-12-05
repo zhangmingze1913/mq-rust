@@ -2666,8 +2666,10 @@ async fn handle_command(
             )))
         }
         request_code::CHECK_CLIENT_CONFIG => {
+            // 4.9.8 expects the string "true" when the client config is current.
             let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
             resp.version = 409;
+            resp.body = bytes::Bytes::from_static(b"true");
             Ok(Some(resp))
         }
         request_code::GET_CONSUME_STATS => {
