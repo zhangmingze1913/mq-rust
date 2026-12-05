@@ -3107,6 +3107,16 @@ impl BrokerStore {
             .copied()
     }
 
+    /// Groups that have at least one committed offset (even without a
+    /// registered subscription group yet).
+    pub fn offset_groups(&self) -> Vec<String> {
+        let offsets = self.offsets.read().unwrap();
+        let mut groups: Vec<String> = offsets.keys().map(|key| key.group.clone()).collect();
+        groups.sort();
+        groups.dedup();
+        groups
+    }
+
     pub fn consumer_offsets(&self, group: &str) -> Vec<(String, i32, i64)> {
         self.offsets
             .read()

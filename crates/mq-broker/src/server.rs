@@ -1730,6 +1730,74 @@ async fn handle_command(
                 ))
             }
         }
+        request_code::GET_BROKER_CONSUME_STATS => {
+            // 4.9.8 ConsumeStatsList: one map per group, each holding that
+            // group's ConsumeStats (one per topic) with a MessageQueue-keyed
+            // offset table. Jackson writes POJO map keys through toString(),
+            // so keys mirror MessageQueue.toString().
+            let mut stats_list = Vec::new();
+            let mut total_diff = 0i64;
+            let mut groups = config.store.subscription_groups();
+            groups.extend(config.store.offset_groups());
+            groups.sort();
+            groups.dedup();
+            for group in groups {
+                let mut by_topic: std::collections::BTreeMap<
+                    String,
+                    serde_json::Map<String, serde_json::Value>,
+                > = std::collections::BTreeMap::new();
+                for (topic, queue_id, consumer_offset) in config.store.consumer_offsets(&group) {
+                    let broker_offset = config.store.max_offset(&topic, queue_id);
+                    total_diff += (broker_offset - consumer_offset).max(0);
+                    let last_timestamp = if consumer_offset > 0 {
+                        config
+                            .store
+                            .read(&topic, queue_id, consumer_offset - 1, 1)
+                            .ok()
+                            .and_then(|(messages, _, _)| {
+                                messages.first().map(|message| message.store_timestamp)
+                            })
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    let key = format!(
+                        "MessageQueue [topic={topic}, brokerName={}, queueId={queue_id}]",
+                        config.broker_name
+                    );
+                    by_topic.entry(topic).or_default().insert(
+                        key,
+                        serde_json::json!({
+                            "brokerOffset": broker_offset,
+                            "consumerOffset": consumer_offset,
+                            "lastTimestamp": last_timestamp,
+                        }),
+                    );
+                }
+                let consume_stats: Vec<serde_json::Value> = by_topic
+                    .into_iter()
+                    .map(|(topic, offset_table)| {
+                        serde_json::json!({
+                            "offsetTable": offset_table,
+                            "consumeTps": 0.0,
+                            "topic": topic,
+                        })
+                    })
+                    .collect();
+                let mut group_map = serde_json::Map::new();
+                group_map.insert(group.clone(), serde_json::Value::Array(consume_stats));
+                stats_list.push(serde_json::Value::Object(group_map));
+            }
+            let body = serde_json::json!({
+                "brokerAddr": format!("{}:{}", config.listen.ip(), config.store_port),
+                "consumeStatsList": stats_list,
+                "totalDiff": total_diff,
+            });
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_body(bytes::Bytes::from(body.to_string())),
+            ))
+        }
         request_code::DELETE_EXPIRED_COMMITLOG => {
             // Retention already drops messages/queues; deleting segments that
             // are fully below every queue's earliest retained message is the

@@ -461,3 +461,75 @@ fn delete_expired_commitlog_keeps_live_data() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn broker_consume_stats_reports_group_offsets() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-admin-consume-stats-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, 10 + seq);
+        send.put_ext("producerGroup", "consume-stats-producer");
+        send.put_ext("topic", "consume-stats-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from(format!("stats-{seq}"));
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
+
+    let mut commit = RemotingCommand::request(request_code::UPDATE_CONSUMER_OFFSET, 20);
+    commit.put_ext("consumerGroup", "consume-stats-group");
+    commit.put_ext("topic", "consume-stats-topic");
+    commit.put_ext("queueId", "0");
+    commit.put_ext("commitOffset", "1");
+    assert_eq!(call(&mut stream, commit).code, response_code::SUCCESS);
+
+    let mut stats = RemotingCommand::request(request_code::GET_BROKER_CONSUME_STATS, 21);
+    stats.put_ext("isOrder", "false");
+    let response = call(&mut stream, stats);
+    assert_eq!(response.code, response_code::SUCCESS);
+    let json = body_json(&response);
+    assert_eq!(json.get("totalDiff").and_then(|v| v.as_i64()), Some(1));
+    let groups = json
+        .get("consumeStatsList")
+        .and_then(|value| value.as_array())
+        .expect("consumeStatsList");
+    let entry = groups
+        .iter()
+        .find_map(|map| map.get("consume-stats-group"))
+        .and_then(|value| value.as_array())
+        .expect("group entry");
+    assert_eq!(entry.len(), 1, "one ConsumeStats per topic");
+    let offset_table = entry[0]
+        .get("offsetTable")
+        .and_then(|value| value.as_object())
+        .expect("offsetTable");
+    let (key, wrapper) = offset_table.iter().next().expect("queue entry");
+    assert!(key.contains("consume-stats-topic"), "key: {key}");
+    assert_eq!(
+        wrapper.get("brokerOffset").and_then(|v| v.as_i64()),
+        Some(2)
+    );
+    assert_eq!(
+        wrapper.get("consumerOffset").and_then(|v| v.as_i64()),
+        Some(1)
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

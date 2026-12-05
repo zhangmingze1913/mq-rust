@@ -378,6 +378,7 @@ pub mod request_code {
     pub const VIEW_BROKER_STATS_DATA: i32 = 315;
     pub const GET_ALL_PRODUCER_INFO: i32 = 328;
     pub const DELETE_EXPIRED_COMMITLOG: i32 = 329;
+    pub const GET_BROKER_CONSUME_STATS: i32 = 317;
     pub const REGISTER_BROKER: i32 = 103;
     pub const UNREGISTER_BROKER: i32 = 104;
 }
