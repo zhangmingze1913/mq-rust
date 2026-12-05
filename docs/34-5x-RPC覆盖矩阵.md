@@ -61,6 +61,8 @@
 | 224 | GET_TOPICS_BY_CLUSTER | ✅ R648 |
 | 303 | QUERY_CONSUME_TIME_SPAN | ✅ R649 |
 | 321 | QUERY_CONSUME_QUEUE | ✅ R649 |
+| 38 | GET_CONSUMER_LIST_BY_GROUP | ✅ 既有（R651 回归） |
+| 315 | VIEW_BROKER_STATS_DATA（SEND_NUMS/CONSUME_NUMS） | ✅ R651 |
 
 ## 3. 官方 SDK 冒烟覆盖（`tools/sdk-smoke`）
 
@@ -92,7 +94,7 @@
 | G13 | `SCHEDULE_TOPIC_XXXX` | ❌ 延时不落该 topic |
 | G14 | Trace `TraceBean/TraceContext` | ❌ 结构不同 |
 | G15 | `plain_acl.yml` | ❌ 自研 JSON ACL |
-| G16 | 管理请求码 10+ | 🟡 21/22/23/224（R648）、303/321（R649）已补；307/315/317/328/329 待补 |
+| G16 | 管理请求码 10+ | 🟡 21/22/23/224（R648）、303/321（R649）、315（R651）已补；307/317/328/329 待补 |
 | G17 | mq-client | 🟢 4.9.8 SDK 互操作已验证 |
 | G18 | 5.x gRPC + SDK | ✅ 17/17 + 16/16 + 认证/授权/热加载 + 4 个 SDK 客户端 |
 | G19 | 部署清单接线 | 🟡 部分（leadership/readiness） |
@@ -103,7 +105,7 @@
 | 优先级 | 事项 | 关联 |
 |---|---|---|
 | P1 | 4.9.8 迁移反向互读 / 目录遍历（导入已完成） | G2 |
-| P1 | 管理请求码剩余（307/315/317/328/329） | G16 |
+| P1 | 管理请求码剩余（307/317/328/329） | G16 |
 | P2 | 延时消息走 `SCHEDULE_TOPIC_XXXX` | G13 |
 | P2 | `plain_acl.yml` 兼容 + 管理面逐命令授权 | G15 |
 | P2 | 主从分叉尾部截断 | G10 |
