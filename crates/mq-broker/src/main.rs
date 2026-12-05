@@ -33,6 +33,9 @@ struct Args {
     /// SubscriptionGroupConfig.whichBrokerWhenConsumeSlowly.
     #[arg(long)]
     which_broker_when_consume_slowly: Option<i64>,
+    /// Comma-separated consumer groups treated as FIFO (5.x Subscription.fifo).
+    #[arg(long)]
+    fifo_groups: Option<String>,
     /// RocketMQ-style properties file (brokerRole, slaveReadEnable,
     /// whichBrokerWhenConsumeSlowly, flushDiskType).
     #[arg(long)]
@@ -195,6 +198,7 @@ struct BrokerProperties {
     broker_role: Option<String>,
     slave_read_enable: Option<bool>,
     which_broker_when_consume_slowly: Option<i64>,
+    fifo_groups: Option<String>,
     flush_disk_type: Option<String>,
     listen_port: Option<u16>,
     store_root: Option<String>,
@@ -232,6 +236,7 @@ impl BrokerProperties {
                     properties.slave_read_enable =
                         Some(value.eq_ignore_ascii_case("true") || value == "1");
                 }
+                "fifoGroups" | "fifoConsumerGroups" => properties.fifo_groups = Some(value),
                 "whichBrokerWhenConsumeSlowly" => {
                     properties.which_broker_when_consume_slowly =
                         Some(value.parse().map_err(|_| {
@@ -278,6 +283,9 @@ fn apply_config_file(args: &mut Args) -> Result<(), String> {
     }
     if args.which_broker_when_consume_slowly.is_none() {
         args.which_broker_when_consume_slowly = properties.which_broker_when_consume_slowly;
+    }
+    if args.fifo_groups.is_none() {
+        args.fifo_groups = properties.fifo_groups;
     }
     if args.flush_disk_type.is_none() {
         args.flush_disk_type = properties.flush_disk_type;
@@ -968,6 +976,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     let shutdown_raft = raft.clone();
     let delivery_notify = Arc::new(tokio::sync::Notify::new());
+    let fifo_groups: Arc<Vec<String>> = Arc::new(
+        args.fifo_groups
+            .as_deref()
+            .map(|value| {
+                value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|group| !group.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    );
     let config = BrokerConfig {
         listen,
         store,
@@ -1048,9 +1069,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     None
                 }
             };
-            if let Err(err) =
-                mq_broker::grpc::serve(addr, store, metrics, tls, advertise, auth, delivery_notify)
-                    .await
+            if let Err(err) = mq_broker::grpc::serve(
+                addr,
+                store,
+                metrics,
+                tls,
+                advertise,
+                auth,
+                delivery_notify,
+                fifo_groups,
+            )
+            .await
             {
                 // An explicitly configured listener that cannot bind must not
                 // leave a half-working broker (tests and operators would talk
@@ -1324,6 +1353,26 @@ mod config_tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn fifo_groups_load_from_config_file() {
+        let dir = temp_dir("fifo-groups");
+        let path = write_config(&dir, "broker.properties", "fifoGroups=group-a,group-b\n");
+        let mut args = Args::parse_from(["mq-broker", "--config-file", path.to_str().unwrap()]);
+        apply_config_file(&mut args).unwrap();
+        assert_eq!(args.fifo_groups.as_deref(), Some("group-a,group-b"));
+        // CLI wins over the file.
+        let mut args = Args::parse_from([
+            "mq-broker",
+            "--config-file",
+            path.to_str().unwrap(),
+            "--fifo-groups",
+            "cli-group",
+        ]);
+        apply_config_file(&mut args).unwrap();
+        assert_eq!(args.fifo_groups.as_deref(), Some("cli-group"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

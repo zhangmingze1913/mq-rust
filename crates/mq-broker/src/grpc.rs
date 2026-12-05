@@ -101,6 +101,8 @@ pub struct MessagingSvc {
     auth: Option<Arc<crate::grpc_auth::GrpcAuth>>,
     /// Wakes parked long-poll receives when a message is appended.
     delivery_notify: Arc<tokio::sync::Notify>,
+    /// Consumer groups treated as FIFO (CLI/config; empty falls back to env).
+    fifo_groups: Arc<Vec<String>>,
     /// Delivered-but-unacked attempt counter per (group, topic, queue, offset).
     delivery_attempts: DeliveryAttempts,
 }
@@ -307,7 +309,7 @@ fn status_frame(
 /// Broker-side settings sent back over telemetry, mirroring what a 5.x broker
 /// advertises to clients: a body-size limit for producers and batch/long-poll
 /// hints for consumers.
-fn server_settings(client: &messaging::Settings) -> messaging::Settings {
+fn server_settings(client: &messaging::Settings, fifo_groups: &[String]) -> messaging::Settings {
     let client_type = client.client_type.unwrap_or(0);
     let pub_sub = match client_type {
         x if x == messaging::ClientType::Producer as i32 => {
@@ -338,9 +340,14 @@ fn server_settings(client: &messaging::Settings) -> messaging::Settings {
                 .as_ref()
                 .map(|resource| resource.name.as_str())
                 .unwrap_or_default();
-            let fifo = grpc_fifo_groups()
-                .iter()
-                .any(|candidate| candidate == group_name);
+            // CLI/config wins; an empty list keeps the env fallback for tests.
+            let fifo = if fifo_groups.is_empty() {
+                grpc_fifo_groups()
+                    .iter()
+                    .any(|candidate| candidate == group_name)
+            } else {
+                fifo_groups.iter().any(|candidate| candidate == group_name)
+            };
             Some(messaging::settings::PubSub::Subscription(
                 messaging::Subscription {
                     group,
@@ -1317,6 +1324,7 @@ impl MessagingService for MessagingSvc {
         // SDK treats a closed telemetry stream as a broken session.
         let mut inbound = request.into_inner();
         let (tx, rx) = tokio::sync::mpsc::channel(16);
+        let fifo_groups = Arc::clone(&self.fifo_groups);
         tokio::spawn(async move {
             while let Ok(Some(command)) = inbound.message().await {
                 let reply = match command.command {
@@ -1341,7 +1349,7 @@ impl MessagingService for MessagingSvc {
                             messaging::TelemetryCommand {
                                 status: Some(status_ok()),
                                 command: Some(messaging::telemetry_command::Command::Settings(
-                                    server_settings(&settings),
+                                    server_settings(&settings, &fifo_groups),
                                 )),
                             }
                         }
@@ -2373,6 +2381,7 @@ fn tls_mtime(tls: &GrpcTls) -> std::time::SystemTime {
     latest
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn serve(
     addr: SocketAddr,
     store: Arc<BrokerStore>,
@@ -2381,6 +2390,7 @@ pub async fn serve(
     advertise: Arc<String>,
     auth: Option<Arc<crate::grpc_auth::GrpcAuth>>,
     delivery_notify: Arc<tokio::sync::Notify>,
+    fifo_groups: Arc<Vec<String>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
     tracing::info!(%addr, tls = tls.is_some(), "grpc messaging server listening");
@@ -2402,6 +2412,7 @@ pub async fn serve(
         clients,
         auth: auth.clone(),
         delivery_notify,
+        fifo_groups,
         delivery_attempts: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     };
     let Some(tls) = tls else {

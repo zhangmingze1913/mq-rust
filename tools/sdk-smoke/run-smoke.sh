@@ -25,7 +25,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
 
 cargo build -q -p mq-broker --bin mq-broker
 
-MQ_GRPC_FIFO_GROUPS=dlq-smoke-group RUST_LOG=info,mq_broker=debug,h2=debug "$ROOT/target/debug/mq-broker" \
+RUST_LOG=info,mq_broker=debug,h2=debug "$ROOT/target/debug/mq-broker" \
     --listen "127.0.0.1:${PORT}" \
     --advertise-addr "127.0.0.1:${PORT}" \
     --store-root "$DIR" \
@@ -36,6 +36,7 @@ MQ_GRPC_FIFO_GROUPS=dlq-smoke-group RUST_LOG=info,mq_broker=debug,h2=debug "$ROO
     --grpc-advertise "127.0.0.1:${GRPC_PORT}" \
     --grpc-tls-cert "$CERT_DIR/cert.pem" \
     --grpc-tls-key "$CERT_DIR/key.pem" \
+    --fifo-groups dlq-smoke-group \
     --audit-path "$DIR/audit.log" \
     --inbox-path "$DIR/inbox.log" >"$BROKER_LOG" 2>&1 &
 BROKER_PID=$!
