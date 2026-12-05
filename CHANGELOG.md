@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 终审刷新（R733）：发行说明更新到 297 项并纳入 ACL 热加载/MQAdmin。
 - ACL 热加载验证：运行中重写 plain_acl.yml，新 admin 账号在一个 reload 周期内生效。
 - 220/222 边界测试：缺参拒绝、queueId=-1 重置全部队列。
 - 回归确认（R730）：`acceptance.sh quick` 全绿（295 项 + 三 SDK + MQAdmin）。
