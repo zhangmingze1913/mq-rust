@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 差距复评（R737）：G1–G23 逐项复核，剩余差距聚焦索引迁移/lazy 默认/K8s 多节点/性能承诺。
 - 无 ACL 时 52 返回空账号列表（新增单测）。
 - 回归确认（R735）：`acceptance.sh quick` 全绿（298 项）。
 - 46 CHECK_CLIENT_CONFIG 返回 body `true`；321 越界 queueId 拒绝测试。
