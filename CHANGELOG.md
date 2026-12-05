@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- Docker 3 节点：`scripts/docker-raft-cluster-smoke.sh` 三容器 Raft 集群选主 + 4.9.8 写入 + 三节点复制通过。
 - 迁移基准：`scripts/bench-migrate.sh` 1M 条导出 50.7s、导入 51.9s（19.3k/s），导入后 lazy 启动 19ms。
 - 315 `avgpt`：累计 append/pull 耗时并求平均（毫秒），不再是固定 0。
 - 315/317 真实计数：生产/消费计数与 uptime 计算 `tps`/`consumeTps`（`avgpt` 仍为 0）。
