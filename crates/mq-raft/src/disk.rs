@@ -538,4 +538,64 @@ mod tests {
             _ => panic!("expected append"),
         }
     }
+
+    #[tokio::test]
+    async fn conflicting_tail_is_truncated_and_replaced() {
+        let path = std::env::temp_dir().join(format!(
+            "mq-rust-disk-fork-{}-{}.log",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut store = DiskLogStore::open(&path).await.unwrap();
+        let leader = LeaderIdOf::<TypeConfig>::new(1, 1);
+        for index in 1..=3 {
+            let entry = EntryOf::<TypeConfig>::new_blank(LogIdOf::<TypeConfig>::new(leader, index));
+            RaftLogStorage::append(&mut store, vec![entry], IOFlushed::noop())
+                .await
+                .unwrap();
+        }
+
+        // A follower with a conflicting suffix truncates before appending the
+        // new leader's entries (openraft -> truncate_after).
+        let keep = LogIdOf::<TypeConfig>::new(leader, 2);
+        RaftLogStorage::truncate_after(&mut store, Some(keep))
+            .await
+            .unwrap();
+        let entries = RaftLogReader::try_get_log_entries(&mut store, 0..10)
+            .await
+            .unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.index())
+                .collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+
+        let new_leader = LeaderIdOf::<TypeConfig>::new(2, 1);
+        let replacement =
+            EntryOf::<TypeConfig>::new_blank(LogIdOf::<TypeConfig>::new(new_leader, 2));
+        RaftLogStorage::append(&mut store, vec![replacement], IOFlushed::noop())
+            .await
+            .unwrap();
+        drop(store);
+
+        // The truncation and the replacement must survive a restart.
+        let mut reopened = DiskLogStore::open(&path).await.unwrap();
+        let entries = RaftLogReader::try_get_log_entries(&mut reopened, 0..10)
+            .await
+            .unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[1].index(), 2);
+        assert_eq!(entries[1].log_id.leader_id.term(), 2);
+        assert_eq!(entries[0].log_id.leader_id.term(), 1);
+
+        drop(reopened);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("log.lock"));
+    }
 }
