@@ -2505,6 +2505,15 @@ impl BrokerStore {
     }
 
     pub fn query_by_key(&self, topic: &str, key: &str, max: usize) -> Result<Vec<StoredMessage>> {
+        if self.lazy {
+            return self.lazy_scan_messages(Some(topic), max, |msg| {
+                Self::stored_properties(&msg.properties)
+                    .iter()
+                    .any(|(name, value)| {
+                        name == "KEYS" && value.split([' ', ',']).any(|item| item == key)
+                    })
+            });
+        }
         let Some(index) = &self.index_file else {
             return Ok(Vec::new());
         };
@@ -2532,6 +2541,11 @@ impl BrokerStore {
         to_ms: i64,
         max: usize,
     ) -> Result<Vec<StoredMessage>> {
+        if self.lazy {
+            return self.lazy_scan_messages(None, max, |msg| {
+                msg.store_timestamp >= from_ms && msg.store_timestamp <= to_ms
+            });
+        }
         let Some(index) = &self.index_file else {
             return Ok(Vec::new());
         };
@@ -2545,6 +2559,69 @@ impl BrokerStore {
             .into_iter()
             .filter_map(|hit| self.message_by_physical(hit.phy_offset))
             .collect())
+    }
+
+    fn stored_properties(properties: &str) -> Vec<(String, String)> {
+        properties
+            .split('\u{2}')
+            .filter(|pair| !pair.is_empty())
+            .filter_map(|pair| {
+                pair.split_once('\u{1}')
+                    .map(|(key, value)| (key.to_string(), value.to_string()))
+            })
+            .collect()
+    }
+
+    /// Lazy startup skips the id/time index, so queries scan the CQ entries on
+    /// demand instead of consulting an index that was never built.
+    fn lazy_scan_messages<F>(
+        &self,
+        topic: Option<&str>,
+        max: usize,
+        mut keep: F,
+    ) -> Result<Vec<StoredMessage>>
+    where
+        F: FnMut(&StoredMessage) -> bool,
+    {
+        let names = match topic {
+            Some(name) => vec![name.to_string()],
+            None => self.topic_names(),
+        };
+        let mut out = Vec::new();
+        for name in names {
+            let queues = self
+                .topics
+                .read()
+                .unwrap()
+                .get(&name)
+                .cloned()
+                .map(|topic| topic.read().unwrap().queues.len() as i32)
+                .unwrap_or(0);
+            for queue in 0..queues {
+                let end = self.max_offset(&name, queue);
+                let mut offset = 0i64;
+                while offset < end && out.len() < max {
+                    let (messages, next, _) = self.read(&name, queue, offset, 64)?;
+                    if messages.is_empty() {
+                        break;
+                    }
+                    for message in messages {
+                        if keep(&message) {
+                            out.push(message);
+                            if out.len() >= max {
+                                return Ok(out);
+                            }
+                        }
+                    }
+                    if next <= offset {
+                        offset += 64;
+                    } else {
+                        offset = next;
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 
     fn message_by_physical(&self, physical_offset: i64) -> Option<StoredMessage> {

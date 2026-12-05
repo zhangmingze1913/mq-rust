@@ -351,3 +351,31 @@ fn lazy_open_keeps_committed_offsets() {
         "committed offsets must survive a lazy open"
     );
 }
+
+#[test]
+fn lazy_index_queries_scan_on_demand() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-lazy-scan-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    {
+        let store = BrokerStore::open(&dir, 1).expect("open store");
+        for seq in 0..3 {
+            store.append(message(seq)).expect("append");
+        }
+    }
+    let store = BrokerStore::open_lazy(&dir, 1, 4).expect("lazy open");
+    let by_time = store.query_by_time(0, i64::MAX, 10).expect("query by time");
+    assert_eq!(by_time.len(), 3, "messages: {by_time:?}");
+
+    let missing = store
+        .query_by_key("lazy-topic", "no-such-key", 10)
+        .expect("query by key");
+    assert!(missing.is_empty(), "unexpected: {missing:?}");
+}
