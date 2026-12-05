@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- lazy 启动达标：index log 在 lazy 下不再 recover 扫描；1M 消息冷启动 **22ms**（回放 36.3s），达成 G4 <2s。
 - lazy 启动优化：CQ 长度改用文件大小、跳过 index log 扫描与 indexfile 预分配；1M lazy 冷启动 3.5s（热 2.0s，-90% vs 回放）。
 - lazy 启动原型：`BrokerStore::open_lazy` 跳过 commitlog 扫描，按 CQ 恢复队列长度、消息按需读取；1M 冷启动 24.8s→14.3s。
 - 启动优化：恢复路径 `append_restored` 跳过逐条 CQ open+flush；1M 回放 42.5s→30.3s（-29%），快照 51.9s→42.0s。
