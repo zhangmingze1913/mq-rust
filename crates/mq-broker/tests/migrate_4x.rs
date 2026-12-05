@@ -1,0 +1,104 @@
+//! R650: import a 4.9.x CommitLog into an mq-rust store with `migrate-4x`.
+use std::process::Command;
+
+const MAGIC: u32 = 0xAABB_CCDD;
+const FIXED: usize = 88;
+
+fn encode_record(
+    topic: &str,
+    body: &[u8],
+    properties: &str,
+    queue_id: i32,
+    queue_offset: i64,
+) -> Vec<u8> {
+    let topic = topic.as_bytes();
+    let properties = properties.as_bytes();
+    let total = FIXED + body.len() + 1 + topic.len() + 2 + properties.len();
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(&(total as i32).to_be_bytes());
+    out.extend_from_slice(&MAGIC.to_be_bytes());
+    out.extend_from_slice(&crc32fast::hash(body).to_be_bytes());
+    out.extend_from_slice(&queue_id.to_be_bytes());
+    out.extend_from_slice(&0i32.to_be_bytes());
+    out.extend_from_slice(&queue_offset.to_be_bytes());
+    out.extend_from_slice(&(total as i64 * 3).to_be_bytes());
+    out.extend_from_slice(&0i32.to_be_bytes());
+    out.extend_from_slice(&1_700_000_000_000i64.to_be_bytes());
+    out.extend_from_slice(&[127, 0, 0, 1]);
+    out.extend_from_slice(&10911i32.to_be_bytes());
+    out.extend_from_slice(&1_700_000_001_000i64.to_be_bytes());
+    out.extend_from_slice(&[10, 0, 0, 1]);
+    out.extend_from_slice(&10911i32.to_be_bytes());
+    out.extend_from_slice(&0i32.to_be_bytes());
+    out.extend_from_slice(&0i64.to_be_bytes());
+    out.extend_from_slice(&(body.len() as i32).to_be_bytes());
+    out.extend_from_slice(body);
+    out.push(topic.len() as u8);
+    out.extend_from_slice(topic);
+    out.extend_from_slice(&(properties.len() as u16).to_be_bytes());
+    out.extend_from_slice(properties);
+    assert_eq!(out.len(), total);
+    out
+}
+
+#[test]
+fn migrate_4x_imports_a_commitlog_into_the_store() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-migrate-4x-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let log_path = dir.join("00000000000000000000");
+    let mut file = encode_record("legacy-topic", b"legacy-0", "TAGS\u{1}old\u{2}", 0, 0);
+    file.extend_from_slice(&encode_record("legacy-topic", b"legacy-1", "", 0, 1));
+    std::fs::write(&log_path, &file).unwrap();
+
+    let dry = Command::new(env!("CARGO_BIN_EXE_migrate-4x"))
+        .arg("--commitlog")
+        .arg(&log_path)
+        .arg("--dry-run")
+        .output()
+        .expect("run migrate-4x");
+    assert!(
+        dry.status.success(),
+        "dry run stderr: {}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&dry.stdout);
+    assert!(stdout.contains("parsed 2 records"), "stdout: {stdout}");
+    assert!(stdout.contains("legacy-topic: 2"), "stdout: {stdout}");
+
+    let store_root = dir.join("store");
+    let imported = Command::new(env!("CARGO_BIN_EXE_migrate-4x"))
+        .arg("--commitlog")
+        .arg(&log_path)
+        .arg("--store-root")
+        .arg(&store_root)
+        .arg("--queue-nums")
+        .arg("1")
+        .output()
+        .expect("run migrate-4x import");
+    assert!(
+        imported.status.success(),
+        "import stderr: {}",
+        String::from_utf8_lossy(&imported.stderr)
+    );
+    assert!(String::from_utf8_lossy(&imported.stdout).contains("imported 2 records"));
+
+    let store = mq_broker::store::BrokerStore::open(&store_root, 1).expect("open store");
+    let (messages, _, _) = store.read("legacy-topic", 0, 0, 8).expect("read");
+    assert_eq!(messages.len(), 2);
+    assert_eq!(&messages[0].body[..], b"legacy-0");
+    assert_eq!(&messages[1].body[..], b"legacy-1");
+    assert!(messages[0].properties.contains("TAGS\u{1}old\u{2}"));
+    assert_eq!(messages[0].born_timestamp, 1_700_000_000_000);
+    assert_eq!(messages[0].store_timestamp, 1_700_000_001_000);
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}

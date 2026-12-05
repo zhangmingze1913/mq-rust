@@ -5,6 +5,7 @@ use mq_common::{BrokerConfig, BrokerRole};
 pub mod acl;
 pub mod admin;
 pub mod audit;
+pub mod commitlog4x;
 pub mod connections;
 pub mod controller;
 pub mod filter;
