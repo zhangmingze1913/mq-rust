@@ -99,3 +99,45 @@ for i in 1 2 3; do
     fi
 done
 echo "DOCKER_RAFT_CLUSTER_OK leader=$LEADER"
+
+echo "== phase 2: kill the leader container and expect a new leader"
+docker rm -f "raft-broker-$LEADER" >/dev/null
+SURVIVORS=()
+for i in 1 2 3; do
+    [ "$i" = "$LEADER" ] && continue
+    SURVIVORS+=("$i")
+done
+NEW_LEADER=""
+for _ in $(seq 1 120); do
+    for i in "${SURVIVORS[@]}"; do
+        value=$(leader_of "$i")
+        if [ -n "${value:-}" ] && [ "$value" -gt 0 ] 2>/dev/null && [ "$value" != "$LEADER" ]; then
+            NEW_LEADER=$value
+            break
+        fi
+    done
+    if [ -n "$NEW_LEADER" ]; then break; fi
+    sleep 1
+done
+if [ -z "$NEW_LEADER" ]; then
+    echo "DOCKER_FAILOVER_NO_LEADER"
+    exit 1
+fi
+echo "new_leader=broker-$NEW_LEADER"
+
+cd "$ROOT/tools/sdk-smoke-4x"
+mvn -q -DskipTests package dependency:build-classpath -Dmdep.outputFile=target/cp.txt
+CP="target/classes:$(cat target/cp.txt)"
+java -cp "$CP" dev.mqrust.RawSendSmoke "127.0.0.1:2101$NEW_LEADER" raft-topic docker-msg-2
+sleep 3
+
+for i in "${SURVIVORS[@]}"; do
+    count=$(curl -s --max-time 5 "http://127.0.0.1:2109$i/index/query?topic=raft-topic&limit=10" \
+        | grep -o '"count":[0-9]*' | head -1 | cut -d: -f2 || echo 0)
+    echo "broker-$i count=${count:-0}"
+    if [ "${count:-0}" -lt 2 ]; then
+        echo "DOCKER_FAILOVER_REPLICATION_MISSING broker-$i"
+        exit 1
+    fi
+done
+echo "DOCKER_RAFT_FAILOVER_OK leader=$LEADER new_leader=$NEW_LEADER"
