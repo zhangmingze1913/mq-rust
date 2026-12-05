@@ -91,8 +91,16 @@ fi
 # Closed loop: import the real store into mq-rust, start our broker on it and
 # pull the imported messages with the 4.9.8 remoting client (no nameserver).
 MR_STORE="$WORK/mqrust-store"
-./target/debug/migrate-4x --commitlog "$STORE/commitlog" --store-root "$MR_STORE" --queue-nums 4 | tee "$WORK/import.log"
+# R743: also import a consumer offset and prove the migration preserves it.
+cat > "$WORK/consumerOffset.json" <<'EOF'
+{"offsetTable":{"sdk4-import-consumer@RealStoreTopic@0":1}}
+EOF
+./target/debug/migrate-4x --commitlog "$STORE/commitlog" --store-root "$MR_STORE" --queue-nums 4 \
+  --consumer-offset-json "$WORK/consumerOffset.json" | tee "$WORK/import.log"
 grep -q 'imported ' "$WORK/import.log"
+grep -q 'imported 1 consumer offsets' "$WORK/import.log"
+./target/debug/migrate-4x --store-root "$MR_STORE" --queue-nums 4 --print-consumer-offsets | tee "$WORK/offsets.log"
+grep -q 'sdk4-import-consumer@RealStoreTopic@0=1' "$WORK/offsets.log"
 
 BROKER_PORT=10961
 # A previous failed run may have leaked a broker that still owns the port; the
@@ -122,4 +130,5 @@ kill $MQ_BROKER_PID 2>/dev/null || true
 wait $MQ_BROKER_PID 2>/dev/null || true
 
 echo "REAL_4X_STORE_OK"
+echo "MIGRATE_OFFSETS_OK"
 echo "IMPORT_CLOSED_LOOP_OK"

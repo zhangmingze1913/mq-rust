@@ -11,3 +11,4 @@ tools/java/out/
 .DS_Store
 .idea/
 .vscode/
+tools/**/target/

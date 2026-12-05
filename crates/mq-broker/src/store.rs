@@ -3799,6 +3799,16 @@ impl BrokerStore {
         self.message_by_physical(physical_offset)
     }
 
+    /// Every stored consumer offset as (group, topic, queue_id, offset).
+    pub fn all_consumer_offsets(&self) -> Vec<(String, String, i32, i64)> {
+        self.offsets
+            .read()
+            .unwrap()
+            .iter()
+            .map(|(key, offset)| (key.group.clone(), key.topic.clone(), key.queue_id, *offset))
+            .collect()
+    }
+
     pub fn consumer_progress(&self, group: &str) -> Vec<(String, i32, i64, i64)> {
         let entries: Vec<(String, i32, i64)> = self
             .offsets

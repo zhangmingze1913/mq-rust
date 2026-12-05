@@ -158,6 +158,21 @@ fn migrate_4x_imports_consumer_offsets() {
         "consumer offset must be imported"
     );
     drop(store);
+
+    let printed = Command::new(env!("CARGO_BIN_EXE_migrate-4x"))
+        .arg("--store-root")
+        .arg(&store_root)
+        .arg("--queue-nums")
+        .arg("1")
+        .arg("--print-consumer-offsets")
+        .output()
+        .expect("run migrate-4x print offsets");
+    assert!(printed.status.success());
+    let stdout = String::from_utf8_lossy(&printed.stdout);
+    assert!(
+        stdout.contains("offset-group@offset-topic@0=1"),
+        "stdout: {stdout}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

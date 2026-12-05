@@ -26,6 +26,7 @@ fn main() {
     let mut dry_run = false;
     let mut export_4x: Option<String> = None;
     let mut consumer_offset_json: Option<String> = None;
+    let mut print_consumer_offsets = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--commitlog" => commitlog = args.next(),
@@ -46,12 +47,36 @@ fn main() {
             "--dry-run" => dry_run = true,
             "--export-4x" => export_4x = args.next(),
             "--consumer-offset-json" => consumer_offset_json = args.next(),
+            "--print-consumer-offsets" => print_consumer_offsets = true,
             other => {
                 eprintln!("unknown argument: {other}");
                 std::process::exit(2);
             }
         }
     }
+    // Inspection helper: print the consumer offsets stored in an mq-rust store
+    // so migration scripts can assert what was imported.
+    if print_consumer_offsets {
+        let Some(store_root) = store_root.clone() else {
+            eprintln!("--store-root is required with --print-consumer-offsets");
+            std::process::exit(2);
+        };
+        let store = match BrokerStore::open_sharded(&store_root, queue_nums, shards) {
+            Ok(store) => store,
+            Err(err) => {
+                eprintln!("cannot open store {store_root}: {err}");
+                std::process::exit(1);
+            }
+        };
+        let mut printed = 0usize;
+        for (group, topic, queue_id, offset) in store.all_consumer_offsets() {
+            println!("{group}@{topic}@{queue_id}={offset}");
+            printed += 1;
+        }
+        println!("offsets {printed}");
+        return;
+    }
+
     // Reverse direction: dump an mq-rust store as a 4.9.x CommitLog file.
     if let Some(export) = export_4x {
         let Some(store_root) = store_root.clone() else {
@@ -113,6 +138,7 @@ fn main() {
         eprintln!(
             "       migrate-4x --commitlog <file|dir> --store-root <dir> [--consumer-offset-json <file>]"
         );
+        eprintln!("       migrate-4x --store-root <dir> --print-consumer-offsets");
         std::process::exit(2);
     };
     // A 4.9.8 data directory keeps one CommitLog file per segment; read them in
