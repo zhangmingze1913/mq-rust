@@ -294,3 +294,33 @@ fn lazy_retention_drops_messages_older_than_the_age_limit() {
     assert_eq!(start, 3);
     assert_eq!(messages.len(), 2);
 }
+
+#[test]
+fn lazy_topic_stats_report_indexed_bytes() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-lazy-stats-bytes-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    {
+        let store = BrokerStore::open(&dir, 1).expect("open store");
+        for seq in 0..3 {
+            store.append(message(seq)).expect("append");
+        }
+    }
+    let store = BrokerStore::open_lazy(&dir, 1, 4).expect("lazy open");
+    // Building the on-demand index lets the byte count be reported.
+    assert!(store.message_by_id("lazy-0").is_some());
+    let stats = store.topic_stats();
+    let (_, count, bytes) = stats
+        .iter()
+        .find(|(name, _, _)| name == "lazy-topic")
+        .expect("lazy topic in stats");
+    assert_eq!(*count, 3);
+    assert_eq!(*bytes, 33, "three 11-byte bodies");
+}

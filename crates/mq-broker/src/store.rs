@@ -1817,14 +1817,24 @@ impl BrokerStore {
                 let topic = topic.read().unwrap();
                 let mut messages = 0usize;
                 let mut bytes = 0u64;
-                for queue in &topic.queues {
+                for (queue_id, queue) in topic.queues.iter().enumerate() {
                     let queue = queue.read().unwrap();
                     messages += queue.len.max(0) as usize;
-                    bytes += queue
-                        .messages
-                        .iter()
-                        .map(|m| m.body.len() as u64)
-                        .sum::<u64>();
+                    bytes += if self.lazy {
+                        // No payloads in lazy mode; use the on-demand index when
+                        // it has been built, otherwise the byte count is unknown.
+                        self.time_index
+                            .read()
+                            .get(&(name.clone(), queue_id as i32))
+                            .map(|entries| entries.iter().map(|(_, _, size)| *size as u64).sum())
+                            .unwrap_or(0)
+                    } else {
+                        queue
+                            .messages
+                            .iter()
+                            .map(|m| m.body.len() as u64)
+                            .sum::<u64>()
+                    };
                 }
                 (name, messages, bytes)
             })
