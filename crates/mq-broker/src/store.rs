@@ -944,7 +944,7 @@ impl BrokerStore {
                 .or_else(|_| serde_json::from_slice::<StoredMessage>(&payload));
             match decoded {
                 Ok(msg) => {
-                    store.append_internal(msg, false)?;
+                    store.append_restored(msg)?;
                 }
                 Err(err) => {
                     tracing::warn!(error = %err, "skip corrupt broker store record");
@@ -1454,7 +1454,7 @@ impl BrokerStore {
             let Ok((msg, _)) = StoredMessage::decode(payload) else {
                 return false;
             };
-            if self.append_internal(msg, false).is_err() {
+            if self.append_restored(msg).is_err() {
                 return false;
             }
             loaded += 1;
@@ -1849,6 +1849,14 @@ impl BrokerStore {
         let cq_us = cq_started.elapsed().as_micros() as u64;
         record_apply_phases(persist_us, register_us, dedup_us, index_us, cq_us);
         Ok(out)
+    }
+
+    /// Startup restore path: populate queues and indexes but skip the
+    /// per-message ConsumeQueue append. CQ files were written by the original
+    /// appends; `repair_cq` rewrites them only if the lengths disagree, which
+    /// removes one open+flush per replayed message.
+    pub fn append_restored(&self, msg: StoredMessage) -> Result<StoredMessage> {
+        self.register_message(msg, None, false, 0, true, None, true, true)
     }
 
     fn append_internal(&self, mut msg: StoredMessage, persist: bool) -> Result<StoredMessage> {
