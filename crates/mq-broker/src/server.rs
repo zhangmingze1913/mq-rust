@@ -1736,6 +1736,53 @@ async fn handle_command(
                 opaque,
             )))
         }
+        request_code::INVOKE_BROKER_TO_RESET_OFFSET => {
+            let group = request_field(ext, &cmd.body, "consumerGroup");
+            let topic = request_field(ext, &cmd.body, "topic");
+            let queue_id = request_field(ext, &cmd.body, "queueId")
+                .parse::<i32>()
+                .unwrap_or(-1);
+            let offset = request_field(ext, &cmd.body, "commitOffset")
+                .parse::<i64>()
+                .unwrap_or(-1);
+            if group.is_empty() || topic.is_empty() || queue_id < 0 || offset < 0 {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("consumerGroup, topic, queueId and commitOffset are required"),
+                ));
+            }
+            config.store.update_offset(&group, &topic, queue_id, offset);
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque).with_remark(format!(
+                    "offset of {group}/{topic}@{queue_id} reset to {offset}"
+                )),
+            ))
+        }
+        request_code::INVOKE_BROKER_TO_GET_CONSUMER_STATUS => {
+            let group = request_field(ext, &cmd.body, "consumerGroup");
+            let client_id = request_field(ext, &cmd.body, "clientId");
+            if group.is_empty() {
+                Ok(Some(
+                    RemotingCommand::response(response_code::CONSUMER_NOT_ONLINE, opaque)
+                        .with_remark("consumerGroup is required"),
+                ))
+            } else if config.store.consumer_ids(&group).is_empty() {
+                Ok(Some(
+                    RemotingCommand::response(response_code::CONSUMER_NOT_ONLINE, opaque)
+                        .with_remark(format!("the consumer group[{group}] not online")),
+                ))
+            } else {
+                forward_to_consumer(
+                    config,
+                    &group,
+                    &client_id,
+                    request_code::INVOKE_BROKER_TO_GET_CONSUMER_STATUS,
+                    opaque,
+                    &cmd,
+                )
+                .await
+            }
+        }
         request_code::CONSUME_MESSAGE_DIRECTLY => {
             let group = request_field(ext, &cmd.body, "consumerGroup");
             let client_id = request_field(ext, &cmd.body, "clientId");

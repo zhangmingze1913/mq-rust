@@ -29,6 +29,7 @@ fn start(dir: &std::path::Path, queues: i32) -> (Broker, u16) {
         let port = free_port();
         let metrics = free_port();
         let admin = free_port();
+        std::fs::create_dir_all(dir).expect("recreate store dir");
         let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
         let err = log.try_clone().unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_mq-broker"));
@@ -1130,6 +1131,45 @@ fn stats_sum_uses_window_counts() {
     let response = call(&mut stream, consume_stats);
     let body: serde_json::Value = serde_json::from_slice(&response.body).expect("consume stats");
     assert_eq!(body["statsMinute"]["sum"].as_i64(), Some(1));
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn invoke_broker_to_reset_offset() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-reset-offset-222-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let mut reset = RemotingCommand::request(222, 1);
+    reset.put_ext("consumerGroup", "reset-group");
+    reset.put_ext("topic", "reset-topic");
+    reset.put_ext("queueId", "0");
+    reset.put_ext("commitOffset", "4");
+    let response = call(&mut stream, reset);
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    assert!(response
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("reset to 4"));
+
+    let offsets = call(&mut stream, RemotingCommand::request(43, 2));
+    let body: serde_json::Value = serde_json::from_slice(&offsets.body).expect("offsets");
+    assert_eq!(body["reset-group"]["reset-topic@0"].as_i64(), Some(4));
 
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);

@@ -332,3 +332,75 @@ fn consume_message_directly_is_proxied() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn invoke_broker_to_get_consumer_status_is_proxied() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-proxy223-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir);
+
+    let mut consumer = TcpStream::connect(("127.0.0.1", port)).expect("consumer connect");
+    consumer
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let body = serde_json::json!({
+        "clientID": "status-cid",
+        "consumerDataSet": [{
+            "groupName": "status-group",
+            "consumeType": "CONSUME_PASSIVELY",
+            "messageModel": "CLUSTERING",
+            "consumeFromWhere": "CONSUME_FROM_LAST_OFFSET",
+            "subscriptionDataSet": []
+        }]
+    });
+    let mut beat = RemotingCommand::request(request_code::HEART_BEAT, 1);
+    beat.put_ext("clientID", "status-cid");
+    beat.body = Bytes::from(body.to_string());
+    consumer.write_all(&beat.encode().unwrap()).unwrap();
+    let mut consumer_buf = BytesMut::new();
+    assert_eq!(read_command(&mut consumer, &mut consumer_buf).opaque, 1);
+
+    let mut service = consumer.try_clone().expect("clone consumer");
+    let responder = std::thread::spawn(move || {
+        let mut buf = BytesMut::new();
+        let request = read_command(&mut service, &mut buf);
+        assert_eq!(
+            request.code,
+            request_code::INVOKE_BROKER_TO_GET_CONSUMER_STATUS
+        );
+        let mut response = RemotingCommand::response(response_code::SUCCESS, request.opaque);
+        response.body = Bytes::from_static(b"status-body");
+        service.write_all(&response.encode().unwrap()).unwrap();
+    });
+
+    let mut requester = TcpStream::connect(("127.0.0.1", port)).expect("requester connect");
+    requester
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut status = RemotingCommand::request(223, 2);
+    status.put_ext("consumerGroup", "status-group");
+    status.put_ext("clientId", "status-cid");
+    status.body = Bytes::from_static(b"{}");
+    requester.write_all(&status.encode().unwrap()).unwrap();
+    let mut requester_buf = BytesMut::new();
+    let response = read_command(&mut requester, &mut requester_buf);
+    assert_eq!(response.opaque, 2);
+    assert_eq!(
+        response.code,
+        response_code::SUCCESS,
+        "response: {response:?}"
+    );
+    assert_eq!(&response.body[..], b"status-body");
+    responder.join().expect("responder");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

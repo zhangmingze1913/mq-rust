@@ -373,6 +373,9 @@ pub mod request_code {
     pub const CLONE_GROUP_OFFSET: i32 = 314;
     pub const QUERY_TOPIC_CONSUME_BY_WHO: i32 = 300;
     pub const CONSUME_MESSAGE_DIRECTLY: i32 = 309;
+    pub const GET_CONSUMER_STATUS_FROM_CLIENT: i32 = 221;
+    pub const INVOKE_BROKER_TO_RESET_OFFSET: i32 = 222;
+    pub const INVOKE_BROKER_TO_GET_CONSUMER_STATUS: i32 = 223;
     pub const GET_HAS_UNIT_SUB_TOPIC_LIST: i32 = 312;
     pub const GET_HAS_UNIT_SUB_UNUNIT_TOPIC_LIST: i32 = 313;
     pub const GET_ALL_CONSUMER_OFFSET: i32 = 43;
