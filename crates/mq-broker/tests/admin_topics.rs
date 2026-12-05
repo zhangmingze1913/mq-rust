@@ -1387,3 +1387,51 @@ fn acl_info_without_acl_returns_empty() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn runtime_info_reports_real_counters() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-runtime28-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, seq);
+        send.put_ext("producerGroup", "runtime-producer");
+        send.put_ext("topic", "runtime-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from_static(b"runtime-body");
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
+
+    let response = call(&mut stream, RemotingCommand::request(28, 9));
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    let body: serde_json::Value = serde_json::from_slice(&response.body).expect("runtime json");
+    let table = &body["table"];
+    assert_eq!(table["msgPutTotalTodayNow"].as_str(), Some("2"));
+    let earliest: i64 = table["earliestMessageTimeStamp"]
+        .as_str()
+        .expect("earliest timestamp")
+        .parse()
+        .expect("timestamp number");
+    assert!(earliest > 0, "earliest: {earliest}");
+    let tps = table["putTps"].as_str().expect("putTps");
+    assert_eq!(tps.split(' ').count(), 3, "tps: {tps}");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -2492,22 +2492,55 @@ async fn handle_command(
             ))
         }
         request_code::GET_BROKER_RUNTIME_INFO => {
+            // Real counters where cheap: total stored messages, the earliest
+            // stored timestamp and the current put TPS window.
+            let mut total_put = 0i64;
+            let mut earliest = i64::MAX;
+            for topic in config.store.topic_names() {
+                for queue_id in 0..config.store.queue_nums() {
+                    total_put += config.store.max_offset(&topic, queue_id)
+                        - config.store.min_offset(&topic, queue_id);
+                    let first = config.store.earliest_store_time(&topic, queue_id);
+                    if first > 0 {
+                        earliest = earliest.min(first);
+                    }
+                }
+            }
+            let earliest = if earliest == i64::MAX {
+                mq_common::now_ms()
+            } else {
+                earliest
+            };
+            let produce_root =
+                PRODUCED_WINDOW.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+            let window_count: u64 = config
+                .store
+                .topic_names()
+                .iter()
+                .map(|topic| window_totals(produce_root, topic).0)
+                .sum();
+            let tps = format!(
+                "{:.2} {:.2} {:.2}",
+                window_count as f64 / STATS_WINDOW.as_secs_f64(),
+                window_count as f64 / STATS_WINDOW.as_secs_f64(),
+                window_count as f64 / STATS_WINDOW.as_secs_f64()
+            );
             let body = serde_json::json!({
                 "table": {
                     "msgPutTotalYesterdayMorning": "0",
                     "msgPutTotalTodayMorning": "0",
-                    "msgPutTotalTodayNow": "0",
+                    "msgPutTotalTodayNow": total_put.to_string(),
                     "msgGetTotalYesterdayMorning": "0",
                     "msgGetTotalTodayMorning": "0",
                     "msgGetTotalTodayNow": "0",
-                    "putTps": "0.00 0.00 0.00",
+                    "putTps": tps,
                     "getTransferedTps": "0.00 0.00 0.00",
                     "sendThreadPoolQueueSize": "0",
                     "pullThreadPoolQueueSize": "0",
                     "sendThreadPoolQueueHeadWaitTimeMills": "0",
                     "pullThreadPoolQueueHeadWaitTimeMills": "0",
                     "pageCacheLockTimeMills": "0",
-                    "earliestMessageTimeStamp": mq_common::now_ms().to_string(),
+                    "earliestMessageTimeStamp": earliest.to_string(),
                     "commitLogDiskRatio": "0.0",
                     "brokerVersionDesc": "MQ_RUST_R2",
                     "brokerVersion": "MQ_RUST_R2"
