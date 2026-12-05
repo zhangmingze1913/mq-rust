@@ -1463,22 +1463,54 @@ impl BrokerStore {
         self.retained_dropped.load(Ordering::Relaxed)
     }
 
+    /// First commitlog offset referenced by a queue's CQ (lazy trimming).
+    fn first_cq_physical(&self, topic: &str, queue_id: i32) -> Option<u64> {
+        let key = (topic.to_string(), queue_id);
+        if let Some(handle) = self.cq.read().unwrap().get(&key) {
+            let mut cq = handle.lock().unwrap();
+            let entries = cq.read(0, 1).ok()?;
+            return entries
+                .first()
+                .map(|entry| entry.commitlog_offset.max(0) as u64);
+        }
+        let path = self.cq_path(topic, queue_id)?;
+        let segment = self.cq_segment_entries.load(Ordering::Relaxed).max(1);
+        let mut cq =
+            ConsumeQueue::open_with_segment_naming(&path, segment, self.cq_byte_offset_names)
+                .ok()?;
+        let entries = cq.read(0, 1).ok()?;
+        entries
+            .first()
+            .map(|entry| entry.commitlog_offset.max(0) as u64)
+    }
+
     pub fn trim_commitlogs(&self) -> u64 {
         let shards = self.logs.len();
         if shards == 0 {
             return 0;
         }
         let mut mins = vec![u64::MAX; shards];
-        let topics: Vec<_> = self.topics.read().unwrap().values().cloned().collect();
-        for topic in topics {
+        let topics: Vec<_> = self
+            .topics
+            .read()
+            .unwrap()
+            .iter()
+            .map(|(name, topic)| (name.clone(), Arc::clone(topic)))
+            .collect();
+        for (name, topic) in topics {
             let topic = topic.read().unwrap();
             for (queue_id, queue) in topic.queues.iter().enumerate() {
-                let queue = queue.read().unwrap();
-                if let Some(msg) = queue.messages.first() {
-                    if msg.physical_offset > 0 {
-                        let shard = (queue_id as i32).rem_euclid(shards as i32) as usize;
-                        mins[shard] = mins[shard].min(msg.physical_offset as u64);
-                    }
+                let physical = if self.lazy {
+                    // Lazy mode has no in-memory messages; the CQ head still
+                    // points at the oldest record that must be kept.
+                    self.first_cq_physical(&name, queue_id as i32)
+                } else {
+                    let queue = queue.read().unwrap();
+                    queue.messages.first().map(|msg| msg.physical_offset as u64)
+                };
+                if let Some(physical) = physical.filter(|offset| *offset > 0) {
+                    let shard = (queue_id as i32).rem_euclid(shards as i32) as usize;
+                    mins[shard] = mins[shard].min(physical);
                 }
             }
         }

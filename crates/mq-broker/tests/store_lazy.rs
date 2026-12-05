@@ -148,3 +148,64 @@ fn lazy_retention_survives_a_reopen() {
     assert_eq!(start, 3);
     assert_eq!(messages.len(), 2);
 }
+
+#[test]
+fn lazy_trim_uses_the_cq_head() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-lazy-trim-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let segment_bytes = 400u64;
+    {
+        let store = BrokerStore::open_sharded_with_group_segment_opts_format(
+            &dir,
+            1,
+            4,
+            false,
+            segment_bytes,
+            true,
+            true,
+            false,
+            mq_store::RecordFormat::MqRust,
+        )
+        .expect("open store");
+        for seq in 0..9 {
+            store.append(message(seq)).expect("append");
+        }
+    }
+    let segments_before = std::fs::read_dir(dir.join("commitlog-0"))
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_file())
+        .count();
+    assert!(segments_before > 1, "need several commitlog segments");
+
+    let store = BrokerStore::open_lazy_with_options(
+        &dir,
+        1,
+        4,
+        false,
+        segment_bytes,
+        true,
+        true,
+        false,
+        mq_store::RecordFormat::MqRust,
+    )
+    .expect("lazy open");
+    let dropped = store.retain(1, 0, 0).expect("retain");
+    assert_eq!(dropped, 8);
+    let freed = store.trim_commitlogs();
+    assert!(freed > 0, "lazy trim must delete obsolete segments");
+    let segments_after = std::fs::read_dir(dir.join("commitlog-0"))
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_file())
+        .count();
+    assert!(segments_after < segments_before);
+}
