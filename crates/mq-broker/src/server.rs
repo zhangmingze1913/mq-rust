@@ -193,6 +193,11 @@ pub fn load_broker_kv(root: &std::path::Path) {
     }
 }
 
+/// Snapshot of the runtime config overrides (for the admin `/config` route).
+pub fn broker_config_overrides_snapshot() -> std::collections::BTreeMap<String, String> {
+    broker_config_overrides().lock().unwrap().clone()
+}
+
 /// Persist the broker KV table so PUT/DELETE survive a restart.
 fn save_broker_kv(root: &std::path::Path) {
     let entries: Vec<(String, String, String)> = broker_kv()

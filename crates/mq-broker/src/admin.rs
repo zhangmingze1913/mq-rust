@@ -869,6 +869,14 @@ async fn handle(
                 ),
             }
         }
+    } else if path == "/config" {
+        // R754: runtime overrides accepted by UPDATE_BROKER_CONFIG (25).
+        let overrides = crate::server::broker_config_overrides_snapshot();
+        let body = serde_json::json!({
+            "storeRoot": store.root().display().to_string(),
+            "overrides": overrides,
+        });
+        ("200 OK", body.to_string())
     } else if path == "/index/query" || path.starts_with("/index/query?") {
         let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
         let mut topic = String::new();
