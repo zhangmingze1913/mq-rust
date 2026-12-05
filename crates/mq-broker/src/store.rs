@@ -499,6 +499,25 @@ pub enum ReplicaCmd {
     Frame(Vec<u8>),
 }
 
+/// 4.9.8 internal topic for delayed messages.
+pub const SCHEDULE_TOPIC: &str = "SCHEDULE_TOPIC_XXXX";
+
+/// 4.9.8 delay level ladder (seconds), levels 1..=18.
+const DELAY_LEVEL_SECONDS: [i64; 18] = [
+    1, 5, 10, 30, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 1200, 1800, 3600, 7200,
+];
+
+/// Smallest 4.9.8 delay level that covers `delay_ms` (18 = 2h cap).
+pub fn schedule_level_for_delay_ms(delay_ms: i64) -> i32 {
+    let delay_seconds = (delay_ms + 999) / 1000;
+    for (index, seconds) in DELAY_LEVEL_SECONDS.iter().enumerate() {
+        if delay_seconds <= *seconds {
+            return index as i32 + 1;
+        }
+    }
+    18
+}
+
 pub struct BrokerStore {
     topics: RwLock<HashMap<String, Arc<RwLock<TopicState>>>>,
     offsets: RwLock<HashMap<OffsetKey, i64>>,
@@ -2230,6 +2249,32 @@ impl BrokerStore {
 
     pub fn schedule_delay(&self, msg: StoredMessage, due_at_ms: i64) {
         self.persist_delay_event(&msg, due_at_ms, "scheduled");
+        // 4.9.8 keeps delayed payloads under SCHEDULE_TOPIC_XXXX with the delay
+        // level as queue id and REAL_TOPIC/REAL_QUEUE_ID in the properties.
+        // Mirror that so admin tools and migrations see the same layout; the
+        // in-memory queue below still drives the actual delivery.
+        let delay_ms = (due_at_ms - mq_common::now_ms()).max(0);
+        let level = schedule_level_for_delay_ms(delay_ms);
+        let mut properties = msg.properties.clone();
+        for (key, value) in [
+            ("REAL_TOPIC", msg.topic.clone()),
+            ("REAL_QUEUE_ID", msg.queue_id.to_string()),
+            ("DELAY_LEVEL", level.to_string()),
+        ] {
+            properties.push_str(key);
+            properties.push('\u{1}');
+            properties.push_str(&value);
+            properties.push('\u{2}');
+        }
+        let scheduled = StoredMessage {
+            topic: SCHEDULE_TOPIC.to_string(),
+            queue_id: level - 1,
+            queue_offset: 0,
+            physical_offset: 0,
+            properties,
+            ..msg.clone()
+        };
+        let _ = self.append(scheduled);
         self.delayed
             .write()
             .unwrap()
