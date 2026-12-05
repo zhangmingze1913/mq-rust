@@ -22,6 +22,7 @@ fn main() {
     let mut commitlog: Option<String> = None;
     let mut store_root: Option<String> = None;
     let mut queue_nums: i32 = 4;
+    let mut shards: usize = 1;
     let mut dry_run = false;
     let mut export_4x: Option<String> = None;
     while let Some(arg) = args.next() {
@@ -33,6 +34,13 @@ fn main() {
                     .next()
                     .and_then(|value| value.parse().ok())
                     .unwrap_or(4);
+            }
+            "--shards" => {
+                shards = args
+                    .next()
+                    .and_then(|value| value.parse().ok())
+                    .filter(|value| *value > 0)
+                    .unwrap_or(1);
             }
             "--dry-run" => dry_run = true,
             "--export-4x" => export_4x = args.next(),
@@ -48,7 +56,7 @@ fn main() {
             eprintln!("--store-root is required with --export-4x");
             std::process::exit(2);
         };
-        let store = match BrokerStore::open(&store_root, queue_nums) {
+        let store = match BrokerStore::open_sharded(&store_root, queue_nums, shards) {
             Ok(store) => store,
             Err(err) => {
                 eprintln!("cannot open store {store_root}: {err}");
@@ -173,7 +181,7 @@ fn main() {
         eprintln!("--store-root is required unless --dry-run is used");
         std::process::exit(2);
     };
-    let store = match BrokerStore::open(&store_root, queue_nums) {
+    let store = match BrokerStore::open_sharded(&store_root, queue_nums, shards) {
         Ok(store) => store,
         Err(err) => {
             eprintln!("cannot open store {store_root}: {err}");

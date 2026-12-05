@@ -593,3 +593,64 @@ fn consumer_running_info_is_degraded() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn pull_message_respects_the_requested_queue() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-pull-queue-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 2);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    // Only queue 1 receives a message.
+    let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, 1);
+    send.put_ext("producerGroup", "pull-producer");
+    send.put_ext("topic", "pull-queue-topic");
+    send.put_ext("queueId", "1");
+    send.put_ext("sysFlag", "0");
+    send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+    send.put_ext("flag", "0");
+    send.body = bytes::Bytes::from_static(b"queue-one-body");
+    assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+
+    let pull = |queue_id: i32, opaque: i32| {
+        let mut pull = RemotingCommand::request(request_code::PULL_MESSAGE, opaque);
+        pull.put_ext("consumerGroup", "pull-consumer");
+        pull.put_ext("topic", "pull-queue-topic");
+        pull.put_ext("queueId", queue_id.to_string());
+        pull.put_ext("queueOffset", "0");
+        pull.put_ext("maxMsgNums", "32");
+        pull.put_ext("sysFlag", "0");
+        pull.put_ext("commitOffset", "0");
+        pull.put_ext("suspendTimeoutMillis", "1000");
+        pull.put_ext("subscription", "*");
+        pull.put_ext("subVersion", "1");
+        pull.put_ext("expressionType", "TAG");
+        pull
+    };
+
+    // Queue 0 is empty: the broker must say PULL_NOT_FOUND instead of serving
+    // queue 1's message.
+    let empty = call(&mut stream, pull(0, 2));
+    assert_eq!(
+        empty.code,
+        response_code::PULL_NOT_FOUND,
+        "queue 0 must be empty: {empty:?}"
+    );
+    let found = call(&mut stream, pull(1, 3));
+    assert_eq!(found.code, response_code::SUCCESS, "queue 1: {found:?}");
+    assert!(!found.body.is_empty(), "queue 1 should return the message");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

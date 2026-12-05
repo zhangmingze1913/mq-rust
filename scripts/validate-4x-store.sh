@@ -87,4 +87,39 @@ if [ "$PARSED" -lt 3 ]; then
   echo "expected at least 3 parsed messages"
   exit 1
 fi
+
+# Closed loop: import the real store into mq-rust, start our broker on it and
+# pull the imported messages with the 4.9.8 remoting client (no nameserver).
+MR_STORE="$WORK/mqrust-store"
+./target/debug/migrate-4x --commitlog "$STORE/commitlog" --store-root "$MR_STORE" --queue-nums 4 | tee "$WORK/import.log"
+grep -q 'imported ' "$WORK/import.log"
+
+BROKER_PORT=10961
+# A previous failed run may have leaked a broker that still owns the port; the
+# new process would exit on the fatal bind error and the pull would hit the old
+# broker with a deleted store.
+pkill -f "mq-broker --listen 127.0.0.1:${BROKER_PORT}" 2>/dev/null || true
+sleep 1
+./target/debug/mq-broker \
+  --listen "127.0.0.1:${BROKER_PORT}" \
+  --advertise-addr "127.0.0.1:${BROKER_PORT}" \
+  --store-root "$MR_STORE" \
+  --queues 4 \
+  --audit-path "$WORK/mqrust-audit.log" \
+  --inbox-path "$WORK/mqrust-inbox.log" \
+  --metrics-listen 127.0.0.1:0 \
+  --admin-listen 127.0.0.1:0 > "$WORK/mqrust-broker.log" 2>&1 &
+MQ_BROKER_PID=$!
+trap 'kill $BROKER_PID $NS_PID $MQ_BROKER_PID 2>/dev/null || true' EXIT
+for _ in $(seq 1 100); do
+  if (exec 3<>/dev/tcp/127.0.0.1/${BROKER_PORT}) 2>/dev/null; then break; fi
+  sleep 0.2
+done
+
+cd "$ROOT/tools/sdk-smoke-4x"
+java -cp "$SDK_CP" dev.mqrust.RawPullSmoke "127.0.0.1:${BROKER_PORT}" RealStoreTopic 4
+kill $MQ_BROKER_PID 2>/dev/null || true
+wait $MQ_BROKER_PID 2>/dev/null || true
+
 echo "REAL_4X_STORE_OK"
+echo "IMPORT_CLOSED_LOOP_OK"

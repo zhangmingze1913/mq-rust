@@ -28,6 +28,9 @@ fn free_port() -> u16 {
 
 fn start(dir: &std::path::Path, extra_args: &[&str]) -> (Broker, u16) {
     for _ in 0..5 {
+        // A failed attempt drops its Broker, whose Drop removes the store dir;
+        // recreate it before the next attempt.
+        std::fs::create_dir_all(dir).unwrap();
         let port = free_port();
         let metrics = free_port();
         let admin = free_port();
@@ -58,17 +61,24 @@ fn start(dir: &std::path::Path, extra_args: &[&str]) -> (Broker, u16) {
         for arg in extra_args {
             command.arg(arg);
         }
-        let broker = Broker {
+        let mut broker = Broker {
             child: command.spawn().expect("spawn mq-broker"),
             dir: dir.to_path_buf(),
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
+            // An ephemeral-port collision makes the child exit; retry instead
+            // of waiting the full deadline and talking to a stranger.
+            if broker.child.try_wait().ok().flatten().is_some() {
+                break;
+            }
             if TcpStream::connect(("127.0.0.1", port)).is_ok() {
                 return (broker, port);
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+        let _ = broker.child.kill();
+        let _ = broker.child.wait();
     }
     panic!("could not start a broker");
 }
