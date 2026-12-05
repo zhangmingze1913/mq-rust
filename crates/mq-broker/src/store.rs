@@ -839,7 +839,17 @@ impl BrokerStore {
                 std::fs::rename(&legacy_index_dir, &index_log_dir)?;
             }
         }
-        let mut index_log = CommitLog::open_dir(root.join("index_log"), segment_bytes)?;
+        let mut index_log = if lazy_requested() {
+            // Recovering the index log scans one record per message; a lazy
+            // start does not read it, so open it without recovery.
+            CommitLog::open_dir_unrecovered_with_format(
+                root.join("index_log"),
+                segment_bytes,
+                mq_store::RecordFormat::MqRust,
+            )?
+        } else {
+            CommitLog::open_dir(root.join("index_log"), segment_bytes)?
+        };
         // The index log mirrors every message; a lazy start does not need the
         // id→(topic,queue,offset) map, and scanning it would dominate boot.
         let index_records = if lazy_requested() {
