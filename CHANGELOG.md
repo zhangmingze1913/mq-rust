@@ -82,6 +82,7 @@
 - FIFO 与 DLQ：`MQ_GRPC_FIFO_GROUPS` 指定消费组返回 `fifo=true`/批量 1；消息组经 `MESSAGE_GROUP` 属性透传；官方 FIFO PushConsumer 失败后调用 `ForwardMessageToDeadLetterQueue`，可从 `%DLQ%` 读回。
 - FIFO 配置化：新增 `--fifo-groups` 与配置文件 `fifoGroups`（CLI > 配置 > 环境变量），SDK 冒烟改用 CLI 验证。
 - FIFO 队头串行：FIFO 消费组遇到不可见队头时不再跳过、直接返回空批次，保证按 offset 顺序消费。
+- 容器验证：`scripts/container-smoke.sh` 在无 Docker Hub 的环境下用 busybox+glibc 组装最小 rootfs 并 `docker import`，以 host 网络运行 namesrv/broker，官方 4.9.8 SDK 3 发 3 收通过；新增 `deploy/docker/Dockerfile` 供可联网环境构建。
 
 ### 环境
 
