@@ -84,7 +84,7 @@
 | ID | 主题 | 状态 |
 |---|---|---|
 | G1 | NameServer 动态注册与路由 | ✅（版本通知留 M2.4） |
-| G2 | CommitLog 文件格式 | 🟢 R650–R660 导入/导出 + R666 真实 4.9.8 broker 数据验证（magic 已修正） |
+| G2 | CommitLog 文件格式 | 🟢 R650–R660 导入/导出 + R666 真实数据验证 + R667 导入→mq-rust→4.9.8 消费闭环 |
 | G3 | 刷盘语义 | ✅（组提交留 M7） |
 | G4 | checkpoint/abort | 🟡 R664 abort/checkpoint + R665 管理面接口；快速启动回放待做 |
 | G5 | 4.9.8 请求码补全 | ✅ |
