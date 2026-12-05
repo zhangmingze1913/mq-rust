@@ -25,6 +25,7 @@ fn main() {
     let mut shards: usize = 1;
     let mut dry_run = false;
     let mut export_4x: Option<String> = None;
+    let mut consumer_offset_json: Option<String> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--commitlog" => commitlog = args.next(),
@@ -44,6 +45,7 @@ fn main() {
             }
             "--dry-run" => dry_run = true,
             "--export-4x" => export_4x = args.next(),
+            "--consumer-offset-json" => consumer_offset_json = args.next(),
             other => {
                 eprintln!("unknown argument: {other}");
                 std::process::exit(2);
@@ -108,6 +110,9 @@ fn main() {
     let Some(commitlog) = commitlog else {
         eprintln!("usage: migrate-4x --commitlog <file|dir> [--store-root <dir>] [--queue-nums N] [--dry-run]");
         eprintln!("       migrate-4x --store-root <dir> --export-4x <file>");
+        eprintln!(
+            "       migrate-4x --commitlog <file|dir> --store-root <dir> [--consumer-offset-json <file>]"
+        );
         std::process::exit(2);
     };
     // A 4.9.8 data directory keeps one CommitLog file per segment; read them in
@@ -224,6 +229,47 @@ fn main() {
             std::process::exit(1);
         }
         imported += 1;
+    }
+    if let Some(path) = consumer_offset_json {
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) => {
+                eprintln!("cannot read consumer offsets {path}: {err}");
+                std::process::exit(1);
+            }
+        };
+        let value: serde_json::Value = match serde_json::from_str(&text) {
+            Ok(value) => value,
+            Err(err) => {
+                eprintln!("cannot parse consumer offsets {path}: {err}");
+                std::process::exit(1);
+            }
+        };
+        // 4.9.x config/consumerOffset.json wraps the map in "offsetTable";
+        // accept a bare map as well.
+        let table = value.get("offsetTable").cloned().unwrap_or(value);
+        let mut offsets = 0usize;
+        if let Some(map) = table.as_object() {
+            for (key, offset) in map {
+                let Some(offset) = offset.as_i64() else {
+                    continue;
+                };
+                // key = group@topic@queueId
+                let parts: Vec<&str> = key.rsplitn(3, '@').collect();
+                if parts.len() != 3 {
+                    continue;
+                }
+                let Ok(queue_id) = parts[0].parse::<i32>() else {
+                    continue;
+                };
+                if queue_id < 0 || (queue_nums > 0 && queue_id >= queue_nums) {
+                    continue;
+                }
+                store.update_offset(parts[2], parts[1], queue_id, offset);
+                offsets += 1;
+            }
+        }
+        println!("imported {offsets} consumer offsets from {path}");
     }
     println!("imported {imported} records into {store_root} (queue-nums {queue_nums})");
 }

@@ -104,6 +104,64 @@ fn migrate_4x_imports_a_commitlog_into_the_store() {
 }
 
 #[test]
+fn migrate_4x_imports_consumer_offsets() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-migrate-offsets-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let log_path = dir.join("00000000000000000000");
+    std::fs::write(
+        &log_path,
+        encode_record("offset-topic", b"offset-0", "", 0, 0),
+    )
+    .unwrap();
+    let offset_path = dir.join("consumerOffset.json");
+    std::fs::write(
+        &offset_path,
+        r#"{"offsetTable":{"offset-group@offset-topic@0":1}}"#,
+    )
+    .unwrap();
+
+    let store_root = dir.join("store");
+    let imported = Command::new(env!("CARGO_BIN_EXE_migrate-4x"))
+        .arg("--commitlog")
+        .arg(&log_path)
+        .arg("--store-root")
+        .arg(&store_root)
+        .arg("--queue-nums")
+        .arg("1")
+        .arg("--consumer-offset-json")
+        .arg(&offset_path)
+        .output()
+        .expect("run migrate-4x import with offsets");
+    assert!(
+        imported.status.success(),
+        "import stderr: {}",
+        String::from_utf8_lossy(&imported.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&imported.stdout);
+    assert!(
+        stdout.contains("imported 1 consumer offsets"),
+        "stdout: {stdout}"
+    );
+
+    let store = mq_broker::store::BrokerStore::open(&store_root, 1).expect("open store");
+    assert_eq!(
+        store.query_offset("offset-group", "offset-topic", 0),
+        1,
+        "consumer offset must be imported"
+    );
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn migrate_4x_preserves_original_queue_ids() {
     let dir = std::env::temp_dir().join(format!(
         "mq-rust-migrate-queues-{}-{}",
