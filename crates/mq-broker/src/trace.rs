@@ -26,6 +26,9 @@ pub struct TraceEvent {
     pub timestamp: i64,
 }
 
+/// 4.9.8 trace data is written as normal messages to this system topic.
+pub const TRACE_TOPIC: &str = "RMQ_SYS_TRACE_TOPIC";
+
 /// 4.9.8 `org.apache.rocketmq.client.trace.TraceBean`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -333,6 +336,36 @@ impl TraceLog {
             .filter(|event| event.msg_id == msg_id)
             .cloned()
             .collect()
+    }
+
+    /// Parse a 4.9.8 `TraceContext` JSON body (the payload 4.9.8 clients send
+    /// to `RMQ_SYS_TRACE_TOPIC`) and index its beans into the trace log.
+    pub fn record_trace_payload(&self, body: &[u8]) -> bool {
+        let Ok(context) = serde_json::from_slice::<TraceContext>(body) else {
+            return false;
+        };
+        if context.trace_beans.is_empty() {
+            return false;
+        }
+        let event = match context.trace_type.as_str() {
+            "Pub" => "send",
+            "Sub" => "consume",
+            "Store" => "store",
+            "EndTransaction" => "end_transaction",
+            "Recall" => "recall",
+            other => other,
+        };
+        for bean in &context.trace_beans {
+            self.record(
+                event,
+                &bean.topic,
+                0,
+                0,
+                &bean.msg_id,
+                Some(context.group_name.as_str()),
+            );
+        }
+        true
     }
 
     /// Render the retained events in the 4.9.8 `TraceContext` JSON shape so

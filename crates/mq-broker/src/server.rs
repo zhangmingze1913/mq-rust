@@ -1023,6 +1023,12 @@ async fn handle_command(
                 .message_bytes
                 .fetch_add(body_len, std::sync::atomic::Ordering::Relaxed);
             if !is_transaction {
+                if saved.topic == crate::trace::TRACE_TOPIC
+                    && config.trace.record_trace_payload(&saved.body)
+                {
+                    // 4.9.8 clients write TraceContext JSON to the trace topic;
+                    // its beans are indexed here instead of one generic event.
+                }
                 config.trace.record(
                     "send",
                     &saved.topic,

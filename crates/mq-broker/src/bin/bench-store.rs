@@ -77,9 +77,12 @@ fn main() {
             }
         };
         let open_ms = started.elapsed().as_millis();
-        let (count, bytes) = store.topic_stats().into_iter().fold((0usize, 0u64), |acc, stats| {
-            (acc.0 + stats.1, acc.1 + stats.2)
-        });
+        let (count, bytes) = store
+            .topic_stats()
+            .into_iter()
+            .fold((0usize, 0u64), |acc, stats| {
+                (acc.0 + stats.1, acc.1 + stats.2)
+            });
         println!(
             "open_only ms={open_ms} snapshot={} messages={count} bytes={bytes}",
             store.restored_from_snapshot()
