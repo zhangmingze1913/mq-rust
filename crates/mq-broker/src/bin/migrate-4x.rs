@@ -85,6 +85,7 @@ fn main() {
                         body: message.body.to_vec(),
                         topic: message.topic,
                         properties: message.properties,
+                        crc_valid: true,
                     });
                 }
             }
@@ -147,6 +148,10 @@ fn main() {
         }
     }
     let total_body: usize = records.iter().map(|record| record.body.len()).sum();
+    let bad_crc = records.iter().filter(|record| !record.crc_valid).count();
+    if bad_crc > 0 {
+        eprintln!("warning: {bad_crc} record(s) have a body CRC mismatch; importing anyway");
+    }
     println!(
         "parsed {} records ({} body bytes) from {}",
         records.len(),

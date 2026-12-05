@@ -1,7 +1,7 @@
 //! R650: import a 4.9.x CommitLog into an mq-rust store with `migrate-4x`.
 use std::process::Command;
 
-const MAGIC: u32 = 0xAABB_CCDD;
+const MAGIC: u32 = mq_broker::commitlog4x::MESSAGE_MAGIC_CODE;
 const FIXED: usize = 88;
 
 fn encode_record(

@@ -14,8 +14,14 @@
 //! declared sizes and the body CRC so a corrupted or truncated file is rejected
 //! instead of silently importing garbage.
 
-pub const MESSAGE_MAGIC_CODE: u32 = 0xAABB_CCDD;
+// Apache RocketMQ 4.9.8 CommitLog.java:
+//   MESSAGE_MAGIC_CODE = -626843481  -> 0xDAA320A7
+//   BLANK_MAGIC_CODE   = -875286124  -> 0xCBD43194
+// Older 3.x/4.x snapshots used 0xAABBCCDD; accept it for compatibility.
+pub const MESSAGE_MAGIC_CODE: u32 = 0xDAA3_20A7;
+pub const LEGACY_MESSAGE_MAGIC_CODE: u32 = 0xAABB_CCDD;
 pub const MESSAGE_MAGIC_CODE_V2: u32 = 0xAABB_CCDE;
+pub const BLANK_MAGIC_CODE: u32 = 0xCBD4_3194;
 const FIXED_LENGTH: usize = 88;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +42,10 @@ pub struct CommitLogRecord {
     pub body: Vec<u8>,
     pub topic: String,
     pub properties: String,
+    /// False when the stored body CRC does not match the body. The record
+    /// framing (totalSize/magic/lengths) is still valid, so migration keeps the
+    /// message but reports the mismatch.
+    pub crc_valid: bool,
 }
 
 fn be_i32(bytes: &[u8], at: usize) -> i32 {
@@ -60,11 +70,12 @@ pub fn parse_commitlog(bytes: &[u8]) -> Result<Vec<CommitLogRecord>, String> {
     let mut records = Vec::new();
     let mut at = 0usize;
     while at + 4 <= bytes.len() {
-        let total_size = be_i32(bytes, at) as usize;
-        if total_size == 0 {
+        let total_size = be_i32(bytes, at);
+        if total_size == 0 || total_size as u32 == BLANK_MAGIC_CODE {
             // Pre-allocated blank region at the tail of a CommitLog file.
             break;
         }
+        let total_size = total_size as usize;
         if total_size < FIXED_LENGTH || at + total_size > bytes.len() {
             return Err(format!(
                 "record at {at}: invalid totalSize {total_size} (file {})",
@@ -73,7 +84,10 @@ pub fn parse_commitlog(bytes: &[u8]) -> Result<Vec<CommitLogRecord>, String> {
         }
         let record = &bytes[at..at + total_size];
         let magic = u32::from_be_bytes([record[4], record[5], record[6], record[7]]);
-        if magic != MESSAGE_MAGIC_CODE && magic != MESSAGE_MAGIC_CODE_V2 {
+        if magic != MESSAGE_MAGIC_CODE
+            && magic != LEGACY_MESSAGE_MAGIC_CODE
+            && magic != MESSAGE_MAGIC_CODE_V2
+        {
             return Err(format!("record at {at}: bad magic {magic:#010X}"));
         }
         let body_crc = u32::from_be_bytes([record[8], record[9], record[10], record[11]]);
@@ -85,11 +99,7 @@ pub fn parse_commitlog(bytes: &[u8]) -> Result<Vec<CommitLogRecord>, String> {
         }
         let body = &record[body_start..body_end];
         let crc = crc32fast::hash(body);
-        if body_crc != 0 && crc != body_crc {
-            return Err(format!(
-                "record at {at}: body crc mismatch {crc:#010X} != {body_crc:#010X}"
-            ));
-        }
+        let crc_valid = body_crc == 0 || crc == body_crc;
         let topic_length = record[body_end] as usize;
         let topic_start = body_end + 1;
         let topic_end = topic_start + topic_length;
@@ -127,6 +137,7 @@ pub fn parse_commitlog(bytes: &[u8]) -> Result<Vec<CommitLogRecord>, String> {
             body: body.to_vec(),
             topic,
             properties,
+            crc_valid,
         });
         at += total_size;
     }
@@ -242,7 +253,12 @@ mod tests {
 
         let mut body_corrupted = encode_record("topic-a", b"hello", "", 0);
         body_corrupted[FIXED_LENGTH] ^= 0x01;
-        assert!(parse_commitlog(&body_corrupted).is_err());
+        let records = parse_commitlog(&body_corrupted).expect("framing stays valid");
+        assert_eq!(records.len(), 1);
+        assert!(
+            !records[0].crc_valid,
+            "a body CRC mismatch is reported, not fatal"
+        );
 
         let truncated = encode_record("topic-a", b"hello", "", 0);
         assert!(parse_commitlog(&truncated[..FIXED_LENGTH / 2]).is_err());
@@ -268,6 +284,7 @@ mod tests {
                 body: b"exported-0".to_vec(),
                 topic: "export-topic".to_string(),
                 properties: "TAGS\u{1}tag\u{2}".to_string(),
+                crc_valid: true,
             },
             CommitLogRecord {
                 physical_offset: 0,
@@ -286,6 +303,7 @@ mod tests {
                 body: b"exported-1".to_vec(),
                 topic: "export-topic".to_string(),
                 properties: String::new(),
+                crc_valid: true,
             },
         ];
         let bytes = encode_commitlog(&records);
