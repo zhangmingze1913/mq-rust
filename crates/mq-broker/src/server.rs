@@ -2450,47 +2450,20 @@ async fn handle_command(
             ))
         }
         202 => {
-            let topic = ext
-                .and_then(|m| m.get("topic"))
-                .map(String::as_str)
-                .unwrap_or_default();
-            let mut offset_table = serde_json::Map::new();
-            for queue_id in 0..config.store.queue_nums() {
-                let key = format!(
-                    "{{\"topic\":\"{topic}\",\"brokerName\":\"{}\",\"queueId\":{queue_id}}}",
-                    config.broker_name
-                );
-                offset_table.insert(
-                    key,
+            // 4.9.8 TopicStatsTable: per-topic put/get counters and sizes.
+            let mut stats = serde_json::Map::new();
+            for (topic, count, bytes) in config.store.topic_stats() {
+                stats.insert(
+                    topic,
                     serde_json::json!({
-                        "minOffset": config.store.min_offset(topic, queue_id),
-                        "maxOffset": config.store.max_offset(topic, queue_id),
-                        "lastUpdateTimestamp": mq_common::now_ms(),
+                        "topicPutNums": count,
+                        "topicPutSize": bytes,
+                        "topicGetNums": 0,
+                        "topicGetSize": 0,
                     }),
                 );
             }
-            let body = serde_json::json!({ "offsetTable": offset_table });
-            Ok(Some(
-                RemotingCommand::response(response_code::SUCCESS, opaque)
-                    .with_body(serde_json::to_vec(&body).unwrap_or_default()),
-            ))
-        }
-        204 => {
-            let group = ext
-                .and_then(|m| m.get("producerGroup"))
-                .map(String::as_str)
-                .unwrap_or_default();
-            let mut connection_set = Vec::new();
-            for client_id in config.store.producer_clients(group) {
-                let addr = config.store.producer_addr(&client_id);
-                connection_set.push(serde_json::json!({
-                    "clientId": client_id,
-                    "clientAddr": addr,
-                    "language": "JAVA",
-                    "version": 409
-                }));
-            }
-            let body = serde_json::json!({ "connectionSet": connection_set });
+            let body = serde_json::json!({ "topicStatsTable": stats });
             Ok(Some(
                 RemotingCommand::response(response_code::SUCCESS, opaque)
                     .with_body(serde_json::to_vec(&body).unwrap_or_default()),

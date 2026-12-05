@@ -804,3 +804,48 @@ fn management_codes_added_by_r706_respond() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn topic_stats_table_reports_put_counts() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-topic-stats-202-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, seq);
+        send.put_ext("producerGroup", "stats202-producer");
+        send.put_ext("topic", "stats202-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from_static(b"stats-202-body");
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
+
+    let stats = call(&mut stream, RemotingCommand::request(202, 10));
+    assert_eq!(stats.code, response_code::SUCCESS, "{stats:?}");
+    let body: serde_json::Value = serde_json::from_slice(&stats.body).expect("stats json");
+    let table = body["topicStatsTable"]
+        .as_object()
+        .expect("topicStatsTable");
+    let entry = table.get("stats202-topic").expect("topic entry");
+    assert_eq!(entry["topicPutNums"].as_u64(), Some(2));
+    assert!(entry["topicPutSize"].as_u64().unwrap_or(0) > 0);
+    assert_eq!(entry["topicGetNums"].as_u64(), Some(0));
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
