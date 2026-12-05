@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 验收二次全绿（R722）：`acceptance.sh full` 未触发 sdk_lazy 重试。
 - lazy 稳定性：lazy open 保留已提交位点（新增单测）；lazy smoke 第二阶段改用独立消费组，连续两次通过。
 - 验收 full 模式：`gate/sdk4/sdk5/sdk_lazy/migrate_100k` 全 PASS（R720）。
 - 一键验收：`scripts/acceptance.sh`（gate/sdk4/sdk5/lazy，可选迁移与 Docker 集群）quick 全绿。
