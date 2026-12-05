@@ -634,6 +634,35 @@ fn flush_timeout_exceeded(sync: bool, elapsed_ms: u64, timeout_ms: u64) -> bool 
     sync && timeout_ms > 0 && elapsed_ms > timeout_ms
 }
 
+/// 4.9.8 `topicConfigTable` shape shared by GET_ALL_TOPIC_CONFIG and
+/// GET_TOPIC_CONFIG_LIST.
+fn topic_config_table(
+    config: &BrokerConfig,
+    topics: Option<&[String]>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let names: Vec<String> = match topics {
+        Some(list) if !list.is_empty() => list.to_vec(),
+        _ => config.store.topic_names(),
+    };
+    let queues = config.store.queue_nums();
+    let mut table = serde_json::Map::new();
+    for topic in names {
+        table.insert(
+            topic.clone(),
+            serde_json::json!({
+                "topicName": topic,
+                "readQueueNums": queues,
+                "writeQueueNums": queues,
+                "perm": 6,
+                "topicSysFlag": 0,
+                "topicFilterType": "SINGLE_TAG",
+                "order": false,
+            }),
+        );
+    }
+    table
+}
+
 async fn handle_command(
     cmd: RemotingCommand,
     config: &BrokerConfig,
@@ -1458,6 +1487,36 @@ async fn handle_command(
                     .with_body(bytes::Bytes::from(body)),
             ))
         }
+        request_code::GET_TOPIC_CONFIG_LIST => {
+            let requested = ext
+                .and_then(|m| m.get("topicList"))
+                .map(String::as_str)
+                .unwrap_or("")
+                .to_string();
+            let topics: Vec<String> = if requested.is_empty() {
+                Vec::new()
+            } else {
+                requested
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|topic| !topic.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            };
+            let table = topic_config_table(config, Some(&topics));
+            let body = serde_json::json!({ "topicConfigTable": table });
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_body(bytes::Bytes::from(body.to_string())),
+            ))
+        }
+        request_code::GET_TOPIC_NAME_LIST | request_code::GET_TOPICS_BY_CLUSTER => {
+            let body = serde_json::json!({ "topicList": config.store.topic_names() });
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_body(bytes::Bytes::from(body.to_string())),
+            ))
+        }
         request_code::GET_BROKER_CLUSTER_INFO => {
             let addr = format!("{}:{}", config.listen.ip(), config.store_port);
             let mut table = serde_json::Map::new();
@@ -1724,17 +1783,11 @@ async fn handle_command(
             )))
         }
         21 => {
-            let mut topics = config.store.topic_names();
-            if !topics.iter().any(|t| t == "TBW102") {
-                topics.push("TBW102".to_string());
-            }
-            let body = serde_json::json!({
-                "topicList": topics,
-                "brokerAddr": config.listen.to_string()
-            });
+            let table = topic_config_table(config, None);
+            let body = serde_json::json!({ "topicConfigTable": table });
             Ok(Some(
                 RemotingCommand::response(response_code::SUCCESS, opaque)
-                    .with_body(serde_json::to_vec(&body).unwrap_or_default()),
+                    .with_body(bytes::Bytes::from(body.to_string())),
             ))
         }
         200 => {

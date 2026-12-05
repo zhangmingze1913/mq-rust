@@ -369,6 +369,10 @@ pub mod request_code {
     pub const GET_SYSTEM_TOPIC_LIST_FROM_BROKER: i32 = 305;
     pub const GET_SYSTEM_TOPIC_LIST_FROM_NS: i32 = 304;
     pub const GET_BROKER_CONFIG: i32 = 26;
+    pub const GET_ALL_TOPIC_CONFIG: i32 = 21;
+    pub const GET_TOPIC_CONFIG_LIST: i32 = 22;
+    pub const GET_TOPIC_NAME_LIST: i32 = 23;
+    pub const GET_TOPICS_BY_CLUSTER: i32 = 224;
     pub const REGISTER_BROKER: i32 = 103;
     pub const UNREGISTER_BROKER: i32 = 104;
 }
