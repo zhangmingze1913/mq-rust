@@ -153,6 +153,21 @@ fn admin_commands_require_an_admin_account() {
     let allowed = call(&mut stream, signed(215, 2, "admin-key", "admin-secret"));
     assert_eq!(allowed.code, response_code::SUCCESS, "allowed: {allowed:?}");
 
+    // Other management commands are admin-gated too (34/220/315/328).
+    for (opaque, code) in [(10, 34), (11, 220), (12, 315), (13, 328)] {
+        let denied = call(&mut stream, signed(code, opaque, "user-key", "user-secret"));
+        assert_eq!(
+            denied.code,
+            response_code::NO_PERMISSION,
+            "code {code} must be admin-only: {denied:?}"
+        );
+        assert!(denied
+            .remark
+            .as_deref()
+            .unwrap_or_default()
+            .contains("admin permission required"));
+    }
+
     // Admin-only gating does not block regular writes.
     let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, 3);
     send.put_ext("AccessKey", "user-key");

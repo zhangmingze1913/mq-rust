@@ -736,11 +736,17 @@ async fn handle_command(
             ));
         }
         // 4.9.8 admin-only broker-management commands.
-        const ADMIN_COMMANDS: [i32; 4] = [
+        const ADMIN_COMMANDS: [i32; 10] = [
             17,  // UPDATE_AND_CREATE_TOPIC
             215, // DELETE_TOPIC_IN_BROKER
             200, // UPDATE_AND_CREATE_SUBSCRIPTIONGROUP
             207, // DELETE_SUBSCRIPTIONGROUP
+            34,  // GET_BROKER_CONFIG
+            220, // RESET_CONSUMER_CLIENT_OFFSET
+            305, // GET_CONSUMER_STATUS
+            315, // VIEW_BROKER_STATS_DATA
+            317, // GET_BROKER_CONSUME_STATS
+            328, // GET_ALL_PRODUCER_INFO
         ];
         if ADMIN_COMMANDS.contains(&cmd.code)
             && !policy.is_admin(access_key.map(String::as_str).unwrap_or_default())
