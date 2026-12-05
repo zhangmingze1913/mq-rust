@@ -1268,3 +1268,58 @@ fn reset_consumer_client_offset() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn reset_offset_parameter_validation() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-reset-bounds-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 2);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    // 220 without a group/topic is rejected.
+    let response = call(&mut stream, RemotingCommand::request(220, 1));
+    assert_eq!(response.code, response_code::SYSTEM_ERROR, "{response:?}");
+    assert!(response
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("required"));
+
+    // 220 with queueId=-1 resets every queue.
+    let mut reset_all = RemotingCommand::request(220, 2);
+    reset_all.put_ext("consumerGroup", "all-group");
+    reset_all.put_ext("topic", "all-topic");
+    reset_all.put_ext("queueId", "-1");
+    reset_all.put_ext("resetOffset", "3");
+    assert_eq!(call(&mut stream, reset_all).code, response_code::SUCCESS);
+    let offsets = call(&mut stream, RemotingCommand::request(43, 3));
+    let body: serde_json::Value = serde_json::from_slice(&offsets.body).expect("offsets");
+    assert_eq!(body["all-group"]["all-topic@0"].as_i64(), Some(3));
+    assert_eq!(body["all-group"]["all-topic@1"].as_i64(), Some(3));
+
+    // 222 without queueId/offset is rejected.
+    let mut bad = RemotingCommand::request(222, 4);
+    bad.put_ext("consumerGroup", "bad-group");
+    bad.put_ext("topic", "bad-topic");
+    let response = call(&mut stream, bad);
+    assert_eq!(response.code, response_code::SYSTEM_ERROR, "{response:?}");
+    assert!(response
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("queueId"));
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
