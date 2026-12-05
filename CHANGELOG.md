@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 阶段复核（R694）：`docs/35` 重写为 R571–R693 的 G1–G23 归档、证据入口与 1.0 验收门槛。
 - 307 路由：优先按请求 `clientId` 精确投递，无匹配时才回退组内任一连接。
 - 307 真代理：`GET_CONSUMER_RUNNING_INFO` 转发给在线消费者并按 opaque 关联响应（5s 超时降级）。
 - admin 覆盖：`ADMIN_COMMANDS` 扩到 10 个（34/220/305/315/317/328），普通账号调用返回 `NO_PERMISSION`。
