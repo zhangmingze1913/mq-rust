@@ -1980,84 +1980,68 @@ async fn handle_command(
         request_code::VIEW_BROKER_STATS_DATA => {
             let stats_name = request_field(ext, &cmd.body, "statsName");
             let stats_key = request_field(ext, &cmd.body, "statsKey");
-            let sum = if stats_name == "SEND_NUMS" {
+            if stats_name != "SEND_NUMS" && stats_name != "CONSUME_NUMS" {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark(format!("The stats <{stats_name}> <{stats_key}> not exist")),
+                ));
+            }
+            let window_secs = STATS_WINDOW.as_secs_f64();
+            let produce_root =
+                PRODUCED_WINDOW.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+            let (count, total_ms) = if stats_name == "SEND_NUMS" {
                 let topics = if stats_key.is_empty() {
                     config.store.topic_names()
                 } else {
                     vec![stats_key.clone()]
                 };
-                topics
-                    .iter()
-                    .map(|topic| {
-                        (0..config.store.queue_nums())
-                            .map(|queue_id| {
-                                (config.store.max_offset(topic, queue_id)
-                                    - config.store.min_offset(topic, queue_id))
-                                .max(0)
-                            })
-                            .sum::<i64>()
-                    })
-                    .sum::<i64>()
-            } else if stats_name == "CONSUME_NUMS" {
-                config
-                    .store
-                    .subscription_groups()
-                    .iter()
-                    .flat_map(|group| config.store.consumer_offsets(group))
-                    .filter(|(topic, _, _)| stats_key.is_empty() || topic == &stats_key)
-                    .map(|(_, _, offset)| offset)
-                    .sum::<i64>()
+                topics.iter().fold((0u64, 0u64), |acc, topic| {
+                    let (count, ms) = window_totals(produce_root, topic);
+                    (acc.0 + count, acc.1 + ms)
+                })
             } else {
-                -1
-            };
-            if sum < 0 {
-                Ok(Some(
-                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
-                        .with_remark(format!("The stats <{stats_name}> <{stats_key}> not exist")),
-                ))
-            } else {
-                let window_secs = STATS_WINDOW.as_secs_f64();
-                let produce_root =
-                    PRODUCED_WINDOW.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-                let (count, total_ms) = if stats_name == "SEND_NUMS" {
-                    let topics = if stats_key.is_empty() {
-                        config.store.topic_names()
-                    } else {
-                        vec![stats_key.clone()]
-                    };
-                    topics.iter().fold((0u64, 0u64), |acc, topic| {
-                        let (count, ms) = window_totals(produce_root, topic);
-                        (acc.0 + count, acc.1 + ms)
-                    })
-                } else {
-                    let mut totals = (0u64, 0u64);
-                    for group in config.store.subscription_groups() {
-                        let (count, ms) = window_consumed(&group, stats_key.as_str());
-                        totals = (totals.0 + count, totals.1 + ms);
+                let consume_root =
+                    CONSUMED_WINDOW.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+                let mut map = consume_root.lock().unwrap();
+                let now = std::time::Instant::now();
+                let mut totals = (0u64, 0u64);
+                for ((_group, known), queue) in map.iter_mut() {
+                    if !stats_key.is_empty() && known != &stats_key {
+                        continue;
                     }
-                    totals
-                };
-                let tps = count as f64 / window_secs;
-                let avgpt = if count == 0 {
-                    0.0
-                } else {
-                    total_ms as f64 / count as f64
-                };
-                let item = serde_json::json!({
-                    "sum": sum,
-                    "tps": tps,
-                    "avgpt": avgpt,
-                });
-                let body = serde_json::json!({
-                    "statsMinute": item.clone(),
-                    "statsHour": item.clone(),
-                    "statsDay": item,
-                });
-                Ok(Some(
-                    RemotingCommand::response(response_code::SUCCESS, opaque)
-                        .with_body(bytes::Bytes::from(body.to_string())),
-                ))
-            }
+                    while queue
+                        .front()
+                        .is_some_and(|(at, _)| now.duration_since(*at) > STATS_WINDOW)
+                    {
+                        queue.pop_front();
+                    }
+                    for (_, latency) in queue.iter() {
+                        totals = (totals.0 + 1, totals.1 + latency);
+                    }
+                }
+                totals
+            };
+            let sum = count as i64;
+            let tps = count as f64 / window_secs;
+            let avgpt = if count == 0 {
+                0.0
+            } else {
+                total_ms as f64 / count as f64
+            };
+            let item = serde_json::json!({
+                "sum": sum,
+                "tps": tps,
+                "avgpt": avgpt,
+            });
+            let body = serde_json::json!({
+                "statsMinute": item.clone(),
+                "statsHour": item.clone(),
+                "statsDay": item,
+            });
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_body(bytes::Bytes::from(body.to_string())),
+            ))
         }
         request_code::GET_CONSUMER_RUNNING_INFO => {
             // 4.9.8 forwards this request to the consumer and relays its reply.

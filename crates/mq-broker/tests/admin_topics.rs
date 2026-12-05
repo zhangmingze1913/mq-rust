@@ -1072,3 +1072,65 @@ fn query_topic_consume_by_who_lists_groups() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stats_sum_uses_window_counts() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-stats-sum-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, seq);
+        send.put_ext("producerGroup", "sum-producer");
+        send.put_ext("topic", "sum-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from_static(b"sum-body");
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
+
+    let mut send_stats = RemotingCommand::request(request_code::VIEW_BROKER_STATS_DATA, 10);
+    send_stats.put_ext("statsName", "SEND_NUMS");
+    send_stats.put_ext("statsKey", "sum-topic");
+    let response = call(&mut stream, send_stats);
+    let body: serde_json::Value = serde_json::from_slice(&response.body).expect("send stats");
+    assert_eq!(body["statsMinute"]["sum"].as_i64(), Some(2));
+
+    let mut pull = RemotingCommand::request(request_code::PULL_MESSAGE, 20);
+    pull.put_ext("consumerGroup", "sum-group");
+    pull.put_ext("topic", "sum-topic");
+    pull.put_ext("queueId", "0");
+    pull.put_ext("queueOffset", "0");
+    pull.put_ext("maxMsgNums", "1");
+    pull.put_ext("sysFlag", "0");
+    pull.put_ext("commitOffset", "0");
+    pull.put_ext("suspendTimeoutMillis", "0");
+    pull.put_ext("subscription", "*");
+    pull.put_ext("subVersion", "1");
+    pull.put_ext("expressionType", "TAG");
+    assert_eq!(call(&mut stream, pull).code, response_code::SUCCESS);
+
+    let mut consume_stats = RemotingCommand::request(request_code::VIEW_BROKER_STATS_DATA, 30);
+    consume_stats.put_ext("statsName", "CONSUME_NUMS");
+    consume_stats.put_ext("statsKey", "sum-topic");
+    let response = call(&mut stream, consume_stats);
+    let body: serde_json::Value = serde_json::from_slice(&response.body).expect("consume stats");
+    assert_eq!(body["statsMinute"]["sum"].as_i64(), Some(1));
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
