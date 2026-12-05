@@ -177,6 +177,41 @@ fn broker_config_overrides() -> &'static std::sync::Mutex<std::collections::BTre
     BROKER_CONFIG_OVERRIDES.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeMap::new()))
 }
 
+/// Load persisted broker KV entries from `<store root>/broker-kv.json`.
+pub fn load_broker_kv(root: &std::path::Path) {
+    let path = root.join("broker-kv.json");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(entries) = serde_json::from_str::<Vec<(String, String, String)>>(&text) else {
+        tracing::warn!(path = %path.display(), "cannot parse broker kv file");
+        return;
+    };
+    let mut map = broker_kv().lock().unwrap();
+    for (namespace, key, value) in entries {
+        map.insert((namespace, key), value);
+    }
+}
+
+/// Persist the broker KV table so PUT/DELETE survive a restart.
+fn save_broker_kv(root: &std::path::Path) {
+    let entries: Vec<(String, String, String)> = broker_kv()
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|((namespace, key), value)| (namespace.clone(), key.clone(), value.clone()))
+        .collect();
+    let path = root.join("broker-kv.json");
+    match serde_json::to_vec(&entries) {
+        Ok(payload) => {
+            if let Err(err) = std::fs::write(&path, payload) {
+                tracing::warn!(path = %path.display(), %err, "cannot persist broker kv");
+            }
+        }
+        Err(err) => tracing::warn!(%err, "cannot encode broker kv"),
+    }
+}
+
 fn broker_kv() -> &'static std::sync::Mutex<HashMap<(String, String), String>> {
     BROKER_KV.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
@@ -1982,6 +2017,7 @@ async fn handle_command(
                 ))
             } else {
                 broker_kv().lock().unwrap().insert((namespace, key), value);
+                save_broker_kv(config.store.root());
                 Ok(Some(RemotingCommand::response(
                     response_code::SUCCESS,
                     opaque,
@@ -2022,10 +2058,13 @@ async fn handle_command(
                 .unwrap()
                 .remove(&(namespace.clone(), key.clone()));
             match removed {
-                Some(_) => Ok(Some(RemotingCommand::response(
-                    response_code::SUCCESS,
-                    opaque,
-                ))),
+                Some(_) => {
+                    save_broker_kv(config.store.root());
+                    Ok(Some(RemotingCommand::response(
+                        response_code::SUCCESS,
+                        opaque,
+                    )))
+                }
                 None => Ok(Some(
                     RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
                         .with_remark(format!("no config for {namespace}/{key}")),

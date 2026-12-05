@@ -1061,6 +1061,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         consumers,
         delivery_notify: Arc::clone(&delivery_notify),
     };
+    // R752: restore broker KV entries persisted by PUT_KV_CONFIG.
+    mq_broker::server::load_broker_kv(config.store.root());
     tracing::info!(namesrv = %namesrv, "broker configured (static route in R1)");
     if args.leader_lease {
         if let Some(tc_url) = &args.tc_url {
