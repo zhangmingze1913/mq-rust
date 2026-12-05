@@ -108,3 +108,36 @@ fn delayed_queue_is_recovered_from_the_schedule_topic() {
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn recalled_delay_is_not_resurrected_after_restart() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-schedule-recall-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let store = BrokerStore::open(&dir, 4).expect("open store");
+    let mut recalled = message();
+    recalled.msg_id = "recalled-msg".into();
+    store.schedule_delay(recalled, mq_common::now_ms() + 10_500);
+    assert!(store.cancel_delay("recalled-msg").is_some());
+
+    let mut kept = message();
+    kept.msg_id = "kept-msg".into();
+    store.schedule_delay(kept, mq_common::now_ms() + 10_500);
+    drop(store);
+
+    let store = BrokerStore::open(&dir, 4).expect("reopen store");
+    let restored = store.due_delayed(mq_common::now_ms() + 60_000);
+    assert_eq!(restored.len(), 1, "only the non-recalled delay recovers");
+    assert_eq!(restored[0].msg_id, "kept-msg");
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}

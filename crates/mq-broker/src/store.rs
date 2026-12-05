@@ -553,6 +553,8 @@ pub struct BrokerStore {
     /// Lite push consumer subscriptions: (group, bind topic) -> lite topics.
     lite_subscriptions: RwLock<HashMap<(String, String), std::collections::BTreeSet<String>>>,
     delayed: RwLock<HashMap<String, (StoredMessage, i64)>>,
+    /// msg ids whose SCHEDULE_TOPIC_XXXX copy must be ignored on recovery.
+    schedule_recalled: RwLock<std::collections::HashSet<String>>,
     cq: RwLock<HashMap<(String, i32), Mutex<ConsumeQueue>>>,
     cq_root: Option<PathBuf>,
     cq_segment_entries: AtomicU64,
@@ -610,6 +612,7 @@ impl BrokerStore {
             subscriptions: RwLock::new(HashMap::new()),
             lite_subscriptions: RwLock::new(HashMap::new()),
             delayed: RwLock::new(HashMap::new()),
+            schedule_recalled: RwLock::new(std::collections::HashSet::new()),
             cq: RwLock::new(HashMap::new()),
             cq_root: None,
             cq_segment_entries: AtomicU64::new(300_000),
@@ -825,6 +828,7 @@ impl BrokerStore {
             subscriptions: RwLock::new(HashMap::new()),
             lite_subscriptions: RwLock::new(HashMap::new()),
             delayed: RwLock::new(HashMap::new()),
+            schedule_recalled: RwLock::new(std::collections::HashSet::new()),
             cq: RwLock::new(HashMap::new()),
             cq_root,
             cq_segment_entries: AtomicU64::new(300_000),
@@ -932,6 +936,7 @@ impl BrokerStore {
         }
         store.load_retention();
         store.load_admin_meta();
+        store.load_schedule_recalled();
         store.repair_cq()?;
         store.recover_delayed_from_schedule();
         if std::env::var("MQ_COMPACT_COMMITLOG").as_deref() == Ok("1") {
@@ -1183,6 +1188,41 @@ impl BrokerStore {
         if let Ok(payload) = serde_json::to_vec(&entries) {
             let _ = std::fs::write(path, payload);
         }
+    }
+
+    fn schedule_recalled_path(&self) -> Option<PathBuf> {
+        self.cq_root
+            .as_ref()
+            .map(|root| root.join("schedule_recalled.json"))
+    }
+
+    fn persist_schedule_recalled(&self) {
+        let Some(path) = self.schedule_recalled_path() else {
+            return;
+        };
+        let ids: Vec<String> = self
+            .schedule_recalled
+            .read()
+            .unwrap()
+            .iter()
+            .cloned()
+            .collect();
+        if let Ok(payload) = serde_json::to_vec(&ids) {
+            let _ = std::fs::write(path, payload);
+        }
+    }
+
+    fn load_schedule_recalled(&self) {
+        let Some(path) = self.schedule_recalled_path() else {
+            return;
+        };
+        let Ok(text) = std::fs::read(&path) else {
+            return;
+        };
+        let Ok(ids) = serde_json::from_slice::<Vec<String>>(&text) else {
+            return;
+        };
+        self.schedule_recalled.write().unwrap().extend(ids);
     }
 
     fn load_retention(&self) {
@@ -2250,6 +2290,9 @@ impl BrokerStore {
 
     pub fn schedule_delay(&self, msg: StoredMessage, due_at_ms: i64) {
         self.persist_delay_event(&msg, due_at_ms, "scheduled");
+        if self.schedule_recalled.write().unwrap().remove(&msg.msg_id) {
+            self.persist_schedule_recalled();
+        }
         // 4.9.8 keeps delayed payloads under SCHEDULE_TOPIC_XXXX with the delay
         // level as queue id and REAL_TOPIC/REAL_QUEUE_ID in the properties.
         // Mirror that so admin tools and migrations see the same layout; the
@@ -2320,6 +2363,14 @@ impl BrokerStore {
                 if real_topic.is_empty() || !(1..=18).contains(&level) {
                     continue;
                 }
+                if self
+                    .schedule_recalled
+                    .read()
+                    .unwrap()
+                    .contains(&message.msg_id)
+                {
+                    continue;
+                }
                 let delay_ms = DELAY_LEVEL_SECONDS[(level - 1) as usize] * 1_000;
                 let due_at = message.store_timestamp + delay_ms;
                 let restored = StoredMessage {
@@ -2346,6 +2397,15 @@ impl BrokerStore {
         let removed = self.delayed.write().unwrap().remove(msg_id);
         if let Some((msg, due_at_ms)) = &removed {
             self.persist_delay_event(msg, *due_at_ms, "recalled");
+        }
+        if removed.is_some() {
+            // Tombstone the persisted schedule copy so a restart does not
+            // resurrect a recalled delay.
+            self.schedule_recalled
+                .write()
+                .unwrap()
+                .insert(msg_id.to_string());
+            self.persist_schedule_recalled();
         }
         removed.map(|(msg, _)| msg)
     }
