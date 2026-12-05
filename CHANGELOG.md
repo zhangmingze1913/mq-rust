@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 阶段收口（R748）：303 项测试与证据矩阵归档，docs/37 数字校正。
 - CQ/索引迁移结论（R747）：二进制拷贝不可行（物理偏移重写），以导入重建代替。
 - 28 运行时信息返回真实总消息数/最早时间/put TPS；R746 补消费侧计数与 get TPS。
 
