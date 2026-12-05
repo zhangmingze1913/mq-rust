@@ -16,9 +16,12 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 pub struct AclFile {
     #[serde(default)]
     pub accounts: Vec<AclAccount>,
+    /// 4.9.8 `globalWhiteRemoteAddresses`: peers that bypass ACL entirely.
+    #[serde(default, rename = "globalWhiteRemoteAddresses")]
+    pub global_white: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct AclAccount {
     #[serde(rename = "accessKey")]
     pub access_key: String,
@@ -28,9 +31,18 @@ pub struct AclAccount {
     pub permissions: Vec<AclPermission>,
     #[serde(default, rename = "whiteRemoteAddress")]
     pub white_remote_address: Option<String>,
+    /// 4.9.8 `admin: true` bypasses topic/group permission checks.
+    #[serde(default)]
+    pub admin: bool,
+    /// 4.9.8 `defaultTopicPerm` fallback when no topic rule matches.
+    #[serde(default, rename = "defaultTopicPerm")]
+    pub default_topic_perm: Option<String>,
+    /// 4.9.8 `defaultGroupPerm` fallback when no group rule matches.
+    #[serde(default, rename = "defaultGroupPerm")]
+    pub default_group_perm: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct AclPermission {
     #[serde(default = "star")]
     pub topic: String,
@@ -38,6 +50,34 @@ pub struct AclPermission {
     pub group: String,
     #[serde(default = "deny")]
     pub perm: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PlainAclFile {
+    #[serde(default, rename = "globalWhiteRemoteAddresses")]
+    global_white: Vec<String>,
+    #[serde(default)]
+    accounts: Vec<PlainAclAccount>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PlainAclAccount {
+    #[serde(rename = "accessKey")]
+    access_key: String,
+    #[serde(rename = "secretKey")]
+    secret_key: String,
+    #[serde(default, rename = "whiteRemoteAddress")]
+    white_remote_address: Option<String>,
+    #[serde(default)]
+    admin: bool,
+    #[serde(default, rename = "defaultTopicPerm")]
+    default_topic_perm: Option<String>,
+    #[serde(default, rename = "defaultGroupPerm")]
+    default_group_perm: Option<String>,
+    #[serde(default, rename = "topicPerms")]
+    topic_perms: Vec<String>,
+    #[serde(default, rename = "groupPerms")]
+    group_perms: Vec<String>,
 }
 
 fn star() -> String {
@@ -51,17 +91,78 @@ fn deny() -> String {
 #[derive(Debug, Default)]
 pub struct AclPolicy {
     accounts: HashMap<String, AclAccount>,
+    global_white: Vec<String>,
 }
 
 impl AclPolicy {
     pub fn load(path: &str) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let file: AclFile = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        let mut accounts = HashMap::new();
-        for account in file.accounts {
-            accounts.insert(account.access_key.clone(), account);
+        if text.trim_start().starts_with('{') {
+            let file: AclFile = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            let mut accounts = HashMap::new();
+            for account in file.accounts {
+                accounts.insert(account.access_key.clone(), account);
+            }
+            return Ok(Self {
+                accounts,
+                global_white: file.global_white,
+            });
         }
-        Ok(Self { accounts })
+        Self::load_plain_acl(&text)
+    }
+
+    /// Parse the RocketMQ 4.9.8 `plain_acl.yml` layout:
+    ///
+    /// ```yaml
+    /// globalWhiteRemoteAddresses:
+    ///   - 10.10.10.*
+    /// accounts:
+    ///   - accessKey: rocketmq2
+    ///     secretKey: 12345678
+    ///     admin: false
+    ///     defaultTopicPerm: DENY
+    ///     defaultGroupPerm: SUB
+    ///     topicPerms:
+    ///       - topicA=WRITE
+    ///     groupPerms:
+    ///       - groupA=SUB
+    /// ```
+    fn load_plain_acl(text: &str) -> Result<Self, String> {
+        let file: PlainAclFile = serde_yaml::from_str(text).map_err(|e| e.to_string())?;
+        let mut accounts = HashMap::new();
+        for plain in file.accounts {
+            let mut permissions = Vec::new();
+            for entry in plain.topic_perms {
+                let (topic, perm) = split_perm(&entry)?;
+                permissions.push(AclPermission {
+                    topic,
+                    group: "*".to_string(),
+                    perm,
+                });
+            }
+            for entry in plain.group_perms {
+                let (group, perm) = split_perm(&entry)?;
+                permissions.push(AclPermission {
+                    topic: "*".to_string(),
+                    group,
+                    perm,
+                });
+            }
+            let account = AclAccount {
+                access_key: plain.access_key.clone(),
+                secret_key: plain.secret_key,
+                permissions,
+                white_remote_address: plain.white_remote_address,
+                admin: plain.admin,
+                default_topic_perm: plain.default_topic_perm,
+                default_group_perm: plain.default_group_perm,
+            };
+            accounts.insert(plain.access_key, account);
+        }
+        Ok(Self {
+            accounts,
+            global_white: file.global_white,
+        })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -79,6 +180,9 @@ impl AclPolicy {
         let Some(account) = self.accounts.get(access_key) else {
             return false;
         };
+        if self.peer_globally_white(peer) || account.admin {
+            return true;
+        }
         if let Some(white) = &account.white_remote_address {
             if !ip_matches(white, peer) {
                 return false;
@@ -97,6 +201,13 @@ impl AclPolicy {
                 allowed = true;
             }
         }
+        if !allowed {
+            allowed = account
+                .default_topic_perm
+                .as_deref()
+                .map(|perm| perm_allows(perm, action))
+                .unwrap_or(false);
+        }
         allowed
     }
 
@@ -112,6 +223,9 @@ impl AclPolicy {
         let Some(account) = self.accounts.get(access_key) else {
             return false;
         };
+        if self.peer_globally_white(peer) || account.admin {
+            return true;
+        }
         if let Some(white) = &account.white_remote_address {
             if !ip_matches(white, peer) {
                 return false;
@@ -131,8 +245,33 @@ impl AclPolicy {
                 allowed = true;
             }
         }
+        if !allowed {
+            allowed = account
+                .default_group_perm
+                .as_deref()
+                .map(|perm| perm_allows(perm, action))
+                .unwrap_or(false);
+        }
         allowed
     }
+
+    fn peer_globally_white(&self, peer: &str) -> bool {
+        self.global_white
+            .iter()
+            .any(|pattern| ip_matches(pattern, peer))
+    }
+}
+
+fn perm_allows(perm: &str, action: &str) -> bool {
+    let perm = perm.to_ascii_uppercase();
+    perm == "ANY" || perm == "ALL" || perm == action
+}
+
+fn split_perm(entry: &str) -> Result<(String, String), String> {
+    let (name, perm) = entry
+        .split_once('=')
+        .ok_or_else(|| format!("ACL entry must be <name>=<permission>: {entry}"))?;
+    Ok((name.trim().to_string(), perm.trim().to_string()))
 }
 
 fn group_matches(pattern: &str, group: &str) -> bool {
@@ -211,9 +350,13 @@ mod tests {
                     },
                 ],
                 white_remote_address: Some("127.0.0.1".into()),
+                ..Default::default()
             },
         );
-        AclPolicy { accounts }
+        AclPolicy {
+            accounts,
+            global_white: Vec::new(),
+        }
     }
 
     #[test]
@@ -238,5 +381,73 @@ mod tests {
         assert!(ip_matches("2001:db8::/32", "2001:db8::1"));
         assert!(!ip_matches("2001:db8::/32", "2001:db9::1"));
         assert!(!ip_matches("127.0.0.0/33", "127.0.0.1"));
+    }
+
+    fn temp_acl_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-acl-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn loads_plain_acl_yaml() {
+        let dir = temp_acl_dir("plain");
+        let path = dir.join("plain_acl.yml");
+        std::fs::write(
+            &path,
+            r#"globalWhiteRemoteAddresses:
+  - 10.10.10.*
+accounts:
+  - accessKey: rocketmq2
+    secretKey: 12345678
+    admin: false
+    defaultTopicPerm: DENY
+    defaultGroupPerm: SUB
+    topicPerms:
+      - topicA=WRITE
+    groupPerms:
+      - groupA=SUB
+  - accessKey: admin-key
+    secretKey: admin-secret
+    admin: true
+"#,
+        )
+        .unwrap();
+        let policy = AclPolicy::load(path.to_str().unwrap()).expect("load plain acl");
+        assert_eq!(policy.secret("rocketmq2"), Some("12345678"));
+        assert!(policy.allows("rocketmq2", "topicA", "WRITE", "10.0.0.1"));
+        assert!(!policy.allows("rocketmq2", "topicA", "READ", "10.0.0.1"));
+        // defaultTopicPerm=DENY applies when no topic rule matches.
+        assert!(!policy.allows("rocketmq2", "topicB", "READ", "10.0.0.1"));
+        // globalWhiteRemoteAddresses bypasses the account rules.
+        assert!(policy.allows("rocketmq2", "topicB", "READ", "10.10.10.5"));
+        // admin accounts bypass permission checks.
+        assert!(policy.allows("admin-key", "anything", "WRITE", "10.0.0.1"));
+        assert!(policy.allows_group("rocketmq2", "topicA", "groupA", "SUB", "10.0.0.1"));
+        assert!(policy.allows_group("rocketmq2", "topicA", "groupZ", "SUB", "10.0.0.1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn still_loads_the_legacy_json_acl() {
+        let dir = temp_acl_dir("json");
+        let path = dir.join("acl.json");
+        std::fs::write(
+            &path,
+            r#"{"accounts":[{"accessKey":"k","secretKey":"s","permissions":[{"topic":"T","perm":"WRITE"}]}]}"#,
+        )
+        .unwrap();
+        let policy = AclPolicy::load(path.to_str().unwrap()).expect("load json acl");
+        assert_eq!(policy.secret("k"), Some("s"));
+        assert!(policy.allows("k", "T", "WRITE", "127.0.0.1"));
+        assert!(!policy.allows("k", "other", "WRITE", "127.0.0.1"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
