@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 真实 4.9.8 数据验证：启动真实 broker 写入数据后 `migrate-4x` 解析成功；修正 CommitLog magic 为 4.9.8 的 `0xDAA320A7`/`0xCBD43194`（兼容旧值），CRC 不匹配降级为警告。
 - 4.9.8 迁移增强：`migrate-4x --commitlog <dir>` 按文件名顺序扫描多分段；新增 `--export-4x` 把 mq-rust store 导出为 4.9.x CommitLog（`encode_commitlog`）。
 - 4.9.8 CommitLog 导入：新增 `commitlog4x` 解析器（magic/长度/CRC 校验）与 `migrate-4x` 工具（dry-run + 导入 mq-rust store）。
 - 4.9.8 管理码 303/321：`QUERY_CONSUME_TIME_SPAN` 返回每队列时间跨度/延迟；`QUERY_CONSUME_QUEUE` 返回 min/max index 与队列数据。
