@@ -656,3 +656,94 @@ fn pull_message_respects_the_requested_queue() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stats_report_real_tps_after_send_and_pull() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-stats-tps-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, seq);
+        send.put_ext("producerGroup", "stats-producer");
+        send.put_ext("topic", "stats-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from_static(b"stats-body");
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
+
+    let mut stats = RemotingCommand::request(request_code::VIEW_BROKER_STATS_DATA, 10);
+    stats.put_ext("statsName", "SEND_NUMS");
+    stats.put_ext("statsKey", "stats-topic");
+    let response = call(&mut stream, stats);
+    assert_eq!(response.code, response_code::SUCCESS);
+    let body: serde_json::Value = serde_json::from_slice(&response.body).expect("stats json");
+    let tps = body["statsMinute"]["tps"].as_f64().unwrap_or(0.0);
+    assert!(tps > 0.0, "send tps must be real: {body}");
+
+    let mut pull = RemotingCommand::request(request_code::PULL_MESSAGE, 20);
+    pull.put_ext("consumerGroup", "stats-group");
+    pull.put_ext("topic", "stats-topic");
+    pull.put_ext("queueId", "0");
+    pull.put_ext("queueOffset", "0");
+    pull.put_ext("maxMsgNums", "10");
+    pull.put_ext("sysFlag", "0");
+    pull.put_ext("commitOffset", "0");
+    pull.put_ext("suspendTimeoutMillis", "0");
+    pull.put_ext("subscription", "*");
+    pull.put_ext("subVersion", "1");
+    pull.put_ext("expressionType", "TAG");
+    let pulled = call(&mut stream, pull);
+    assert_eq!(pulled.code, response_code::SUCCESS, "pull: {pulled:?}");
+
+    // Register the consumer group's offset so 317 lists it.
+    let mut commit = RemotingCommand::request(request_code::UPDATE_CONSUMER_OFFSET, 25);
+    commit.put_ext("consumerGroup", "stats-group");
+    commit.put_ext("topic", "stats-topic");
+    commit.put_ext("queueId", "0");
+    commit.put_ext("commitOffset", "0");
+    assert_eq!(call(&mut stream, commit).code, response_code::SUCCESS);
+
+    let mut consume = RemotingCommand::request(request_code::GET_BROKER_CONSUME_STATS, 30);
+    consume.put_ext("consumerGroup", "stats-group");
+    let response = call(&mut stream, consume);
+    assert_eq!(response.code, response_code::SUCCESS);
+    let body: serde_json::Value =
+        serde_json::from_slice(&response.body).expect("consume stats json");
+    let list = body["consumeStatsList"].as_array().expect("stats list");
+    let any_tps = list.iter().any(|entry| {
+        entry
+            .as_object()
+            .map(|map| {
+                map.values().any(|stats| {
+                    stats
+                        .as_array()
+                        .map(|rows| {
+                            rows.iter()
+                                .any(|row| row["consumeTps"].as_f64().unwrap_or(0.0) > 0.0)
+                        })
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false)
+    });
+    assert!(any_tps, "consume tps must be real: {body}");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

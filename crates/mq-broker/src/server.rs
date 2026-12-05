@@ -147,6 +147,54 @@ fn pending_client_requests(
     PENDING_CLIENT_REQUESTS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
+/// Broker uptime and coarse traffic counters behind the 315/317 tps fields.
+static STATS_STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static PRODUCED: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u64>>> =
+    std::sync::OnceLock::new();
+static CONSUMED: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), u64>>> =
+    std::sync::OnceLock::new();
+
+fn stats_uptime_secs() -> u64 {
+    STATS_STARTED
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs()
+        .max(1)
+}
+
+fn record_produced(topic: &str) {
+    let map = PRODUCED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    *map.lock().unwrap().entry(topic.to_string()).or_insert(0) += 1;
+}
+
+fn record_consumed(group: &str, topic: &str, count: usize) {
+    let map = CONSUMED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    *map.lock()
+        .unwrap()
+        .entry((group.to_string(), topic.to_string()))
+        .or_insert(0) += count as u64;
+}
+
+fn produced_count(topics: &[String]) -> u64 {
+    let map = PRODUCED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let map = map.lock().unwrap();
+    topics
+        .iter()
+        .map(|topic| map.get(topic).copied().unwrap_or(0))
+        .sum()
+}
+
+fn consumed_count(groups: &[String], topic: &str) -> u64 {
+    let map = CONSUMED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let map = map.lock().unwrap();
+    map.iter()
+        .filter(|((group, known), _)| {
+            known == topic && (groups.is_empty() || groups.iter().any(|g| g == group))
+        })
+        .map(|(_, count)| *count)
+        .sum()
+}
+
 static INFLIGHT_SENDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static INFLIGHT_LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 
@@ -1054,6 +1102,7 @@ async fn handle_command(
                     // 4.9.8 clients write TraceContext JSON to the trace topic;
                     // its beans are indexed here instead of one generic event.
                 }
+                record_produced(&saved.topic);
                 config.trace.record(
                     "send",
                     &saved.topic,
@@ -1385,6 +1434,7 @@ async fn handle_command(
                 config
                     .store
                     .read(&req.topic, req.queue_id, req.queue_offset, max)?;
+            record_consumed(&req.consumer_group, &req.topic, raw.len());
             // Push consumers ask the broker to suspend when there is no data.
             // R2 caps the hold at 1s so a slow/closed client does not pin a task
             // forever; the production long-polling service uses a proper
@@ -1745,9 +1795,20 @@ async fn handle_command(
                         .with_remark(format!("The stats <{stats_name}> <{stats_key}> not exist")),
                 ))
             } else {
+                let uptime = stats_uptime_secs() as f64;
+                let tps = if stats_name == "SEND_NUMS" {
+                    let topics = if stats_key.is_empty() {
+                        config.store.topic_names()
+                    } else {
+                        vec![stats_key.clone()]
+                    };
+                    produced_count(&topics) as f64 / uptime
+                } else {
+                    consumed_count(&[], stats_key.as_str()) as f64 / uptime
+                };
                 let item = serde_json::json!({
                     "sum": sum,
-                    "tps": 0.0,
+                    "tps": tps,
                     "avgpt": 0.0,
                 });
                 let body = serde_json::json!({
@@ -1879,7 +1940,9 @@ async fn handle_command(
                     .map(|(topic, offset_table)| {
                         serde_json::json!({
                             "offsetTable": offset_table,
-                            "consumeTps": 0.0,
+                            "consumeTps": consumed_count(std::slice::from_ref(&group), topic.as_str())
+                                as f64
+                                / stats_uptime_secs() as f64,
                             "topic": topic,
                         })
                     })
