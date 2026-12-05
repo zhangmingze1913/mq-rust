@@ -1219,11 +1219,50 @@ impl BrokerStore {
             return Ok(0);
         }
         if self.lazy {
-            // Lazy startup keeps no in-memory message list, so age/size based
-            // retention cannot inspect the payloads; prune through the CQ and
-            // commitlog instead once that path exists.
-            tracing::warn!("retention skipped in lazy startup mode");
-            return Ok(0);
+            // Lazy startup keeps no in-memory message list, so only the
+            // message-count limit can be enforced: the CQ head is dropped and
+            // the logical offset advanced. Byte/age limits need payloads and
+            // timestamps that are not loaded.
+            if max_bytes > 0 || max_age_ms > 0 {
+                tracing::warn!("lazy startup: only the max-messages retention limit is enforced");
+            }
+            if max_messages == 0 {
+                return Ok(0);
+            }
+            let topics: Vec<_> = self
+                .topics
+                .read()
+                .unwrap()
+                .iter()
+                .map(|(name, topic)| (name.clone(), Arc::clone(topic)))
+                .collect();
+            let mut dropped = 0usize;
+            for (name, topic) in topics {
+                let topic = topic.read().unwrap();
+                for (queue_id, queue) in topic.queues.iter().enumerate() {
+                    let mut queue = queue.write().unwrap();
+                    let len = queue.len;
+                    if len <= max_messages as i64 {
+                        continue;
+                    }
+                    let drop = (len - max_messages as i64) as usize;
+                    if self
+                        .drop_cq_prefix(&name, queue_id as i32, len as usize, drop)
+                        .unwrap_or(false)
+                    {
+                        queue.base_offset += drop as i64;
+                        queue.len -= drop as i64;
+                        dropped += drop;
+                    }
+                }
+            }
+            if dropped > 0 {
+                self.retained_dropped
+                    .fetch_add(dropped as u64, Ordering::Relaxed);
+                self.persist_retention();
+                tracing::info!(dropped, "lazy retention dropped CQ head");
+            }
+            return Ok(dropped);
         }
         let topics: Vec<_> = self
             .topics
