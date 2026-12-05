@@ -26,6 +26,56 @@ pub struct TraceEvent {
     pub timestamp: i64,
 }
 
+/// 4.9.8 `org.apache.rocketmq.client.trace.TraceBean`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraceBean {
+    pub topic: String,
+    pub msg_id: String,
+    pub offset_msg_id: String,
+    pub tags: String,
+    pub keys: String,
+    pub store_host: String,
+    pub client_host: String,
+    pub store_time: i64,
+    pub retry_times: i32,
+    pub body_length: i32,
+    pub msg_type: String,
+    pub transaction_state: String,
+    pub transaction_id: String,
+    pub from_transaction_check: bool,
+}
+
+/// 4.9.8 `org.apache.rocketmq.client.trace.TraceContext`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraceContext {
+    pub trace_type: String,
+    pub time_stamp: i64,
+    pub region_id: String,
+    pub region_name: String,
+    pub group_name: String,
+    pub cost_time: i32,
+    pub is_success: bool,
+    pub request_id: String,
+    pub context_code: i32,
+    pub access_channel: String,
+    pub trace_beans: Vec<TraceBean>,
+}
+
+fn trace_type_4x(event: &str) -> &'static str {
+    match event {
+        "send" | "pub" => "Pub",
+        "store" => "Store",
+        "consume" | "pull" | "sub" => "Sub",
+        "sub_before" | "before" => "SubBefore",
+        "sub_after" | "after" => "SubAfter",
+        "end_transaction" => "EndTransaction",
+        "recall" => "Recall",
+        _ => "Pub",
+    }
+}
+
 fn rotated_path(path: &Path) -> PathBuf {
     path.with_file_name(format!(
         "{}.1",
@@ -282,6 +332,42 @@ impl TraceLog {
             .iter()
             .filter(|event| event.msg_id == msg_id)
             .cloned()
+            .collect()
+    }
+
+    /// Render the retained events in the 4.9.8 `TraceContext` JSON shape so
+    /// existing RocketMQ trace tooling can consume them.
+    pub fn contexts_4x(&self, topic: Option<&str>, limit: usize) -> Vec<TraceContext> {
+        self.recent(topic, limit)
+            .into_iter()
+            .map(|event| TraceContext {
+                trace_type: trace_type_4x(&event.event).to_string(),
+                time_stamp: event.timestamp,
+                region_id: String::new(),
+                region_name: String::new(),
+                group_name: event.group.clone().unwrap_or_default(),
+                cost_time: 0,
+                is_success: true,
+                request_id: event.msg_id.clone(),
+                context_code: 0,
+                access_channel: "LOCAL".to_string(),
+                trace_beans: vec![TraceBean {
+                    topic: event.topic.clone(),
+                    msg_id: event.msg_id.clone(),
+                    offset_msg_id: String::new(),
+                    tags: String::new(),
+                    keys: String::new(),
+                    store_host: String::new(),
+                    client_host: String::new(),
+                    store_time: event.timestamp,
+                    retry_times: 0,
+                    body_length: 0,
+                    msg_type: "Normal".to_string(),
+                    transaction_state: "CommitMessage".to_string(),
+                    transaction_id: String::new(),
+                    from_transaction_check: false,
+                }],
+            })
             .collect()
     }
 

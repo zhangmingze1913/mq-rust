@@ -293,6 +293,31 @@ async fn handle(
                 "{\"error\":\"bad traces page request\"}".into(),
             )
         }
+    } else if path == "/traces/4x" || path.starts_with("/traces/4x?") {
+        if method == "GET" {
+            let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+            let mut topic: Option<&str> = None;
+            let mut limit = 50usize;
+            for pair in query.split('&') {
+                if let Some((key, value)) = pair.split_once('=') {
+                    match key {
+                        "topic" => topic = Some(value),
+                        "limit" => limit = value.parse().unwrap_or(50).min(1000),
+                        _ => {}
+                    }
+                }
+            }
+            (
+                "200 OK",
+                serde_json::to_string(&trace.contexts_4x(topic, limit))
+                    .unwrap_or_else(|_| "[]".into()),
+            )
+        } else {
+            (
+                "400 Bad Request",
+                "{\"error\":\"bad trace request\"}".into(),
+            )
+        }
     } else if path == "/traces" || path.starts_with("/traces?") {
         if method == "GET" {
             let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
