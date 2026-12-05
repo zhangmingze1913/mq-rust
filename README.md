@@ -3,8 +3,8 @@
 > Rust 实现的分布式事务消息中间件，兼容 Apache RocketMQ 4.9.x Remoting 协议与 Java SDK。
 > 面向电商/金融等对“低延迟、高可靠、可审计、最终一致”有要求的场景。
 
-- **当前阶段**：R1–R648；R571 完成对标复评、R572–R576 补齐 4.9.8 语义、R577–R579 NameServer 动态路由、R580–R584 磁盘布局对齐、R585–R588 HA、R589–R593 mq-client、R594–R614 5.x gRPC、R615–R628 读扩散/SLAVE/性能/配置化/重试/锁/通知、R629–R630 5.x SDK 装置与诊断、R631 官方 4.9.8 SDK 收发冒烟、R632–R633 错误响应与连接保活、R634 一键 SDK 冒烟脚本、R635 官方 5.x SDK 收发通过、R636 Settings/CRC32、R637–R638 长轮询/Notify、R639–R640 PushConsumer 与失败重投、R641 DLQ 与 harness 修复、R642–R644 FIFO 订阅/DLQ/配置化/队头串行、R645–R646 Docker/k3s 容器验证、R647 5.x RPC 覆盖矩阵、R648 4.9.8 topic 管理码（见 [33-对标复评与实施计划](docs/33-对标复评与实施计划.md)）
-- **测试**：239 项 Rust 测试通过（2026-12，WSL Ubuntu 24.04）；RocketMQ 4.9.8 Java SDK 回归为历史结果（当前宿主无 JDK）
+- **当前阶段**：R1–R649；R571 完成对标复评、R572–R576 补齐 4.9.8 语义、R577–R579 NameServer 动态路由、R580–R584 磁盘布局对齐、R585–R588 HA、R589–R593 mq-client、R594–R614 5.x gRPC、R615–R628 读扩散/SLAVE/性能/配置化/重试/锁/通知、R629–R630 5.x SDK 装置与诊断、R631 官方 4.9.8 SDK 收发冒烟、R632–R633 错误响应与连接保活、R634 一键 SDK 冒烟脚本、R635 官方 5.x SDK 收发通过、R636 Settings/CRC32、R637–R638 长轮询/Notify、R639–R640 PushConsumer 与失败重投、R641 DLQ 与 harness 修复、R642–R644 FIFO 订阅/DLQ/配置化/队头串行、R645–R646 Docker/k3s 容器验证、R647 5.x RPC 覆盖矩阵、R648 4.9.8 topic 管理码、R649 303/321 管理码（见 [33-对标复评与实施计划](docs/33-对标复评与实施计划.md)）
+- **测试**：240 项 Rust 测试通过（2026-12，WSL Ubuntu 24.04）；RocketMQ 4.9.8 Java SDK 回归为历史结果（当前宿主无 JDK）
 - **性能**：单条 100k 长跑 **9,347 TPS**；1M 长跑 **8,438 TPS/0 失败**；批量 64 条 **24,982 msg/s**；消费 20 线程 **11,130 TPS**；三副本 Raft 批量 256：600s **1.0–1.14M**、1200s **1.43M**，无 Raft 600s **4.92M**
 - **目标**：兼容 RocketMQ 协议/SDK 的单机事务消息中间件 + TC Raft 集群
 
@@ -700,6 +700,7 @@ Producer/Consumer (RocketMQ Java SDK)
 | [R646-k3s 单节点](docs/rounds/R646-k3s-single-node.md) | host-network Pod + SDK 收发，238 项 |
 | [R647-RPC 覆盖矩阵](docs/34-5x-RPC覆盖矩阵.md) | 17+16 RPC 与 G1–G20 收官状态，238 项 |
 | [R648-topic 管理码](docs/rounds/R648-admin-topic-codes.md) | 4.9.8 21/22/23/224，239 项 |
+| [R649-303/321](docs/rounds/R649-admin-303-321.md) | 消费时间跨度/CQ 查询，240 项 |
 | [图表索引](docs/图表索引.md) | PNG/PlantUML |
 | [33-对标复评与实施计划](docs/33-对标复评与实施计划.md) | 1:1 差距、里程碑、验收 |
 | [34-5.x RPC 覆盖矩阵](docs/34-5x-RPC覆盖矩阵.md) | 17 Messaging + 16 Admin 的语义/测试/SDK 覆盖与 G1–G20 收官状态 |
