@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 分钟窗口统计：315/317 的 tps/avgpt/consumeTps 改为最近 60 秒滑动窗口（对齐 4.9.8 `MomentStatsItem`）。
 - 最终验收审计（R700）：新增 `docs/36`（279 项测试、4.9.8/5.x SDK 全绿、迁移/容器/集群证据、1.0 门槛对照）。
 - 容器故障切换：3 节点 Docker 集群删除 leader 容器 → 新 leader 写入、两节点复制通过；K8s 多节点受限结论记录。
 - Docker 3 节点：`scripts/docker-raft-cluster-smoke.sh` 三容器 Raft 集群选主 + 4.9.8 写入 + 三节点复制通过。
