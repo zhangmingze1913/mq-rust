@@ -144,6 +144,16 @@ static PENDING_CLIENT_REQUESTS: std::sync::OnceLock<
 static BROKER_KV: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), String>>> =
     std::sync::OnceLock::new();
 
+/// Runtime broker-config overrides accepted by UPDATE_BROKER_CONFIG (25).
+static BROKER_CONFIG_OVERRIDES: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+> = std::sync::OnceLock::new();
+
+fn broker_config_overrides() -> &'static std::sync::Mutex<std::collections::BTreeMap<String, String>>
+{
+    BROKER_CONFIG_OVERRIDES.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeMap::new()))
+}
+
 fn broker_kv() -> &'static std::sync::Mutex<HashMap<(String, String), String>> {
     BROKER_KV.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
@@ -2037,10 +2047,33 @@ async fn handle_command(
                     .with_body(bytes::Bytes::from(body.to_string())),
             ))
         }
-        request_code::UPDATE_BROKER_CONFIG => Ok(Some(
-            RemotingCommand::response(response_code::SUCCESS, opaque)
-                .with_remark("config update accepted at runtime; on-disk config is unchanged"),
-        )),
+        request_code::UPDATE_BROKER_CONFIG => {
+            // 4.9.8 sends the new config as "key=value" lines in the body.
+            let text = String::from_utf8_lossy(&cmd.body);
+            let mut applied = 0usize;
+            for line in text.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                if let Some((key, value)) = line.split_once('=') {
+                    let key = key.trim();
+                    if key.is_empty() {
+                        continue;
+                    }
+                    broker_config_overrides()
+                        .lock()
+                        .unwrap()
+                        .insert(key.to_string(), value.trim().to_string());
+                    applied += 1;
+                }
+            }
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque).with_remark(format!(
+                    "accepted and applied {applied} runtime config value(s); on-disk config is unchanged"
+                )),
+            ))
+        }
         request_code::GET_ALL_CONSUMER_OFFSET => {
             let mut groups = serde_json::Map::new();
             for group in config.store.offset_groups() {
@@ -2069,13 +2102,19 @@ async fn handle_command(
             ),
         )),
         request_code::GET_BROKER_CONFIG => {
-            let body = format!(
-                "brokerName={}\nbrokerId=0\nclusterName={}\nbrokerIP1={}\nlistenPort={}\n",
-                config.broker_name,
-                config.cluster,
-                config.listen.ip(),
-                config.store_port
-            );
+            let mut values = std::collections::BTreeMap::new();
+            values.insert("brokerName".to_string(), config.broker_name.clone());
+            values.insert("brokerId".to_string(), "0".to_string());
+            values.insert("clusterName".to_string(), config.cluster.clone());
+            values.insert("brokerIP1".to_string(), config.listen.ip().to_string());
+            values.insert("listenPort".to_string(), config.store_port.to_string());
+            for (key, value) in broker_config_overrides().lock().unwrap().iter() {
+                values.insert(key.clone(), value.clone());
+            }
+            let body: String = values
+                .into_iter()
+                .map(|(key, value)| format!("{key}={value}\n"))
+                .collect();
             Ok(Some(
                 RemotingCommand::response(response_code::SUCCESS, opaque)
                     .with_body(bytes::Bytes::from(body)),

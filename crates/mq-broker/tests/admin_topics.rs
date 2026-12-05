@@ -1451,3 +1451,42 @@ fn runtime_info_reports_real_counters() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn broker_config_update_is_visible_in_get() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-config25-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let mut update = RemotingCommand::request(25, 1);
+    update.body =
+        bytes::Bytes::from_static(b"enableDetailStat=true\nflushDiskType=SYNC_FLUSH\n# comment\n");
+    let response = call(&mut stream, update);
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    assert!(response
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("applied 2 runtime config"));
+
+    let response = call(&mut stream, RemotingCommand::request(26, 2));
+    let body = String::from_utf8_lossy(&response.body);
+    assert!(body.contains("enableDetailStat=true"), "body: {body}");
+    assert!(body.contains("flushDiskType=SYNC_FLUSH"), "body: {body}");
+    assert!(body.contains("brokerName=broker-a"), "body: {body}");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
