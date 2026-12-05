@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 三节点 Raft 集群：`scripts/raft-cluster-smoke.sh` 启动 3 broker，选出 leader，官方 4.9.8 客户端直连写入并验证三节点均应用。
 - Trace 4.9.8 模型：新增 `TraceBean`/`TraceContext` 与 `GET /traces/4x`（traceType/groupName/requestId/traceBeans）。
 - 快速启动：`checkpoint()` 写 `snapshot.bin`，重开时若 commitlog 字节数与 checkpoint 一致则跳过回放（`restored_from_snapshot()` 可观测）。
 - 迁移闭环：真实 4.9.8 数据导入后由 mq-rust broker 提供、官方 4.9.8 客户端直接拉取成功；`migrate-4x --shards` 与 broker `--commitlog-shards` 对齐。
