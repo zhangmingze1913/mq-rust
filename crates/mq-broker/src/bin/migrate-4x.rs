@@ -3,6 +3,8 @@
 //! ```text
 //! migrate-4x --commitlog /path/00000000000000000000 --store-root ./data/store
 //! migrate-4x --commitlog /path/00000000000000000000 --dry-run
+//! migrate-4x --commitlog /path/commitlog --store-root ./data/store  # directory
+//! migrate-4x --store-root ./data/store --export-4x /tmp/00000000000000000000
 //! ```
 //!
 //! The tool preserves topic, body, properties, timestamps, flags and host
@@ -11,7 +13,7 @@
 //! start from offset 0 of the imported data.
 
 use bytes::Bytes;
-use mq_broker::commitlog4x::parse_commitlog;
+use mq_broker::commitlog4x::{encode_commitlog, parse_commitlog, CommitLogRecord};
 use mq_broker::store::BrokerStore;
 use mq_protocol::message::{new_msg_id, StoredMessage};
 
@@ -21,6 +23,7 @@ fn main() {
     let mut store_root: Option<String> = None;
     let mut queue_nums: i32 = 4;
     let mut dry_run = false;
+    let mut export_4x: Option<String> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--commitlog" => commitlog = args.next(),
@@ -32,30 +35,117 @@ fn main() {
                     .unwrap_or(4);
             }
             "--dry-run" => dry_run = true,
+            "--export-4x" => export_4x = args.next(),
             other => {
                 eprintln!("unknown argument: {other}");
                 std::process::exit(2);
             }
         }
     }
+    // Reverse direction: dump an mq-rust store as a 4.9.x CommitLog file.
+    if let Some(export) = export_4x {
+        let Some(store_root) = store_root.clone() else {
+            eprintln!("--store-root is required with --export-4x");
+            std::process::exit(2);
+        };
+        let store = match BrokerStore::open(&store_root, queue_nums) {
+            Ok(store) => store,
+            Err(err) => {
+                eprintln!("cannot open store {store_root}: {err}");
+                std::process::exit(1);
+            }
+        };
+        let mut records = Vec::new();
+        for topic in store.topic_names() {
+            for queue_id in 0..store.queue_nums() {
+                let min = store.min_offset(&topic, queue_id);
+                let max = store.max_offset(&topic, queue_id);
+                if max <= min {
+                    continue;
+                }
+                let Ok((messages, _, _)) = store.read(&topic, queue_id, min, (max - min) as usize)
+                else {
+                    continue;
+                };
+                for message in messages {
+                    records.push(CommitLogRecord {
+                        physical_offset: 0,
+                        queue_id,
+                        flag: message.flag,
+                        queue_offset: message.queue_offset,
+                        sys_flag: message.sys_flag,
+                        born_timestamp: message.born_timestamp,
+                        born_ip: message.born_host,
+                        born_port: i32::from(message.born_port),
+                        store_timestamp: message.store_timestamp,
+                        store_ip: message.store_host,
+                        store_port: i32::from(message.store_port),
+                        reconsume_times: message.reconsume_times,
+                        prepared_transaction_offset: message.prepared_transaction_offset,
+                        body: message.body.to_vec(),
+                        topic: message.topic,
+                        properties: message.properties,
+                    });
+                }
+            }
+        }
+        if let Err(err) = std::fs::write(&export, encode_commitlog(&records)) {
+            eprintln!("cannot write {export}: {err}");
+            std::process::exit(1);
+        }
+        println!("exported {} records to {export}", records.len());
+        return;
+    }
     let Some(commitlog) = commitlog else {
-        eprintln!("usage: migrate-4x --commitlog <file> [--store-root <dir>] [--queue-nums N] [--dry-run]");
+        eprintln!("usage: migrate-4x --commitlog <file|dir> [--store-root <dir>] [--queue-nums N] [--dry-run]");
+        eprintln!("       migrate-4x --store-root <dir> --export-4x <file>");
         std::process::exit(2);
     };
-    let bytes = match std::fs::read(&commitlog) {
-        Ok(bytes) => bytes,
+    // A 4.9.8 data directory keeps one CommitLog file per segment; read them in
+    // name order so the imported sequence matches the original write order.
+    let mut paths = Vec::new();
+    let meta = match std::fs::metadata(&commitlog) {
+        Ok(meta) => meta,
         Err(err) => {
-            eprintln!("cannot read {commitlog}: {err}");
+            eprintln!("cannot stat {commitlog}: {err}");
             std::process::exit(1);
         }
     };
-    let records = match parse_commitlog(&bytes) {
-        Ok(records) => records,
-        Err(err) => {
-            eprintln!("invalid 4.9.x commitlog: {err}");
-            std::process::exit(1);
+    if meta.is_dir() {
+        let entries = match std::fs::read_dir(&commitlog) {
+            Ok(entries) => entries,
+            Err(err) => {
+                eprintln!("cannot read directory {commitlog}: {err}");
+                std::process::exit(1);
+            }
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                paths.push(path);
+            }
         }
-    };
+        paths.sort();
+    } else {
+        paths.push(std::path::PathBuf::from(&commitlog));
+    }
+    let mut records = Vec::new();
+    for path in &paths {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                eprintln!("cannot read {}: {err}", path.display());
+                std::process::exit(1);
+            }
+        };
+        match parse_commitlog(&bytes) {
+            Ok(mut parsed) => records.append(&mut parsed),
+            Err(err) => {
+                eprintln!("invalid 4.9.x commitlog {}: {err}", path.display());
+                std::process::exit(1);
+            }
+        }
+    }
     let total_body: usize = records.iter().map(|record| record.body.len()).sum();
     println!(
         "parsed {} records ({} body bytes) from {}",

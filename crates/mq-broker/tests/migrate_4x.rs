@@ -102,3 +102,84 @@ fn migrate_4x_imports_a_commitlog_into_the_store() {
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn migrate_4x_scans_a_directory_and_exports_back_to_4x() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-migrate-dir-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let segment_dir = dir.join("commitlog");
+    std::fs::create_dir_all(&segment_dir).unwrap();
+    std::fs::write(
+        segment_dir.join("00000000000000000000"),
+        encode_record("dir-topic", b"dir-0", "", 0, 0),
+    )
+    .unwrap();
+    std::fs::write(
+        segment_dir.join("00000000000001000000"),
+        encode_record("dir-topic", b"dir-1", "", 0, 1),
+    )
+    .unwrap();
+
+    let dry = Command::new(env!("CARGO_BIN_EXE_migrate-4x"))
+        .arg("--commitlog")
+        .arg(&segment_dir)
+        .arg("--dry-run")
+        .output()
+        .expect("run migrate-4x");
+    assert!(
+        dry.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    assert!(String::from_utf8_lossy(&dry.stdout).contains("parsed 2 records"));
+
+    let store_root = dir.join("store");
+    let imported = Command::new(env!("CARGO_BIN_EXE_migrate-4x"))
+        .arg("--commitlog")
+        .arg(&segment_dir)
+        .arg("--store-root")
+        .arg(&store_root)
+        .arg("--queue-nums")
+        .arg("1")
+        .output()
+        .expect("import directory");
+    assert!(imported.status.success());
+
+    // Export the same store as a 4.9.x CommitLog and parse it back.
+    let exported = dir.join("exported-commitlog");
+    let export = Command::new(env!("CARGO_BIN_EXE_migrate-4x"))
+        .arg("--store-root")
+        .arg(&store_root)
+        .arg("--queue-nums")
+        .arg("1")
+        .arg("--export-4x")
+        .arg(&exported)
+        .output()
+        .expect("export store");
+    assert!(
+        export.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&export.stderr)
+    );
+    assert!(String::from_utf8_lossy(&export.stdout).contains("exported 2 records"));
+
+    let bytes = std::fs::read(&exported).unwrap();
+    let records = mq_broker::commitlog4x::parse_commitlog(&bytes).expect("parse export");
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].topic, "dir-topic");
+    assert_eq!(records[0].body, b"dir-0");
+    assert_eq!(records[1].body, b"dir-1");
+    assert_eq!(records[1].queue_offset, 1);
+    let first_total =
+        88 + records[0].body.len() + 1 + records[0].topic.len() + 2 + records[0].properties.len();
+    assert_eq!(records[1].physical_offset, first_total as i64);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

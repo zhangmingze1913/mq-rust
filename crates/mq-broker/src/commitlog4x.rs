@@ -133,6 +133,49 @@ pub fn parse_commitlog(bytes: &[u8]) -> Result<Vec<CommitLogRecord>, String> {
     Ok(records)
 }
 
+/// Encode one record in the 4.9.x layout (used by `migrate-4x --export-4x`).
+pub fn encode_record(record: &CommitLogRecord) -> Vec<u8> {
+    let topic = record.topic.as_bytes();
+    let properties = record.properties.as_bytes();
+    let total = FIXED_LENGTH + record.body.len() + 1 + topic.len() + 2 + properties.len();
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(&(total as i32).to_be_bytes());
+    out.extend_from_slice(&MESSAGE_MAGIC_CODE.to_be_bytes());
+    out.extend_from_slice(&crc32fast::hash(&record.body).to_be_bytes());
+    out.extend_from_slice(&record.queue_id.to_be_bytes());
+    out.extend_from_slice(&record.flag.to_be_bytes());
+    out.extend_from_slice(&record.queue_offset.to_be_bytes());
+    out.extend_from_slice(&record.physical_offset.to_be_bytes());
+    out.extend_from_slice(&record.sys_flag.to_be_bytes());
+    out.extend_from_slice(&record.born_timestamp.to_be_bytes());
+    out.extend_from_slice(&record.born_ip);
+    out.extend_from_slice(&record.born_port.to_be_bytes());
+    out.extend_from_slice(&record.store_timestamp.to_be_bytes());
+    out.extend_from_slice(&record.store_ip);
+    out.extend_from_slice(&record.store_port.to_be_bytes());
+    out.extend_from_slice(&record.reconsume_times.to_be_bytes());
+    out.extend_from_slice(&record.prepared_transaction_offset.to_be_bytes());
+    out.extend_from_slice(&(record.body.len() as i32).to_be_bytes());
+    out.extend_from_slice(&record.body);
+    out.push(topic.len() as u8);
+    out.extend_from_slice(topic);
+    out.extend_from_slice(&(properties.len() as u16).to_be_bytes());
+    out.extend_from_slice(properties);
+    debug_assert_eq!(out.len(), total);
+    out
+}
+
+/// Encode a sequence, assigning `physical_offset` from the file position.
+pub fn encode_commitlog(records: &[CommitLogRecord]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for record in records {
+        let mut record = record.clone();
+        record.physical_offset = out.len() as i64;
+        out.extend_from_slice(&encode_record(&record));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,5 +246,58 @@ mod tests {
 
         let truncated = encode_record("topic-a", b"hello", "", 0);
         assert!(parse_commitlog(&truncated[..FIXED_LENGTH / 2]).is_err());
+    }
+
+    #[test]
+    fn encodes_records_that_parse_back_identically() {
+        let records = vec![
+            CommitLogRecord {
+                physical_offset: 0,
+                queue_id: 0,
+                flag: 5,
+                queue_offset: 11,
+                sys_flag: 1,
+                born_timestamp: 1_700_000_000_000,
+                born_ip: [127, 0, 0, 1],
+                born_port: 10911,
+                store_timestamp: 1_700_000_001_000,
+                store_ip: [10, 0, 0, 1],
+                store_port: 10911,
+                reconsume_times: 2,
+                prepared_transaction_offset: 0,
+                body: b"exported-0".to_vec(),
+                topic: "export-topic".to_string(),
+                properties: "TAGS\u{1}tag\u{2}".to_string(),
+            },
+            CommitLogRecord {
+                physical_offset: 0,
+                queue_id: 1,
+                flag: 0,
+                queue_offset: 12,
+                sys_flag: 0,
+                born_timestamp: 1_700_000_002_000,
+                born_ip: [127, 0, 0, 1],
+                born_port: 10911,
+                store_timestamp: 1_700_000_003_000,
+                store_ip: [10, 0, 0, 1],
+                store_port: 10911,
+                reconsume_times: 0,
+                prepared_transaction_offset: 0,
+                body: b"exported-1".to_vec(),
+                topic: "export-topic".to_string(),
+                properties: String::new(),
+            },
+        ];
+        let bytes = encode_commitlog(&records);
+        let parsed = parse_commitlog(&bytes).expect("parse exported bytes");
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].body, b"exported-0");
+        assert_eq!(parsed[0].properties, "TAGS\u{1}tag\u{2}");
+        assert_eq!(parsed[0].physical_offset, 0);
+        assert_eq!(parsed[1].queue_offset, 12);
+        assert_eq!(
+            parsed[1].physical_offset,
+            records[0].body.len() as i64 + 88 + 1 + 12 + 2 + 9
+        );
     }
 }
