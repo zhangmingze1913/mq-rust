@@ -1359,3 +1359,31 @@ fn check_client_config_and_query_bounds() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn acl_info_without_acl_returns_empty() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-acl-empty-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    // Without --acl-file the broker answers 52 with an empty account list.
+    let response = call(&mut stream, RemotingCommand::request(52, 1));
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    let body: serde_json::Value = serde_json::from_slice(&response.body).expect("acl json");
+    assert_eq!(body["accounts"].as_array().map(|v| v.len()), Some(0));
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
