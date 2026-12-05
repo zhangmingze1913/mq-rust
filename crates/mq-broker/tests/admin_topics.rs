@@ -533,3 +533,63 @@ fn broker_consume_stats_reports_group_offsets() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn consumer_running_info_is_degraded() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-admin-running-info-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    // No consumer registered yet -> 4.9.8 CONSUMER_NOT_ONLINE.
+    let mut request = RemotingCommand::request(request_code::GET_CONSUMER_RUNNING_INFO, 1);
+    request.put_ext("consumerGroup", "running-group");
+    request.put_ext("clientId", "running-client");
+    let response = call(&mut stream, request);
+    assert_eq!(response.code, response_code::CONSUMER_NOT_ONLINE);
+    assert!(response
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("not online"));
+
+    // Register the consumer; the broker still cannot proxy the client reply.
+    let mut beat = RemotingCommand::request(request_code::HEART_BEAT, 2);
+    let body = serde_json::json!({
+        "clientID": "running-client",
+        "consumerDataSet": [{
+            "groupName": "running-group",
+            "consumeType": "CONSUME_PASSIVELY",
+            "messageModel": "CLUSTERING",
+            "consumeFromWhere": "CONSUME_FROM_LAST_OFFSET",
+            "subscriptionDataSet": []
+        }]
+    });
+    beat.body = bytes::Bytes::from(body.to_string());
+    assert_eq!(call(&mut stream, beat).code, response_code::SUCCESS);
+
+    let mut request = RemotingCommand::request(request_code::GET_CONSUMER_RUNNING_INFO, 3);
+    request.put_ext("consumerGroup", "running-group");
+    request.put_ext("clientId", "running-client");
+    let response = call(&mut stream, request);
+    assert_eq!(response.code, response_code::SYSTEM_ERROR);
+    assert!(response
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("does not proxy client-side running info"));
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

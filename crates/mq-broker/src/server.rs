@@ -1730,6 +1730,33 @@ async fn handle_command(
                 ))
             }
         }
+        request_code::GET_CONSUMER_RUNNING_INFO => {
+            // 4.9.8 forwards this request to the consumer and relays its reply.
+            // mq-rust does not proxy client-side running info, so answer
+            // CONSUMER_NOT_ONLINE when the client is absent and a clear
+            // SYSTEM_ERROR when it is online (degraded, see docs/34).
+            let group = request_field(ext, &cmd.body, "consumerGroup");
+            let client_id = request_field(ext, &cmd.body, "clientId");
+            if group.is_empty() {
+                Ok(Some(
+                    RemotingCommand::response(response_code::CONSUMER_NOT_ONLINE, opaque)
+                        .with_remark("consumerGroup is required"),
+                ))
+            } else if config.store.consumer_ids(&group).is_empty() {
+                Ok(Some(
+                    RemotingCommand::response(response_code::CONSUMER_NOT_ONLINE, opaque)
+                        .with_remark(format!("the consumer group[{group}] not online")),
+                ))
+            } else {
+                Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque).with_remark(
+                        format!(
+                            "client {client_id} is online but mq-rust does not proxy client-side running info"
+                        ),
+                    ),
+                ))
+            }
+        }
         request_code::GET_BROKER_CONSUME_STATS => {
             // 4.9.8 ConsumeStatsList: one map per group, each holding that
             // group's ConsumeStats (one per topic) with a MessageQueue-keyed

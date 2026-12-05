@@ -379,6 +379,7 @@ pub mod request_code {
     pub const GET_ALL_PRODUCER_INFO: i32 = 328;
     pub const DELETE_EXPIRED_COMMITLOG: i32 = 329;
     pub const GET_BROKER_CONSUME_STATS: i32 = 317;
+    pub const GET_CONSUMER_RUNNING_INFO: i32 = 307;
     pub const REGISTER_BROKER: i32 = 103;
     pub const UNREGISTER_BROKER: i32 = 104;
 }
@@ -397,6 +398,7 @@ pub mod response_code {
     pub const SERVICE_NOT_AVAILABLE: i32 = 14;
     pub const VERSION_NOT_SUPPORTED: i32 = 15;
     pub const NO_PERMISSION: i32 = 16;
+    pub const CONSUMER_NOT_ONLINE: i32 = 206;
     pub const TOPIC_NOT_EXIST: i32 = 17;
     pub const TOPIC_EXIST_ALREADY: i32 = 18;
     pub const PULL_NOT_FOUND: i32 = 19;
