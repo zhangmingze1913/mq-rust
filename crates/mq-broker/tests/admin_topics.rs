@@ -174,3 +174,84 @@ fn topic_admin_codes_list_and_describe_topics() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn consume_time_span_and_consume_queue() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-admin-cq-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, 10 + seq);
+        send.put_ext("producerGroup", "cq-producer");
+        send.put_ext("topic", "cq-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from(format!("cq-{seq}"));
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
+
+    // 303 QUERY_CONSUME_TIME_SPAN
+    let mut span = RemotingCommand::request(request_code::QUERY_CONSUME_TIME_SPAN, 20);
+    span.put_ext("topic", "cq-topic");
+    span.put_ext("group", "cq-group");
+    let response = call(&mut stream, span);
+    assert_eq!(response.code, response_code::SUCCESS);
+    let json = body_json(&response);
+    let spans = json
+        .get("consumeTimeSpanSet")
+        .and_then(|value| value.as_array())
+        .expect("consumeTimeSpanSet");
+    assert_eq!(spans.len(), 1, "one write queue");
+    let first = &spans[0];
+    assert!(
+        first
+            .get("minTimeStamp")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            > 0,
+        "minTimeStamp: {first}"
+    );
+    assert!(
+        first
+            .get("maxTimeStamp")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            > 0,
+        "maxTimeStamp: {first}"
+    );
+
+    // 321 QUERY_CONSUME_QUEUE
+    let mut cq = RemotingCommand::request(request_code::QUERY_CONSUME_QUEUE, 21);
+    cq.put_ext("topic", "cq-topic");
+    cq.put_ext("queueId", "0");
+    cq.put_ext("index", "0");
+    cq.put_ext("count", "8");
+    let response = call(&mut stream, cq);
+    assert_eq!(response.code, response_code::SUCCESS);
+    let json = body_json(&response);
+    assert_eq!(json.get("minQueueIndex").and_then(|v| v.as_i64()), Some(0));
+    assert_eq!(json.get("maxQueueIndex").and_then(|v| v.as_i64()), Some(2));
+    let queue_data = json
+        .get("queueData")
+        .and_then(|value| value.as_array())
+        .expect("queueData");
+    assert_eq!(queue_data.len(), 2);
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

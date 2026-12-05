@@ -663,6 +663,26 @@ fn topic_config_table(
     table
 }
 
+/// Reads a command field from the ext map first, then from a JSON body.
+fn request_field(
+    ext: Option<&std::collections::BTreeMap<String, String>>,
+    body: &[u8],
+    key: &str,
+) -> String {
+    if let Some(value) = ext.and_then(|map| map.get(key)) {
+        return value.clone();
+    }
+    serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|json| {
+            json.get(key).map(|value| match value {
+                serde_json::Value::String(text) => text.clone(),
+                other => other.to_string(),
+            })
+        })
+        .unwrap_or_default()
+}
+
 async fn handle_command(
     cmd: RemotingCommand,
     config: &BrokerConfig,
@@ -1516,6 +1536,129 @@ async fn handle_command(
                 RemotingCommand::response(response_code::SUCCESS, opaque)
                     .with_body(bytes::Bytes::from(body.to_string())),
             ))
+        }
+        request_code::QUERY_CONSUME_TIME_SPAN => {
+            let topic = request_field(ext, &cmd.body, "topic");
+            let group = request_field(ext, &cmd.body, "group");
+            if topic.is_empty() || !config.store.topic_names().iter().any(|t| t == &topic) {
+                Ok(Some(
+                    RemotingCommand::response(response_code::TOPIC_NOT_EXIST, opaque)
+                        .with_remark(format!("topic[{topic}] not exist")),
+                ))
+            } else {
+                let mut spans = Vec::new();
+                for queue_id in 0..config.store.queue_nums() {
+                    let min_ts = config.store.earliest_store_time(&topic, queue_id);
+                    let max_offset = config.store.max_offset(&topic, queue_id);
+                    let max_ts = if max_offset > 0 {
+                        config
+                            .store
+                            .read(&topic, queue_id, max_offset - 1, 1)
+                            .ok()
+                            .and_then(|(messages, _, _)| {
+                                messages.first().map(|message| message.store_timestamp)
+                            })
+                            .unwrap_or(-1)
+                    } else {
+                        -1
+                    };
+                    let consumer_offset = config.store.query_offset(&group, &topic, queue_id);
+                    let consume_ts = if consumer_offset > 0 {
+                        config
+                            .store
+                            .read(&topic, queue_id, consumer_offset - 1, 1)
+                            .ok()
+                            .and_then(|(messages, _, _)| {
+                                messages.first().map(|message| message.store_timestamp)
+                            })
+                            .unwrap_or(min_ts)
+                    } else {
+                        min_ts
+                    };
+                    let delay_time = if consumer_offset < max_offset {
+                        config
+                            .store
+                            .read(&topic, queue_id, consumer_offset.max(0), 1)
+                            .ok()
+                            .and_then(|(messages, _, _)| {
+                                messages
+                                    .first()
+                                    .map(|message| mq_common::now_ms() - message.store_timestamp)
+                            })
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    spans.push(serde_json::json!({
+                        "messageQueue": {
+                            "topic": topic,
+                            "brokerName": config.broker_name,
+                            "queueId": queue_id,
+                        },
+                        "minTimeStamp": min_ts,
+                        "maxTimeStamp": max_ts,
+                        "consumeTimeStamp": consume_ts,
+                        "delayTime": delay_time,
+                    }));
+                }
+                let body = serde_json::json!({ "consumeTimeSpanSet": spans });
+                Ok(Some(
+                    RemotingCommand::response(response_code::SUCCESS, opaque)
+                        .with_body(bytes::Bytes::from(body.to_string())),
+                ))
+            }
+        }
+        request_code::QUERY_CONSUME_QUEUE => {
+            let topic = request_field(ext, &cmd.body, "topic");
+            let queue_id: i32 = request_field(ext, &cmd.body, "queueId")
+                .parse()
+                .unwrap_or(-1);
+            let index: i64 = request_field(ext, &cmd.body, "index").parse().unwrap_or(0);
+            let count: i64 = request_field(ext, &cmd.body, "count")
+                .parse()
+                .unwrap_or(32)
+                .clamp(1, 256);
+            if topic.is_empty()
+                || queue_id < 0
+                || queue_id >= config.store.queue_nums()
+                || !config.store.topic_names().iter().any(|t| t == &topic)
+            {
+                Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark(format!("{queue_id}@{topic} is not exist!")),
+                ))
+            } else {
+                let min_index = config.store.min_offset(&topic, queue_id);
+                let max_index = config.store.max_offset(&topic, queue_id);
+                let queue_data: Vec<serde_json::Value> = config
+                    .store
+                    .read(&topic, queue_id, index, count as usize)
+                    .map(|(messages, _, _)| {
+                        messages
+                            .into_iter()
+                            .map(|message| {
+                                serde_json::json!({
+                                    "physicOffset": message.physical_offset,
+                                    "physicSize": message.body.len(),
+                                    "tagsCode": 0,
+                                    "eval": true,
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let body = serde_json::json!({
+                    "subscriptionData": serde_json::Value::Null,
+                    "filterData": serde_json::Value::Null,
+                    "queueData": queue_data,
+                    "maxQueueIndex": max_index,
+                    "minQueueIndex": min_index,
+                });
+                Ok(Some(
+                    RemotingCommand::response(response_code::SUCCESS, opaque)
+                        .with_body(bytes::Bytes::from(body.to_string())),
+                ))
+            }
         }
         request_code::GET_BROKER_CLUSTER_INFO => {
             let addr = format!("{}:{}", config.listen.ip(), config.store_port);

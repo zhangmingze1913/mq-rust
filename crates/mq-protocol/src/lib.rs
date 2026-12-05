@@ -373,6 +373,8 @@ pub mod request_code {
     pub const GET_TOPIC_CONFIG_LIST: i32 = 22;
     pub const GET_TOPIC_NAME_LIST: i32 = 23;
     pub const GET_TOPICS_BY_CLUSTER: i32 = 224;
+    pub const QUERY_CONSUME_TIME_SPAN: i32 = 303;
+    pub const QUERY_CONSUME_QUEUE: i32 = 321;
     pub const REGISTER_BROKER: i32 = 103;
     pub const UNREGISTER_BROKER: i32 = 104;
 }
