@@ -393,3 +393,71 @@ fn producer_table_lists_heartbeat_producers() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn delete_expired_commitlog_keeps_live_data() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-admin-trim-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, 10 + seq);
+        send.put_ext("producerGroup", "trim-producer");
+        send.put_ext("topic", "trim-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from(format!("trim-{seq}"));
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
+
+    let response = call(
+        &mut stream,
+        RemotingCommand::request(request_code::DELETE_EXPIRED_COMMITLOG, 20),
+    );
+    assert_eq!(response.code, response_code::SUCCESS);
+
+    // Live data must survive the trim; the topic is still listed and the
+    // message count reported by stats is intact.
+    let names = call(
+        &mut stream,
+        RemotingCommand::request(request_code::GET_TOPIC_NAME_LIST, 21),
+    );
+    assert_eq!(names.code, response_code::SUCCESS);
+    let json = body_json(&names);
+    assert!(json
+        .get("topicList")
+        .and_then(|value| value.as_array())
+        .unwrap()
+        .iter()
+        .any(|topic| topic == "trim-topic"));
+
+    let mut stats = RemotingCommand::request(request_code::VIEW_BROKER_STATS_DATA, 22);
+    stats.put_ext("statsName", "SEND_NUMS");
+    stats.put_ext("statsKey", "trim-topic");
+    let stats = call(&mut stream, stats);
+    assert_eq!(stats.code, response_code::SUCCESS);
+    assert_eq!(
+        body_json(&stats)
+            .get("statsMinute")
+            .and_then(|value| value.get("sum"))
+            .and_then(|value| value.as_i64()),
+        Some(2)
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

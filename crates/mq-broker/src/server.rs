@@ -1730,6 +1730,17 @@ async fn handle_command(
                 ))
             }
         }
+        request_code::DELETE_EXPIRED_COMMITLOG => {
+            // Retention already drops messages/queues; deleting segments that
+            // are fully below every queue's earliest retained message is the
+            // 4.9.8 DELETE_EXPIRED_COMMITLOG equivalent.
+            let freed = config.store.trim_commitlogs();
+            tracing::info!(freed, "expired commitlog trimmed");
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_remark(format!("released {freed} bytes")),
+            ))
+        }
         request_code::GET_ALL_PRODUCER_INFO => {
             let mut groups: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
                 std::collections::BTreeMap::new();
