@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 修正：admin 门禁误把 34（HEART_BEAT）当作 GET_BROKER_CONFIG；改为 26，心跳对普通账号恢复放行。
 - 审计更新（R704）：`docs/36` 覆盖 R571–R703（281 项测试、TraceView、分钟窗口、周期 checkpoint）。
 - 周期 checkpoint：`--checkpoint-interval-secs N`（默认 0）后台写快照；lazy 下忽略并告警。
 - TraceView：`GET /traces/view` 从 `RMQ_SYS_TRACE_TOPIC` 读取并按 topic/msgId/时间过滤；trace 模型对缺失字段宽容。
