@@ -147,20 +147,10 @@ fn pending_client_requests(
     PENDING_CLIENT_REQUESTS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
-/// Broker uptime and coarse traffic counters behind the 315/317 tps fields.
-static STATS_STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 static PRODUCED: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u64>>> =
     std::sync::OnceLock::new();
 static CONSUMED: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), u64>>> =
     std::sync::OnceLock::new();
-
-fn stats_uptime_secs() -> u64 {
-    STATS_STARTED
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_secs()
-        .max(1)
-}
 
 fn record_produced(topic: &str) {
     let map = PRODUCED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
@@ -172,9 +162,69 @@ static PRODUCE_MS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u64>>> =
 static CONSUME_MS: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), u64>>> =
     std::sync::OnceLock::new();
 
+/// 60-second sliding windows backing the 315/317 minute statistics.
+const STATS_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+type WindowMap = HashMap<String, std::collections::VecDeque<(std::time::Instant, u64)>>;
+static PRODUCED_WINDOW: std::sync::OnceLock<std::sync::Mutex<WindowMap>> =
+    std::sync::OnceLock::new();
+type ConsumeWindow =
+    HashMap<(String, String), std::collections::VecDeque<(std::time::Instant, u64)>>;
+static CONSUMED_WINDOW: std::sync::OnceLock<std::sync::Mutex<ConsumeWindow>> =
+    std::sync::OnceLock::new();
+
+fn window_totals(map: &std::sync::Mutex<WindowMap>, key: &str) -> (u64, u64) {
+    let mut map = map.lock().unwrap();
+    let Some(queue) = map.get_mut(key) else {
+        return (0, 0);
+    };
+    let now = std::time::Instant::now();
+    while queue
+        .front()
+        .is_some_and(|(at, _)| now.duration_since(*at) > STATS_WINDOW)
+    {
+        queue.pop_front();
+    }
+    queue
+        .iter()
+        .fold((0u64, 0u64), |(count, ms), (_, latency)| {
+            (count + 1, ms + latency)
+        })
+}
+
+fn window_consumed(group: &str, topic: &str) -> (u64, u64) {
+    let map = CONSUMED_WINDOW.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let mut map = map.lock().unwrap();
+    let Some(queue) = map.get_mut(&(group.to_string(), topic.to_string())) else {
+        return (0, 0);
+    };
+    let now = std::time::Instant::now();
+    while queue
+        .front()
+        .is_some_and(|(at, _)| now.duration_since(*at) > STATS_WINDOW)
+    {
+        queue.pop_front();
+    }
+    queue
+        .iter()
+        .fold((0u64, 0u64), |(count, ms), (_, latency)| {
+            (count + 1, ms + latency)
+        })
+}
+
 fn record_produce_latency(topic: &str, ms: u64) {
     let map = PRODUCE_MS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
     *map.lock().unwrap().entry(topic.to_string()).or_insert(0) += ms;
+    let map = PRODUCED_WINDOW.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let mut map = map.lock().unwrap();
+    let queue = map.entry(topic.to_string()).or_default();
+    let now = std::time::Instant::now();
+    queue.push_back((now, ms));
+    while queue
+        .front()
+        .is_some_and(|(at, _)| now.duration_since(*at) > STATS_WINDOW)
+    {
+        queue.pop_front();
+    }
 }
 
 fn record_consume_latency(group: &str, topic: &str, ms: u64) {
@@ -183,48 +233,18 @@ fn record_consume_latency(group: &str, topic: &str, ms: u64) {
         .unwrap()
         .entry((group.to_string(), topic.to_string()))
         .or_insert(0) += ms;
-}
-
-fn avg_produce_ms(topics: &[String]) -> f64 {
-    let counts = PRODUCED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    let counts = counts.lock().unwrap();
-    let times = PRODUCE_MS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    let times = times.lock().unwrap();
-    let (total_ms, total) = topics.iter().fold((0u64, 0u64), |acc, topic| {
-        (
-            acc.0 + times.get(topic).copied().unwrap_or(0),
-            acc.1 + counts.get(topic).copied().unwrap_or(0),
-        )
-    });
-    if total == 0 {
-        0.0
-    } else {
-        total_ms as f64 / total as f64
-    }
-}
-
-fn avg_consume_ms(topic: &str) -> f64 {
-    let counts = CONSUMED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    let counts = counts.lock().unwrap();
-    let times = CONSUME_MS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    let times = times.lock().unwrap();
-    let (total_ms, total) = counts.iter().filter(|((_, known), _)| known == topic).fold(
-        (0u64, 0u64),
-        |acc, ((group, _), count)| {
-            (
-                acc.0
-                    + times
-                        .get(&(group.clone(), topic.to_string()))
-                        .copied()
-                        .unwrap_or(0),
-                acc.1 + *count,
-            )
-        },
-    );
-    if total == 0 {
-        0.0
-    } else {
-        total_ms as f64 / total as f64
+    let map = CONSUMED_WINDOW.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let mut map = map.lock().unwrap();
+    let queue = map
+        .entry((group.to_string(), topic.to_string()))
+        .or_default();
+    let now = std::time::Instant::now();
+    queue.push_back((now, ms));
+    while queue
+        .front()
+        .is_some_and(|(at, _)| now.duration_since(*at) > STATS_WINDOW)
+    {
+        queue.pop_front();
     }
 }
 
@@ -234,26 +254,6 @@ fn record_consumed(group: &str, topic: &str, count: usize) {
         .unwrap()
         .entry((group.to_string(), topic.to_string()))
         .or_insert(0) += count as u64;
-}
-
-fn produced_count(topics: &[String]) -> u64 {
-    let map = PRODUCED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    let map = map.lock().unwrap();
-    topics
-        .iter()
-        .map(|topic| map.get(topic).copied().unwrap_or(0))
-        .sum()
-}
-
-fn consumed_count(groups: &[String], topic: &str) -> u64 {
-    let map = CONSUMED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    let map = map.lock().unwrap();
-    map.iter()
-        .filter(|((group, known), _)| {
-            known == topic && (groups.is_empty() || groups.iter().any(|g| g == group))
-        })
-        .map(|(_, count)| *count)
-        .sum()
 }
 
 static INFLIGHT_SENDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1863,26 +1863,32 @@ async fn handle_command(
                         .with_remark(format!("The stats <{stats_name}> <{stats_key}> not exist")),
                 ))
             } else {
-                let uptime = stats_uptime_secs() as f64;
-                let tps = if stats_name == "SEND_NUMS" {
+                let window_secs = STATS_WINDOW.as_secs_f64();
+                let produce_root =
+                    PRODUCED_WINDOW.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+                let (count, total_ms) = if stats_name == "SEND_NUMS" {
                     let topics = if stats_key.is_empty() {
                         config.store.topic_names()
                     } else {
                         vec![stats_key.clone()]
                     };
-                    produced_count(&topics) as f64 / uptime
+                    topics.iter().fold((0u64, 0u64), |acc, topic| {
+                        let (count, ms) = window_totals(produce_root, topic);
+                        (acc.0 + count, acc.1 + ms)
+                    })
                 } else {
-                    consumed_count(&[], stats_key.as_str()) as f64 / uptime
+                    let mut totals = (0u64, 0u64);
+                    for group in config.store.subscription_groups() {
+                        let (count, ms) = window_consumed(&group, stats_key.as_str());
+                        totals = (totals.0 + count, totals.1 + ms);
+                    }
+                    totals
                 };
-                let avgpt = if stats_name == "SEND_NUMS" {
-                    let topics = if stats_key.is_empty() {
-                        config.store.topic_names()
-                    } else {
-                        vec![stats_key.clone()]
-                    };
-                    avg_produce_ms(&topics)
+                let tps = count as f64 / window_secs;
+                let avgpt = if count == 0 {
+                    0.0
                 } else {
-                    avg_consume_ms(stats_key.as_str())
+                    total_ms as f64 / count as f64
                 };
                 let item = serde_json::json!({
                     "sum": sum,
@@ -2018,9 +2024,8 @@ async fn handle_command(
                     .map(|(topic, offset_table)| {
                         serde_json::json!({
                             "offsetTable": offset_table,
-                            "consumeTps": consumed_count(std::slice::from_ref(&group), topic.as_str())
-                                as f64
-                                / stats_uptime_secs() as f64,
+                            "consumeTps": window_consumed(&group, topic.as_str()).0 as f64
+                                / STATS_WINDOW.as_secs_f64(),
                             "topic": topic,
                         })
                     })
