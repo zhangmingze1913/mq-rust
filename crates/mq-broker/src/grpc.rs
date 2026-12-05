@@ -107,6 +107,17 @@ pub struct MessagingSvc {
     delivery_attempts: DeliveryAttempts,
 }
 
+/// True when `group` is configured as FIFO (CLI/config list wins, env fallback).
+fn is_fifo_group(config: &[String], group: &str) -> bool {
+    if config.is_empty() {
+        grpc_fifo_groups()
+            .iter()
+            .any(|candidate| candidate == group)
+    } else {
+        config.iter().any(|candidate| candidate == group)
+    }
+}
+
 /// Consumer groups treated as FIFO (`MQ_GRPC_FIFO_GROUPS`, comma separated).
 fn grpc_fifo_groups() -> Vec<String> {
     std::env::var("MQ_GRPC_FIFO_GROUPS")
@@ -341,13 +352,7 @@ fn server_settings(client: &messaging::Settings, fifo_groups: &[String]) -> mess
                 .map(|resource| resource.name.as_str())
                 .unwrap_or_default();
             // CLI/config wins; an empty list keeps the env fallback for tests.
-            let fifo = if fifo_groups.is_empty() {
-                grpc_fifo_groups()
-                    .iter()
-                    .any(|candidate| candidate == group_name)
-            } else {
-                fifo_groups.iter().any(|candidate| candidate == group_name)
-            };
+            let fifo = is_fifo_group(fifo_groups, group_name);
             Some(messaging::settings::PubSub::Subscription(
                 messaging::Subscription {
                     group,
@@ -652,6 +657,7 @@ impl MessagingService for MessagingSvc {
             return Ok(Response::new(tokio_stream::iter(vec![Ok(frame)])));
         }
         let batch = request.batch_size.clamp(1, 32) as usize;
+        let fifo_consumer = is_fifo_group(&self.fifo_groups, &group);
         let invisible_for = duration_ms(&request.invisible_duration, 60_000);
         // 5.x clients expect the broker to hold a receive until a message shows
         // up or the subscription's long-polling window expires.
@@ -680,6 +686,12 @@ impl MessagingService for MessagingSvc {
                         break;
                     }
                     if blocked.contains(&message.queue_offset) {
+                        if fifo_consumer {
+                            // FIFO consumes the queue in offset order: never
+                            // hand out a later message while the head is
+                            // still in flight.
+                            break;
+                        }
                         continue;
                     }
                     invisible.push(InvisibleEntry {

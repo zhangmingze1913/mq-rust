@@ -3648,3 +3648,138 @@ fn grpc_message_group_round_trips() {
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn grpc_fifo_consumer_does_not_skip_an_invisible_head() {
+    let dir = temp_dir("grpc-fifo-head");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) =
+        spawn_broker_retry(&dir, &[("MQ_GRPC_FIFO_GROUPS", "fifo-head-group")]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let topic = "fifo-head-topic";
+    for seq in 0..2 {
+        let sent = runtime
+            .block_on(client.send_message(SendMessageRequest {
+                messages: vec![Message {
+                    topic: Some(Resource {
+                        resource_namespace: String::new(),
+                        name: topic.into(),
+                    }),
+                    body: format!("fifo-{seq}").into_bytes(),
+                    system_properties: Some(SystemProperties {
+                        message_id: format!("fifo-id-{seq}"),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }],
+            }))
+            .expect("send")
+            .into_inner();
+        assert_eq!(
+            sent.entries[0].status.as_ref().unwrap().code,
+            Code::Ok as i32
+        );
+    }
+
+    let receive = |group: &str| ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: group.into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: topic.into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 1,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
+        auto_renew: false,
+    };
+
+    let mut stream = runtime
+        .block_on(client.receive_message(receive("fifo-head-group")))
+        .expect("receive head")
+        .into_inner();
+    let mut head = None;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            head = Some(message);
+        }
+    }
+    let head = head.expect("head delivery");
+    assert_eq!(head.body, b"fifo-0");
+    let properties = head.system_properties.as_ref().expect("properties");
+    let receipt = properties.receipt_handle.clone().expect("receipt handle");
+
+    // The head is invisible now; a FIFO consumer must not receive fifo-1.
+    let mut stream = runtime
+        .block_on(client.receive_message(receive("fifo-head-group")))
+        .expect("second receive")
+        .into_inner();
+    let mut skipped = 0;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(_)) = frame.content {
+            skipped += 1;
+        }
+    }
+    assert_eq!(skipped, 0, "FIFO consumer must not skip the invisible head");
+
+    // Releasing the head makes it deliverable again, still ahead of fifo-1.
+    let changed = runtime
+        .block_on(
+            client.change_invisible_duration(ChangeInvisibleDurationRequest {
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "fifo-head-group".into(),
+                }),
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: topic.into(),
+                }),
+                receipt_handle: receipt.clone(),
+                invisible_duration: Some(prost_types::Duration {
+                    seconds: 0,
+                    nanos: 0,
+                }),
+                message_id: properties.message_id.clone(),
+                lite_topic: None,
+            }),
+        )
+        .expect("change invisible duration")
+        .into_inner();
+    assert_eq!(changed.status.unwrap().code, Code::Ok as i32);
+
+    let mut stream = runtime
+        .block_on(client.receive_message(receive("fifo-head-group")))
+        .expect("redelivery")
+        .into_inner();
+    let mut redelivered = None;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            redelivered = Some(message);
+        }
+    }
+    let redelivered = redelivered.expect("head redelivery");
+    assert_eq!(redelivered.body, b"fifo-0");
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
