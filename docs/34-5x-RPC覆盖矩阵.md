@@ -91,7 +91,7 @@
 | G10 | 主从 quorum | 🟡 分叉尾部截断未做 |
 | G11 | 批量锁 | ✅ |
 | G12 | 重试退避 | ✅ |
-| G13 | `SCHEDULE_TOPIC_XXXX` | 🟢 R652 镜像写入 + R653 启动恢复；取消删除/retention 联动待做 |
+| G13 | `SCHEDULE_TOPIC_XXXX` | 🟢 R652 镜像写入 + R653 启动恢复 + R654 取消墓碑；retention 联动待做 |
 | G14 | Trace `TraceBean/TraceContext` | ❌ 结构不同 |
 | G15 | `plain_acl.yml` | ❌ 自研 JSON ACL |
 | G16 | 管理请求码 10+ | 🟡 21/22/23/224（R648）、303/321（R649）、315（R651）已补；307/317/328/329 待补 |
@@ -106,7 +106,7 @@
 |---|---|---|
 | P1 | 4.9.8 迁移反向互读 / 目录遍历（导入已完成） | G2 |
 | P1 | 管理请求码剩余（307/317/328/329） | G16 |
-| P2 | 延时取消时使 schedule 副本失效 | G13 |
+| P2 | schedule 副本/墓碑的 retention 清理 | G13 |
 | P2 | `plain_acl.yml` 兼容 + 管理面逐命令授权 | G15 |
 | P2 | 主从分叉尾部截断 | G10 |
 | P3 | checkpoint/abort（G4）、Trace 结构（G14）、3 节点容器矩阵（G20） | — |
