@@ -187,3 +187,62 @@ fn trace_topic_payloads_are_indexed() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn trace_view_lists_payloads_by_topic() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-trace-view-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port, admin) = start(&dir);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let payload = serde_json::json!({
+        "traceType": "Pub",
+        "timeStamp": mq_common::now_ms(),
+        "groupName": "view-group",
+        "requestId": "view-req",
+        "traceBeans": [{
+            "topic": "view-topic",
+            "msgId": "view-msg-1",
+            "msgType": "Normal"
+        }]
+    });
+    let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, 1);
+    send.put_ext("producerGroup", "view-group");
+    send.put_ext("topic", "RMQ_SYS_TRACE_TOPIC");
+    send.put_ext("queueId", "0");
+    send.put_ext("sysFlag", "0");
+    send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+    send.put_ext("flag", "0");
+    send.body = bytes::Bytes::from(payload.to_string());
+    assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+
+    let mut body = String::new();
+    for _ in 0..50 {
+        let http = http_get(admin, "/traces/view?topic=view-topic&limit=10");
+        body = http
+            .split("\r\n\r\n")
+            .nth(1)
+            .unwrap_or_default()
+            .to_string();
+        if body.contains("view-msg-1") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(body.contains("view-msg-1"), "trace view: {body}");
+    assert!(body.contains("\"traceType\":\"Pub\""), "trace view: {body}");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

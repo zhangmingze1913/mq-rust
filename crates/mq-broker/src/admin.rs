@@ -293,6 +293,77 @@ async fn handle(
                 "{\"error\":\"bad traces page request\"}".into(),
             )
         }
+    } else if path == "/traces/view" || path.starts_with("/traces/view?") {
+        if method == "GET" {
+            let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+            let mut topic: Option<&str> = None;
+            let mut msg_id: Option<&str> = None;
+            let mut from: Option<i64> = None;
+            let mut to: Option<i64> = None;
+            let mut limit = 100usize;
+            for pair in query.split('&') {
+                if let Some((key, value)) = pair.split_once('=') {
+                    match key {
+                        "topic" => topic = Some(value),
+                        "msgId" => msg_id = Some(value),
+                        "from" => from = value.parse().ok(),
+                        "to" => to = value.parse().ok(),
+                        "limit" => limit = value.parse().unwrap_or(100).min(1000),
+                        _ => {}
+                    }
+                }
+            }
+            let mut contexts: Vec<crate::trace::TraceContext> = Vec::new();
+            for queue in 0..store.queue_nums() {
+                let Ok((messages, _, _)) = store.read(crate::trace::TRACE_TOPIC, queue, 0, 100_000)
+                else {
+                    continue;
+                };
+                for message in messages {
+                    let Ok(context) =
+                        serde_json::from_slice::<crate::trace::TraceContext>(&message.body)
+                    else {
+                        continue;
+                    };
+                    if from.is_some_and(|lower| context.time_stamp < lower)
+                        || to.is_some_and(|upper| context.time_stamp > upper)
+                    {
+                        continue;
+                    }
+                    let beans: Vec<_> = context
+                        .trace_beans
+                        .iter()
+                        .filter(|bean| {
+                            topic.is_none_or(|wanted| bean.topic == wanted)
+                                && msg_id.is_none_or(|wanted| bean.msg_id == wanted)
+                        })
+                        .cloned()
+                        .collect();
+                    if beans.is_empty() {
+                        continue;
+                    }
+                    contexts.push(crate::trace::TraceContext {
+                        trace_beans: beans,
+                        ..context
+                    });
+                    if contexts.len() >= limit {
+                        break;
+                    }
+                }
+                if contexts.len() >= limit {
+                    break;
+                }
+            }
+            (
+                "200 OK",
+                serde_json::to_string(&contexts).unwrap_or_else(|_| "[]".into()),
+            )
+        } else {
+            (
+                "400 Bad Request",
+                "{\"error\":\"bad trace view request\"}".into(),
+            )
+        }
     } else if path == "/traces/4x" || path.starts_with("/traces/4x?") {
         if method == "GET" {
             let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");

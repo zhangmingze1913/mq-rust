@@ -30,8 +30,8 @@ pub struct TraceEvent {
 pub const TRACE_TOPIC: &str = "RMQ_SYS_TRACE_TOPIC";
 
 /// 4.9.8 `org.apache.rocketmq.client.trace.TraceBean`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct TraceBean {
     pub topic: String,
     pub msg_id: String,
@@ -50,8 +50,8 @@ pub struct TraceBean {
 }
 
 /// 4.9.8 `org.apache.rocketmq.client.trace.TraceContext`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct TraceContext {
     pub trace_type: String,
     pub time_stamp: i64,
