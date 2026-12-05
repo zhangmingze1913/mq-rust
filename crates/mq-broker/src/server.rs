@@ -1660,6 +1660,61 @@ async fn handle_command(
                 ))
             }
         }
+        request_code::VIEW_BROKER_STATS_DATA => {
+            let stats_name = request_field(ext, &cmd.body, "statsName");
+            let stats_key = request_field(ext, &cmd.body, "statsKey");
+            let sum = if stats_name == "SEND_NUMS" {
+                let topics = if stats_key.is_empty() {
+                    config.store.topic_names()
+                } else {
+                    vec![stats_key.clone()]
+                };
+                topics
+                    .iter()
+                    .map(|topic| {
+                        (0..config.store.queue_nums())
+                            .map(|queue_id| {
+                                (config.store.max_offset(topic, queue_id)
+                                    - config.store.min_offset(topic, queue_id))
+                                .max(0)
+                            })
+                            .sum::<i64>()
+                    })
+                    .sum::<i64>()
+            } else if stats_name == "CONSUME_NUMS" {
+                config
+                    .store
+                    .subscription_groups()
+                    .iter()
+                    .flat_map(|group| config.store.consumer_offsets(group))
+                    .filter(|(topic, _, _)| stats_key.is_empty() || topic == &stats_key)
+                    .map(|(_, _, offset)| offset)
+                    .sum::<i64>()
+            } else {
+                -1
+            };
+            if sum < 0 {
+                Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark(format!("The stats <{stats_name}> <{stats_key}> not exist")),
+                ))
+            } else {
+                let item = serde_json::json!({
+                    "sum": sum,
+                    "tps": 0.0,
+                    "avgpt": 0.0,
+                });
+                let body = serde_json::json!({
+                    "statsMinute": item.clone(),
+                    "statsHour": item.clone(),
+                    "statsDay": item,
+                });
+                Ok(Some(
+                    RemotingCommand::response(response_code::SUCCESS, opaque)
+                        .with_body(bytes::Bytes::from(body.to_string())),
+                ))
+            }
+        }
         request_code::GET_BROKER_CLUSTER_INFO => {
             let addr = format!("{}:{}", config.listen.ip(), config.store_port);
             let mut table = serde_json::Map::new();

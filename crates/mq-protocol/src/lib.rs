@@ -375,6 +375,7 @@ pub mod request_code {
     pub const GET_TOPICS_BY_CLUSTER: i32 = 224;
     pub const QUERY_CONSUME_TIME_SPAN: i32 = 303;
     pub const QUERY_CONSUME_QUEUE: i32 = 321;
+    pub const VIEW_BROKER_STATS_DATA: i32 = 315;
     pub const REGISTER_BROKER: i32 = 103;
     pub const UNREGISTER_BROKER: i32 = 104;
 }

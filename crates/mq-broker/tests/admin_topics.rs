@@ -255,3 +255,87 @@ fn consume_time_span_and_consume_queue() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn consumer_list_and_broker_stats_codes() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-admin-consumers-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    // Register two consumers through HEART_BEAT.
+    for client in ["client-a", "client-b"] {
+        let mut beat = RemotingCommand::request(request_code::HEART_BEAT, 1);
+        let body = serde_json::json!({
+            "clientID": client,
+            "consumerDataSet": [{
+                "groupName": "consumer-list-group",
+                "consumeType": "CONSUME_PASSIVELY",
+                "messageModel": "CLUSTERING",
+                "consumeFromWhere": "CONSUME_FROM_LAST_OFFSET",
+                "subscriptionDataSet": [{
+                    "topic": "consumer-list-topic",
+                    "subString": "*",
+                    "classFilterMode": false,
+                    "tagsSet": [],
+                    "codeSet": [],
+                    "subVersion": 1
+                }]
+            }]
+        });
+        beat.body = bytes::Bytes::from(body.to_string());
+        assert_eq!(call(&mut stream, beat).code, response_code::SUCCESS);
+    }
+
+    // 38 GET_CONSUMER_LIST_BY_GROUP
+    let mut list = RemotingCommand::request(request_code::GET_CONSUMER_LIST_BY_GROUP, 2);
+    list.put_ext("consumerGroup", "consumer-list-group");
+    let response = call(&mut stream, list);
+    assert_eq!(response.code, response_code::SUCCESS);
+    let json = body_json(&response);
+    let ids = json
+        .get("consumerIdList")
+        .and_then(|value| value.as_array())
+        .expect("consumerIdList");
+    assert!(ids.iter().any(|id| id == "client-a"), "ids: {ids:?}");
+    assert!(ids.iter().any(|id| id == "client-b"), "ids: {ids:?}");
+
+    // 315 VIEW_BROKER_STATS_DATA: SEND_NUMS counts stored messages.
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, 10 + seq);
+        send.put_ext("producerGroup", "stats-producer");
+        send.put_ext("topic", "stats-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from(format!("stats-{seq}"));
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
+    let mut stats = RemotingCommand::request(request_code::VIEW_BROKER_STATS_DATA, 3);
+    stats.put_ext("statsName", "SEND_NUMS");
+    stats.put_ext("statsKey", "stats-topic");
+    let response = call(&mut stream, stats);
+    assert_eq!(response.code, response_code::SUCCESS);
+    let json = body_json(&response);
+    assert_eq!(
+        json.get("statsMinute")
+            .and_then(|value| value.get("sum"))
+            .and_then(|value| value.as_i64()),
+        Some(2)
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
