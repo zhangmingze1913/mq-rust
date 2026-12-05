@@ -2395,14 +2395,8 @@ impl BrokerStore {
                         if let Some(msg_id) =
                             by_physical.get(&(entry.commitlog_offset.max(0) as u64))
                         {
-                            index.insert(
-                                msg_id.clone(),
-                                (
-                                    name.clone(),
-                                    queue_id as i32,
-                                    queue.base_offset + read as i64,
-                                ),
-                            );
+                            let position = queue.base_offset + read as i64;
+                            index.insert(msg_id.clone(), (name.clone(), queue_id as i32, position));
                         }
                         read += 1;
                     }
@@ -2500,6 +2494,51 @@ impl BrokerStore {
     }
 
     fn message_by_physical(&self, physical_offset: i64) -> Option<StoredMessage> {
+        if self.lazy {
+            // No physical index in lazy mode: scan the CQ tables for the entry
+            // that points at this commitlog offset, then read it on demand.
+            let target = physical_offset.max(0) as u64;
+            for name in self.topic_names() {
+                let Some(topic_lock) = self.topics.read().unwrap().get(&name).cloned() else {
+                    continue;
+                };
+                let topic = topic_lock.read().unwrap();
+                for (queue_id, queue_lock) in topic.queues.iter().enumerate() {
+                    let Some(path) = self.cq_path(&name, queue_id as i32) else {
+                        continue;
+                    };
+                    let segment = self.cq_segment_entries.load(Ordering::Relaxed).max(1);
+                    let Ok(mut cq) = ConsumeQueue::open_with_segment_naming(
+                        &path,
+                        segment,
+                        self.cq_byte_offset_names,
+                    ) else {
+                        continue;
+                    };
+                    let total = cq.len() as usize;
+                    let base = queue_lock.read().unwrap().base_offset;
+                    let mut read = 0usize;
+                    while read < total {
+                        let Ok(entries) = cq.read(read as u64, 1000) else {
+                            break;
+                        };
+                        if entries.is_empty() {
+                            break;
+                        }
+                        for entry in &entries {
+                            if entry.commitlog_offset.max(0) as u64 == target {
+                                let (messages, _, _) = self
+                                    .read(&name, queue_id as i32, base + read as i64, 1)
+                                    .ok()?;
+                                return messages.into_iter().next();
+                            }
+                            read += 1;
+                        }
+                    }
+                }
+            }
+            return None;
+        }
         let (topic, queue_id, queue_offset) =
             self.physical_index.read().get(&physical_offset).cloned()?;
         let topic = self.topics.read().unwrap().get(&topic).cloned()?;

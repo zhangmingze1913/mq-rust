@@ -130,10 +130,14 @@ fn lazy_broker_serves_messages_and_guards_timestamp_search() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    let mut first_physical = 0i64;
     {
         let store = BrokerStore::open(&dir, 1).expect("seed store");
         for seq in 0..3 {
-            store.append(message(seq)).expect("append");
+            let saved = store.append(message(seq)).expect("append");
+            if seq == 0 {
+                first_physical = saved.physical_offset;
+            }
         }
     }
 
@@ -171,15 +175,13 @@ fn lazy_broker_serves_messages_and_guards_timestamp_search() {
         .unwrap_or_default()
         .contains("lazy startup"));
 
+    // VIEW_MESSAGE_BY_ID is physical-offset based; lazy mode resolves it by
+    // scanning the CQ entries for the matching commitlog offset.
     let mut view = RemotingCommand::request(request_code::VIEW_MESSAGE_BY_ID, 3);
-    view.put_ext("msgId", "lazy-broker-0");
+    view.put_ext("offset", first_physical.to_string());
     let viewed = call(&mut stream, view);
-    assert_eq!(viewed.code, response_code::SYSTEM_ERROR);
-    assert!(viewed
-        .remark
-        .as_deref()
-        .unwrap_or_default()
-        .contains("lazy startup"));
+    assert_eq!(viewed.code, response_code::SUCCESS, "view: {viewed:?}");
+    assert!(!viewed.body.is_empty(), "lazy view-by-id returns the body");
 
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
