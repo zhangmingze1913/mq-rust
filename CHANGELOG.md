@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- netns 双向分区演练：`scripts/raft-netns-partition-smoke.sh` 用独立 netns 隔离 leader，验证重选/写入/恢复追平。
 - lazy 统计：`topic_stats` 字节数由时间索引汇总（索引未构建时为 0，不隐式解码）。
 - lazy bytes/age retention：时间索引携带 body 长度/时间戳，`retain` 支持三种限制；时间戳搜索改二分。
 - lazy 时间索引：按需构建 `(topic,queue)→(position,timestamp)`，`SEARCH_OFFSET_BY_TIMESTAMP` 在 lazy 下可用。
