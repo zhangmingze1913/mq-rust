@@ -17,7 +17,7 @@ PAUSE_IMAGE=rancher/mirrored-pause:3.6
 APP_IMAGE=mq-rust:local
 
 cleanup() {
-    "$K3S" kubectl delete -f "$ROOT/deploy/k8s/mq-rust.yaml" --ignore-not-found >/dev/null 2>&1 || true
+    "$K3S" kubectl delete -f "$ROOT/deploy/k8s/smoke-pods.yaml" --ignore-not-found >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -75,7 +75,7 @@ docker save "$APP_IMAGE" -o /tmp/mq-rust.tar
 rm -rf "$ROOTFS"
 
 # --- deploy and verify -----------------------------------------------------
-"$K3S" kubectl apply -f "$ROOT/deploy/k8s/mq-rust.yaml"
+"$K3S" kubectl apply -f "$ROOT/deploy/k8s/smoke-pods.yaml"
 "$K3S" kubectl wait --for=condition=Ready pod/mq-namesrv --timeout=180s
 "$K3S" kubectl wait --for=condition=Ready pod/mq-broker --timeout=180s
 "$K3S" kubectl get pods -o wide

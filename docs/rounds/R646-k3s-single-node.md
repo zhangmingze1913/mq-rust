@@ -22,7 +22,7 @@
 
 ## 3. 部署与验证
 
-`deploy/k8s/mq-rust.yaml`：两个 `hostNetwork: true` 的 Pod：
+`deploy/k8s/smoke-pods.yaml`：两个 `hostNetwork: true` 的 Pod：
 
 - `mq-namesrv` → `127.0.0.1:20877`
 - `mq-broker` → `127.0.0.1:21877`，注册到上述 namesrv
