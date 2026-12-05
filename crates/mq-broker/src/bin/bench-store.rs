@@ -46,6 +46,7 @@ fn main() {
     let mut body_len: usize = 64;
     let mut checkpoint = false;
     let mut open_only = false;
+    let mut lazy_open = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--store-root" => store_root = args.next(),
@@ -55,6 +56,7 @@ fn main() {
             "--body-len" => body_len = args.next().and_then(|v| v.parse().ok()).unwrap_or(64),
             "--checkpoint" => checkpoint = true,
             "--open-only" => open_only = true,
+            "--lazy-open" => lazy_open = true,
             other => {
                 eprintln!("unknown argument: {other}");
                 std::process::exit(2);
@@ -69,7 +71,12 @@ fn main() {
 
     if open_only {
         let started = Instant::now();
-        let store = match BrokerStore::open(&store_root, 4) {
+        let opened = if lazy_open {
+            BrokerStore::open_lazy(&store_root, 4, 4)
+        } else {
+            BrokerStore::open(&store_root, 4)
+        };
+        let store = match opened {
             Ok(store) => store,
             Err(err) => {
                 eprintln!("open failed: {err}");

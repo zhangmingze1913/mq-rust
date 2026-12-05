@@ -30,9 +30,27 @@ impl From<StoredMessage> for MessageMeta {
         }
     }
 }
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
+
+thread_local! {
+    /// Set while `open_lazy` runs on this thread; the open path then skips the
+    /// commitlog replay and seeds queue lengths from ConsumeQueue files.
+    static LAZY_STARTUP: Cell<bool> = const { Cell::new(false) };
+}
+
+struct LazyGuard;
+impl Drop for LazyGuard {
+    fn drop(&mut self) {
+        LAZY_STARTUP.with(|flag| flag.set(false));
+    }
+}
+
+fn lazy_requested() -> bool {
+    LAZY_STARTUP.with(|flag| flag.get())
+}
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -42,6 +60,9 @@ use tokio::sync::Notify;
 pub struct QueueState {
     pub messages: Vec<StoredMessage>,
     pub base_offset: i64,
+    /// Logical message count. In lazy startup mode `messages` stays empty and
+    /// this is seeded from the ConsumeQueue files.
+    pub len: i64,
 }
 
 #[derive(Debug)]
@@ -648,6 +669,16 @@ impl BrokerStore {
         Self::open_sharded(root, queue_nums, 4)
     }
 
+    /// Lazy startup prototype (G4): skip the commitlog replay and seed each
+    /// queue's logical length from its ConsumeQueue files. Messages are then
+    /// served on demand through the CQ index. Retention/index details that need
+    /// the full in-memory message list are degraded in this mode.
+    pub fn open_lazy(root: impl AsRef<Path>, queue_nums: i32, shards: usize) -> Result<Self> {
+        LAZY_STARTUP.with(|flag| flag.set(true));
+        let _guard = LazyGuard;
+        Self::open_sharded(root, queue_nums, shards)
+    }
+
     /// Open `shards` CommitLogs, sharded by `queue_id % shards`.
     pub fn open_sharded(root: impl AsRef<Path>, queue_nums: i32, shards: usize) -> Result<Self> {
         Self::open_sharded_with_group(root, queue_nums, shards, false)
@@ -736,23 +767,45 @@ impl BrokerStore {
         let mut logs = Vec::with_capacity(shards);
         let mut writer = None;
         if shards == 1 && group_commit {
-            let mut log = CommitLog::open_dir_with_format(
-                root.join("commitlog-0"),
-                segment_bytes,
-                commitlog_format,
-            )?;
-            records.extend(log.scan()?);
+            let mut log = if lazy_requested() {
+                // Lazy startup trusts the persisted data and must not scan or
+                // recover every commitlog record just to boot.
+                CommitLog::open_dir_unrecovered_with_format(
+                    root.join("commitlog-0"),
+                    segment_bytes,
+                    commitlog_format,
+                )?
+            } else {
+                CommitLog::open_dir_with_format(
+                    root.join("commitlog-0"),
+                    segment_bytes,
+                    commitlog_format,
+                )?
+            };
+            if !lazy_requested() {
+                records.extend(log.scan()?);
+            }
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || run_commit_writer(log, rx));
             writer = Some(CommitWriter { tx });
         } else {
             for i in 0..shards {
-                let mut log = CommitLog::open_dir_with_format(
-                    root.join(format!("commitlog-{i}")),
-                    segment_bytes,
-                    commitlog_format,
-                )?;
-                records.extend(log.scan()?);
+                let mut log = if lazy_requested() {
+                    CommitLog::open_dir_unrecovered_with_format(
+                        root.join(format!("commitlog-{i}")),
+                        segment_bytes,
+                        commitlog_format,
+                    )?
+                } else {
+                    CommitLog::open_dir_with_format(
+                        root.join(format!("commitlog-{i}")),
+                        segment_bytes,
+                        commitlog_format,
+                    )?
+                };
+                if !lazy_requested() {
+                    records.extend(log.scan()?);
+                }
                 logs.push(Mutex::new(log));
             }
         }
@@ -936,8 +989,18 @@ impl BrokerStore {
                 _ => {}
             }
         }
-        let snapshot_loaded = store.load_snapshot_if_current();
-        let records = if snapshot_loaded { Vec::new() } else { records };
+        let lazy = lazy_requested();
+        let snapshot_loaded = if lazy {
+            store.load_retention();
+            store.load_lazy_queues()?
+        } else {
+            store.load_snapshot_if_current()
+        };
+        let records = if lazy || snapshot_loaded {
+            Vec::new()
+        } else {
+            records
+        };
         for payload in records {
             let decoded = StoredMessage::decode(&payload)
                 .map(|(msg, _)| msg)
@@ -1126,6 +1189,7 @@ impl BrokerStore {
                 if drop > 0 {
                     queue.messages.drain(0..drop);
                     queue.base_offset += drop as i64;
+                    queue.len = (queue.len - drop as i64).max(0);
                     dropped += drop;
                     match self.drop_cq_prefix(&name, queue_id as i32, len, drop) {
                         Ok(true) => {}
@@ -1407,6 +1471,70 @@ impl BrokerStore {
         }
         std::fs::write(path, out)?;
         Ok(())
+    }
+
+    /// Build the topic/queue table from the ConsumeQueue directory tree without
+    /// decoding any commitlog message.
+    fn load_lazy_queues(&self) -> Result<bool> {
+        let Some(root) = &self.cq_root else {
+            return Ok(false);
+        };
+        let cq_root = root.join("cq");
+        let Ok(entries) = std::fs::read_dir(&cq_root) else {
+            // No CQ directory means an empty store; still a successful lazy open.
+            return Ok(true);
+        };
+        let segment = self.cq_segment_entries.load(Ordering::Relaxed);
+        for topic_entry in entries.flatten() {
+            let path = topic_entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let topic = topic_entry.file_name().to_string_lossy().to_string();
+            let mut queues = Vec::with_capacity(self.queue_nums.max(0) as usize);
+            for queue_id in 0..self.queue_nums {
+                let cq_path = path.join(queue_id.to_string()).join("00000000000000000000");
+                let len = ConsumeQueue::open_with_segment_naming(
+                    &cq_path,
+                    segment,
+                    self.cq_byte_offset_names,
+                )
+                .map(|cq| cq.len() as i64)
+                .unwrap_or(0);
+                let base = self.lazy_base_offset(&topic, queue_id);
+                queues.push(RwLock::new(QueueState {
+                    messages: Vec::new(),
+                    base_offset: base,
+                    len,
+                }));
+            }
+            self.topics
+                .write()
+                .unwrap()
+                .insert(topic, Arc::new(RwLock::new(TopicState { queues })));
+        }
+        tracing::info!(
+            topics = self.topic_names().len(),
+            "lazy startup: queues seeded from CQ"
+        );
+        Ok(true)
+    }
+
+    fn lazy_base_offset(&self, topic: &str, queue_id: i32) -> i64 {
+        let Some(root) = &self.cq_root else {
+            return 0;
+        };
+        let Ok(bytes) = std::fs::read(root.join("retention.json")) else {
+            return 0;
+        };
+        let Ok(entries) = serde_json::from_slice::<Vec<(String, i32, i64)>>(&bytes) else {
+            return 0;
+        };
+        entries
+            .into_iter()
+            .find(|(name, queue, _)| name == topic && *queue == queue_id)
+            .map(|(_, _, base)| base)
+            .unwrap_or(0)
     }
 
     fn load_snapshot_if_current(&self) -> bool {
@@ -1702,6 +1830,7 @@ impl BrokerStore {
                                         RwLock::new(QueueState {
                                             messages: Vec::new(),
                                             base_offset: 0,
+                                            len: 0,
                                         })
                                     })
                                     .collect(),
@@ -1955,6 +2084,7 @@ impl BrokerStore {
                                     RwLock::new(QueueState {
                                         messages: Vec::new(),
                                         base_offset: 0,
+                                        len: 0,
                                     })
                                 })
                                 .collect(),
@@ -1971,13 +2101,14 @@ impl BrokerStore {
             )));
         }
         let mut queue = topic.queues[msg.queue_id as usize].write().unwrap();
-        msg.queue_offset = queue.base_offset + queue.messages.len() as i64;
+        msg.queue_offset = queue.base_offset + queue.len;
         if let Some(offset) = persisted_offset {
             msg.physical_offset = offset;
         } else if persist {
             msg.physical_offset = self.next_physical.fetch_add(1, Ordering::Relaxed);
         }
         queue.messages.push(msg.clone());
+        queue.len += 1;
         if !defer_cq {
             self.append_cq(&msg, encoded_len);
         }
@@ -3135,7 +3266,7 @@ impl BrokerStore {
             .and_then(|t| {
                 t.read().unwrap().queues.get(queue_id as usize).map(|q| {
                     let q = q.read().unwrap();
-                    q.base_offset + q.messages.len() as i64
+                    q.base_offset + q.len
                 })
             })
             .unwrap_or(0)
@@ -3229,7 +3360,7 @@ impl BrokerStore {
                 return msg.queue_offset;
             }
         }
-        queue.base_offset + queue.messages.len() as i64
+        queue.base_offset + queue.len
     }
 
     /// `MessageStore#getEarliestMessageTime`: `-1` when the queue has no data.
@@ -3280,7 +3411,7 @@ impl BrokerStore {
                     .and_then(|t| {
                         t.read().unwrap().queues.get(queue_id as usize).map(|q| {
                             let q = q.read().unwrap();
-                            q.base_offset + q.messages.len() as i64
+                            q.base_offset + q.len
                         })
                     })
                     .unwrap_or(0);
@@ -3421,6 +3552,7 @@ impl BrokerStore {
                                 RwLock::new(QueueState {
                                     messages: Vec::new(),
                                     base_offset: 0,
+                                    len: 0,
                                 })
                             })
                             .collect(),
@@ -3449,6 +3581,7 @@ impl BrokerStore {
                         RwLock::new(QueueState {
                             messages: Vec::new(),
                             base_offset: 0,
+                            len: 0,
                         })
                     })
                     .collect(),

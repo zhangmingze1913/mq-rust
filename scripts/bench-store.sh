@@ -19,6 +19,8 @@ cargo build -q -p mq-broker --bin bench-store
     ./target/debug/bench-store --store-root "$STORE" --messages 0 --checkpoint
     echo "== cold open with snapshot"
     ./target/debug/bench-store --store-root "$STORE" --open-only
+    echo "== cold open lazy (CQ index only)"
+    ./target/debug/bench-store --store-root "$STORE" --open-only --lazy-open
     echo "== store size"
     du -sh "$STORE"
 } 2>&1 | tee "$LOG"

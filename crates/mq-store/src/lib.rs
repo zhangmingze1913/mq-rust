@@ -143,6 +143,25 @@ impl CommitLog {
         Ok(log)
     }
 
+    /// Open a directory layout without scanning/recovering records. Used by the
+    /// lazy startup mode, which trusts the persisted data and the CQ index.
+    pub fn open_dir_unrecovered_with_format(
+        dir: impl AsRef<Path>,
+        segment_bytes: u64,
+        format: RecordFormat,
+    ) -> Result<Self> {
+        let dir = dir.as_ref().to_path_buf();
+        if !dir.is_dir() {
+            if dir.is_file() {
+                Self::migrate_legacy_layout(&dir)?;
+            } else {
+                std::fs::create_dir_all(&dir)?;
+            }
+        }
+        let path = dir.join("00000000000000000000");
+        Self::open_layout(path, segment_bytes, true, format)
+    }
+
     /// Migrate `<base>` / `<base>.N` into `<base>/000...` + 20-digit segments.
     fn migrate_legacy_layout(dir: &Path) -> Result<()> {
         let first = dir.join("00000000000000000000");

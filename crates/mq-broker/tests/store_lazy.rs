@@ -1,0 +1,63 @@
+//! R678: lazy startup seeds queue lengths from the ConsumeQueue and serves
+//! messages on demand instead of replaying the whole commitlog.
+use bytes::Bytes;
+use mq_broker::store::BrokerStore;
+use mq_protocol::message::StoredMessage;
+
+fn message(seq: u64) -> StoredMessage {
+    StoredMessage {
+        msg_id: format!("lazy-{seq}"),
+        topic: "lazy-topic".into(),
+        queue_id: 0,
+        queue_offset: 0,
+        physical_offset: 0,
+        sys_flag: 0,
+        flag: 0,
+        born_timestamp: mq_common::now_ms(),
+        born_host: [127, 0, 0, 1],
+        born_port: 10911,
+        store_timestamp: mq_common::now_ms(),
+        store_host: [127, 0, 0, 1],
+        store_port: 10911,
+        reconsume_times: 0,
+        prepared_transaction_offset: 0,
+        body: Bytes::from(format!("lazy-body-{seq}").into_bytes()),
+        properties: String::new(),
+    }
+}
+
+#[test]
+fn lazy_open_serves_messages_on_demand() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-lazy-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    {
+        let store = BrokerStore::open(&dir, 1).expect("open store");
+        for seq in 0..100 {
+            store.append(message(seq)).expect("append");
+        }
+    }
+
+    let store = BrokerStore::open_lazy(&dir, 1, 4).expect("lazy open");
+    assert_eq!(store.max_offset("lazy-topic", 0), 100, "length from CQ");
+    let (messages, start, end) = store.read("lazy-topic", 0, 0, 10).expect("read");
+    assert_eq!(messages.len(), 10);
+    assert_eq!(start, 0);
+    assert_eq!(end, 100);
+    assert_eq!(&messages[0].body[..], b"lazy-body-0");
+
+    // Writes continue from the CQ-derived length instead of offset 0.
+    let saved = store.append(message(100)).expect("append after lazy open");
+    assert_eq!(saved.queue_offset, 100);
+    assert_eq!(store.max_offset("lazy-topic", 0), 101);
+    let (messages, _, _) = store.read("lazy-topic", 0, 100, 5).expect("read tail");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(&messages[0].body[..], b"lazy-body-100");
+}
