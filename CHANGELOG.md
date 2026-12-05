@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 管理码 220：`RESET_CONSUMER_CLIENT_OFFSET` 真实重置消费位点。
 - ACL 管理码：52 返回账号/白名单视图；50/51/53 明确由 acl 文件驱动。
 - 验收 quick 纳入 admin_smoke（R727）：gate/sdk4/sdk5/sdk_lazy/admin_smoke 全 PASS。
 - 官方 MQAdmin 冒烟：`tools/admin-smoke-4x` 验证 26/28/25 实机通过，并接入 `acceptance.sh`。
@@ -173,7 +174,7 @@
 
 ### 质量
 
-- Rust 294 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 295 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
