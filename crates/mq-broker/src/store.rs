@@ -933,6 +933,7 @@ impl BrokerStore {
         store.load_retention();
         store.load_admin_meta();
         store.repair_cq()?;
+        store.recover_delayed_from_schedule();
         if std::env::var("MQ_COMPACT_COMMITLOG").as_deref() == Ok("1") {
             store.compact_commitlogs_exact()?;
             store.repair_cq_force()?;
@@ -2279,6 +2280,65 @@ impl BrokerStore {
             .write()
             .unwrap()
             .insert(msg.msg_id.clone(), (msg, due_at_ms));
+    }
+
+    /// Rebuild the in-memory delay queue from the persisted
+    /// `SCHEDULE_TOPIC_XXXX` copies (4.9.8 restarts by re-scanning that topic).
+    /// The due time is `store_timestamp + delayLevel`; `REAL_*` properties are
+    /// stripped so consumers of the real topic never see them.
+    pub fn recover_delayed_from_schedule(&self) -> usize {
+        let mut recovered = 0usize;
+        for queue_id in 0..self.queue_nums() {
+            let max = self.max_offset(SCHEDULE_TOPIC, queue_id);
+            if max <= 0 {
+                continue;
+            }
+            let Ok((messages, _, _)) = self.read(SCHEDULE_TOPIC, queue_id, 0, max as usize) else {
+                continue;
+            };
+            for message in messages {
+                let mut real_topic = String::new();
+                let mut real_queue = 0i32;
+                let mut level = 0i32;
+                let mut kept = String::new();
+                for pair in message.properties.split('\u{2}').filter(|p| !p.is_empty()) {
+                    let Some((key, value)) = pair.split_once('\u{1}') else {
+                        continue;
+                    };
+                    match key {
+                        "REAL_TOPIC" => real_topic = value.to_string(),
+                        "REAL_QUEUE_ID" => real_queue = value.parse().unwrap_or(0),
+                        "DELAY_LEVEL" => level = value.parse().unwrap_or(0),
+                        _ => {
+                            kept.push_str(key);
+                            kept.push('\u{1}');
+                            kept.push_str(value);
+                            kept.push('\u{2}');
+                        }
+                    }
+                }
+                if real_topic.is_empty() || !(1..=18).contains(&level) {
+                    continue;
+                }
+                let delay_ms = DELAY_LEVEL_SECONDS[(level - 1) as usize] * 1_000;
+                let due_at = message.store_timestamp + delay_ms;
+                let restored = StoredMessage {
+                    topic: real_topic,
+                    queue_id: real_queue,
+                    queue_offset: 0,
+                    physical_offset: 0,
+                    properties: kept,
+                    ..message
+                };
+                self.delayed
+                    .write()
+                    .unwrap()
+                    .entry(restored.msg_id.clone())
+                    .or_insert((restored, due_at));
+                recovered += 1;
+            }
+        }
+        recovered
     }
 
     /// Cancel a scheduled delay message before it is delivered.

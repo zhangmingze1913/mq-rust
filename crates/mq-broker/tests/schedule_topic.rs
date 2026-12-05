@@ -70,3 +70,41 @@ fn delayed_messages_land_in_the_schedule_topic() {
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn delayed_queue_is_recovered_from_the_schedule_topic() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-schedule-recover-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let store = BrokerStore::open(&dir, 4).expect("open store");
+    let due = mq_common::now_ms() + 10_500;
+    store.schedule_delay(message(), due);
+    assert!(store.due_delayed(mq_common::now_ms()).is_empty());
+    drop(store);
+
+    // Re-opening the store re-scans SCHEDULE_TOPIC_XXXX (4.9.8 restart path).
+    let store = BrokerStore::open(&dir, 4).expect("reopen store");
+    let restored = store.due_delayed(mq_common::now_ms() + 60_000);
+    assert_eq!(restored.len(), 1, "delay queue recovered after restart");
+    let msg = &restored[0];
+    assert_eq!(msg.topic, "delay-real-topic");
+    assert_eq!(msg.queue_id, 2);
+    assert_eq!(&msg.body[..], b"delayed-body");
+    assert!(
+        !msg.properties.contains("REAL_TOPIC"),
+        "REAL_* must be stripped: {}",
+        msg.properties
+    );
+    assert!(msg.properties.contains("TAGS\u{1}delayed\u{2}"));
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
