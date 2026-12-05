@@ -162,6 +162,10 @@ struct Args {
     /// as timestamp offset search are unavailable).
     #[arg(long, default_value_t = false)]
     lazy_startup: bool,
+    /// Periodically write a checkpoint (snapshot + metadata) for fast restart.
+    /// 0 disables it; ignored in lazy startup mode (no in-memory messages).
+    #[arg(long, default_value_t = 0)]
+    checkpoint_interval_secs: u64,
     #[arg(long, default_value_t = 300000)]
     cq_segment_entries: u64,
     #[arg(long, default_value_t = false)]
@@ -707,6 +711,26 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let admin_addr: std::net::SocketAddr = args.admin_listen.parse()?;
     let raft_slot = Arc::new(std::sync::OnceLock::new());
     let inbox = Arc::new(mq_broker::inbox::Inbox::open(&args.inbox_path)?);
+    if args.checkpoint_interval_secs > 0 {
+        if args.lazy_startup {
+            tracing::warn!(
+                "--checkpoint-interval-secs ignored in lazy startup mode (no in-memory messages)"
+            );
+        } else {
+            let checkpoint_store = Arc::clone(&store);
+            let interval = std::time::Duration::from_secs(args.checkpoint_interval_secs);
+            tokio::spawn(async move {
+                let mut ticker = tokio::time::interval(interval);
+                ticker.tick().await;
+                loop {
+                    ticker.tick().await;
+                    if let Err(err) = checkpoint_store.checkpoint() {
+                        tracing::warn!(%err, "periodic checkpoint failed");
+                    }
+                }
+            });
+        }
+    }
     tokio::spawn(admin::serve(
         Arc::clone(&store),
         Arc::clone(&audit),
