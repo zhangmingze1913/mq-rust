@@ -363,6 +363,14 @@ pub mod request_code {
     pub const UNLOCK_BATCH_MQ: i32 = 42;
     pub const CHECK_CLIENT_CONFIG: i32 = 46;
     pub const UPDATE_BROKER_CONFIG: i32 = 25;
+    pub const WIPE_WRITE_PERM_OF_BROKER: i32 = 205;
+    pub const SUSPEND_CONSUMER: i32 = 209;
+    pub const RESUME_CONSUMER: i32 = 210;
+    pub const WHO_CONSUME_THE_MESSAGE: i32 = 214;
+    pub const GET_KVLIST_BY_NAMESPACE: i32 = 219;
+    pub const GET_UNIT_TOPIC_LIST: i32 = 311;
+    pub const GET_HAS_UNIT_SUB_TOPIC_LIST: i32 = 312;
+    pub const GET_HAS_UNIT_SUB_UNUNIT_TOPIC_LIST: i32 = 313;
     pub const GET_ALL_CONSUMER_OFFSET: i32 = 43;
     pub const GET_TOPIC_STATS_INFO: i32 = 202;
     pub const GET_CONSUMER_CONNECTION_LIST: i32 = 203;

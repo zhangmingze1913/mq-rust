@@ -905,3 +905,69 @@ fn topic_stats_table_reports_get_counts() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn r709_management_codes_respond() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-mgmt-r709-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    for code in [209, 210] {
+        let response = call(&mut stream, RemotingCommand::request(code, code));
+        assert_eq!(
+            response.code,
+            response_code::SUCCESS,
+            "code {code}: {response:?}"
+        );
+    }
+
+    let mut who = RemotingCommand::request(214, 214);
+    who.put_ext("consumerGroup", "who-group");
+    let response = call(&mut stream, who);
+    assert_eq!(response.code, response_code::SUCCESS);
+    let body: serde_json::Value = serde_json::from_slice(&response.body).expect("who json");
+    assert!(body["consumerIdList"].is_array());
+
+    let kv = call(&mut stream, RemotingCommand::request(219, 219));
+    assert_eq!(kv.code, response_code::SUCCESS);
+    assert_eq!(kv.body.as_ref(), b"{}");
+
+    for code in [311, 312, 313] {
+        let response = call(&mut stream, RemotingCommand::request(code, code));
+        assert_eq!(response.code, response_code::SUCCESS, "code {code}");
+        let body: serde_json::Value = serde_json::from_slice(&response.body).expect("unit json");
+        assert_eq!(body["topicList"].as_array().map(|v| v.len()), Some(0));
+    }
+
+    // 205 flips the broker read-only; keep it last.
+    let wipe = call(&mut stream, RemotingCommand::request(205, 205));
+    assert_eq!(wipe.code, response_code::SUCCESS, "{wipe:?}");
+    let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, 300);
+    send.put_ext("producerGroup", "after-wipe");
+    send.put_ext("topic", "after-wipe-topic");
+    send.put_ext("queueId", "0");
+    send.put_ext("sysFlag", "0");
+    send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+    send.put_ext("flag", "0");
+    send.body = bytes::Bytes::from_static(b"body");
+    assert_ne!(
+        call(&mut stream, send).code,
+        response_code::SUCCESS,
+        "writes must be rejected after 205"
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

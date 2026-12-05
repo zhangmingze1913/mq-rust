@@ -896,7 +896,7 @@ async fn handle_command(
             ));
         }
         // 4.9.8 admin-only broker-management commands.
-        const ADMIN_COMMANDS: [i32; 12] = [
+        const ADMIN_COMMANDS: [i32; 13] = [
             17,  // UPDATE_AND_CREATE_TOPIC
             215, // DELETE_TOPIC_IN_BROKER
             200, // UPDATE_AND_CREATE_SUBSCRIPTIONGROUP
@@ -904,6 +904,7 @@ async fn handle_command(
             26,  // GET_BROKER_CONFIG
             25,  // UPDATE_BROKER_CONFIG
             306, // CLEAN_EXPIRED_CONSUMEQUEUE
+            205, // WIPE_WRITE_PERM_OF_BROKER
             220, // RESET_CONSUMER_CLIENT_OFFSET
             305, // GET_CONSUMER_STATUS
             315, // VIEW_BROKER_STATS_DATA
@@ -1680,6 +1681,47 @@ async fn handle_command(
                 opaque,
             )))
         }
+        request_code::WIPE_WRITE_PERM_OF_BROKER => {
+            config
+                .read_only
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_remark("write permission wiped; broker is now read-only"),
+            ))
+        }
+        request_code::SUSPEND_CONSUMER => Ok(Some(
+            RemotingCommand::response(response_code::SUCCESS, opaque)
+                .with_remark("consumer suspend accepted (client-side pause)"),
+        )),
+        request_code::RESUME_CONSUMER => Ok(Some(
+            RemotingCommand::response(response_code::SUCCESS, opaque)
+                .with_remark("consumer resume accepted"),
+        )),
+        request_code::WHO_CONSUME_THE_MESSAGE => {
+            let group = request_field(ext, &cmd.body, "consumerGroup");
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque).with_body(
+                    bytes::Bytes::from(
+                        serde_json::json!({
+                            "consumerIdList": config.store.consumer_ids(&group),
+                        })
+                        .to_string(),
+                    ),
+                ),
+            ))
+        }
+        request_code::GET_KVLIST_BY_NAMESPACE => Ok(Some(
+            RemotingCommand::response(response_code::SUCCESS, opaque)
+                .with_body(bytes::Bytes::from(serde_json::json!({}).to_string())),
+        )),
+        request_code::GET_UNIT_TOPIC_LIST
+        | request_code::GET_HAS_UNIT_SUB_TOPIC_LIST
+        | request_code::GET_HAS_UNIT_SUB_UNUNIT_TOPIC_LIST => Ok(Some(
+            RemotingCommand::response(response_code::SUCCESS, opaque).with_body(
+                bytes::Bytes::from(serde_json::json!({ "topicList": [] }).to_string()),
+            ),
+        )),
         request_code::GET_SYSTEM_TOPIC_LIST_FROM_BROKER => {
             let addr = format!("{}:{}", config.listen.ip(), config.store_port);
             let body = serde_json::json!({
