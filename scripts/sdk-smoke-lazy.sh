@@ -79,11 +79,16 @@ start_broker --lazy-startup
 wait_port "$BROKER_PORT"
 java -cp "$CP" dev.mqrust.RemotingSmoke "127.0.0.1:${NAMESRV_PORT}" "$TOPIC" 3 "sdk4-consumer-lazy" | tee -a "$LOG"
 
-echo "== phase 3: broker health (index queries stay empty in lazy mode)"
+echo "== phase 3: broker health and lazy index query"
 curl -s --max-time 5 "http://127.0.0.1:${ADMIN_PORT}/health" | tee -a "$LOG"
 echo
-curl -s --max-time 5 "http://127.0.0.1:${ADMIN_PORT}/index/query?topic=${TOPIC}&limit=10" | tee -a "$LOG"
+INDEX_JSON=$(curl -s --max-time 10 "http://127.0.0.1:${ADMIN_PORT}/index/query?topic=${TOPIC}&limit=10")
+echo "$INDEX_JSON" | tee -a "$LOG"
 echo
-# The id/key index is deliberately not loaded by lazy startup, so /index/query
-# may report 0 even though the SDK consumed the messages successfully.
+# Since R738 the lazy path scans the consume queue on demand, so the query must
+# now return the messages written before and after the restart.
+if ! printf '%s' "$INDEX_JSON" | grep -q '"count":[1-9]'; then
+    echo "LAZY_SDK_INDEX_EMPTY"
+    exit 1
+fi
 echo "LAZY_SDK_SMOKE_OK"

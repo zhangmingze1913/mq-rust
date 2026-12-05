@@ -41,6 +41,10 @@ scripts/sdk-smoke-lazy.sh
 
 需要 JDK 17+ / Maven / cargo；脚本自带 namesrv 与 broker 启停与清理。
 
+## 4.1 后续（R738/R739）
+
+lazy 下的 `/index/query` 已由 R738 改为按需扫描 CQ，R739 起本脚本 phase 3 **断言**查询结果非空（实测 6 条），不再只是记录空结果。
+
 ## 5. 下一步
 
 - R718：把该脚本纳入最终审计矩阵，或继续补齐剩余管理码语义。
