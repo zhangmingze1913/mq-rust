@@ -132,3 +132,76 @@ async fn controller_fence_and_status() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn post_json(port: u16, path: &str, body: &str) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        stream,
+        "POST {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn abort_and_checkpoint_endpoints() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-abort-admin-{}-{}",
+        std::process::id(),
+        mq_common::now_ms()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Arc::new(BrokerStore::open(&dir, 1).unwrap());
+    let audit = Arc::new(AuditLog::open(dir.join("audit.jsonl")).unwrap());
+    let read_only = Arc::new(AtomicBool::new(false));
+    let raft = Arc::new(OnceLock::new());
+    let port = free_port();
+    let addr: std::net::SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    tokio::spawn(admin::serve(
+        Arc::clone(&store),
+        audit,
+        None,
+        addr,
+        Arc::clone(&read_only),
+        "127.0.0.1:10911".to_string(),
+        None,
+        None,
+        Arc::new(TraceLog::disabled()),
+        raft,
+        dir.to_string_lossy().to_string(),
+    ));
+    for _ in 0..50 {
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let status = request(port, "GET", "/abort");
+    assert!(status.contains("\"aborted\":false"), "status: {status}");
+
+    let aborted = post_json(port, "/abort", "{\"reason\":\"disk failure\"}");
+    assert!(aborted.contains("\"aborted\":true"), "aborted: {aborted}");
+    assert!(aborted.contains("disk failure"));
+    assert!(store.aborted());
+
+    let cleared = request(port, "POST", "/abort/clear");
+    assert!(cleared.contains("\"aborted\":false"), "cleared: {cleared}");
+    assert!(!store.aborted());
+
+    let checkpoint = request(port, "POST", "/checkpoint");
+    assert!(
+        checkpoint.contains("\"checkpointed\":true"),
+        "checkpoint: {checkpoint}"
+    );
+    assert!(dir.join("checkpoint.json").exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

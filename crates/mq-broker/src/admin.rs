@@ -174,6 +174,45 @@ async fn handle(
                 "{\"error\":\"bad inbox request\"}".to_string(),
             )
         }
+    } else if path == "/abort" && method == "GET" {
+        (
+            "200 OK",
+            serde_json::json!({
+                "aborted": store.aborted(),
+                "reason": store.abort_reason(),
+            })
+            .to_string(),
+        )
+    } else if path.starts_with("/abort") && method == "POST" && path.contains("clear") {
+        store.clear_abort();
+        ("200 OK", serde_json::json!({"aborted": false}).to_string())
+    } else if path == "/abort" && method == "POST" {
+        let body = request.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let reason = serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|json| {
+                json.get("reason")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string)
+            })
+            .filter(|reason| !reason.is_empty())
+            .unwrap_or_else(|| "manual abort".to_string());
+        store.abort(&reason);
+        (
+            "200 OK",
+            serde_json::json!({"aborted": true, "reason": reason}).to_string(),
+        )
+    } else if path == "/checkpoint" && method == "POST" {
+        match store.checkpoint() {
+            Ok(()) => (
+                "200 OK",
+                serde_json::json!({"checkpointed": true}).to_string(),
+            ),
+            Err(err) => (
+                "500 Internal Server Error",
+                serde_json::json!({"error": err.to_string()}).to_string(),
+            ),
+        }
     } else if path == "/fence" && method == "POST" {
         let authorized = fence_token.as_ref().as_ref().is_none_or(|token| {
             let expected = format!("authorization: Bearer {token}");
