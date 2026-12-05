@@ -195,3 +195,51 @@ fn admin_commands_require_an_admin_account() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn acl_info_lists_accounts() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-acl-info-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let acl = dir.join("plain_acl.yml");
+    std::fs::write(
+        &acl,
+        "accounts:\n  - accessKey: user-key\n    secretKey: user-secret\n    defaultTopicPerm: ANY\n  - accessKey: admin-key\n    secretKey: admin-secret\n    admin: true\n",
+    )
+    .unwrap();
+    let (broker, port) = start(&dir, &acl);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let info = call(&mut stream, signed(52, 1, "admin-key", "admin-secret"));
+    assert_eq!(info.code, response_code::SUCCESS, "{info:?}");
+    let body: serde_json::Value = serde_json::from_slice(&info.body).expect("acl json");
+    let accounts = body["accounts"].as_array().expect("accounts");
+    let keys: Vec<&str> = accounts
+        .iter()
+        .filter_map(|account| account["accessKey"].as_str())
+        .collect();
+    assert!(keys.contains(&"admin-key"), "keys: {keys:?}");
+    assert!(keys.contains(&"user-key"), "keys: {keys:?}");
+
+    // 50/51/53 are accepted with an explanation (file-driven ACL).
+    let update = call(&mut stream, signed(50, 2, "admin-key", "admin-secret"));
+    assert_eq!(update.code, response_code::SUCCESS, "{update:?}");
+    assert!(update
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("acl file"));
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

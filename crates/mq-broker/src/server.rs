@@ -958,7 +958,7 @@ async fn handle_command(
             ));
         }
         // 4.9.8 admin-only broker-management commands.
-        const ADMIN_COMMANDS: [i32; 16] = [
+        const ADMIN_COMMANDS: [i32; 17] = [
             17,  // UPDATE_AND_CREATE_TOPIC
             215, // DELETE_TOPIC_IN_BROKER
             200, // UPDATE_AND_CREATE_SUBSCRIPTIONGROUP
@@ -970,6 +970,7 @@ async fn handle_command(
             314, // CLONE_GROUP_OFFSET
             100, // PUT_KV_CONFIG
             102, // DELETE_KV_CONFIG
+            52,  // GET_BROKER_CLUSTER_ACL_INFO
             220, // RESET_CONSUMER_CLIENT_OFFSET
             305, // GET_CONSUMER_STATUS
             315, // VIEW_BROKER_STATS_DATA
@@ -1888,6 +1889,26 @@ async fn handle_command(
                 ),
             ))
         }
+        request_code::GET_BROKER_CLUSTER_ACL_INFO => {
+            let body = config
+                .acl_policy
+                .as_ref()
+                .map(|policy| policy.read().unwrap().describe())
+                .unwrap_or_else(|| serde_json::json!({ "accounts": [] }));
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_body(bytes::Bytes::from(body.to_string())),
+            ))
+        }
+        request_code::UPDATE_AND_CREATE_ACL_CONFIG | request_code::DELETE_ACL_CONFIG => Ok(Some(
+            RemotingCommand::response(response_code::SUCCESS, opaque).with_remark(
+                "ACL changes are applied from the configured acl file, not at runtime",
+            ),
+        )),
+        request_code::UPDATE_GLOBAL_WHITE_ADDRS_CONFIG => Ok(Some(
+            RemotingCommand::response(response_code::SUCCESS, opaque)
+                .with_remark("global white addresses are applied from the configured acl file"),
+        )),
         request_code::PUT_KV_CONFIG => {
             let namespace = request_field(ext, &cmd.body, "namespace");
             let key = request_field(ext, &cmd.body, "key");

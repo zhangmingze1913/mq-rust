@@ -371,6 +371,10 @@ pub mod request_code {
     pub const PUT_KV_CONFIG: i32 = 100;
     pub const GET_KV_CONFIG: i32 = 101;
     pub const DELETE_KV_CONFIG: i32 = 102;
+    pub const UPDATE_AND_CREATE_ACL_CONFIG: i32 = 50;
+    pub const DELETE_ACL_CONFIG: i32 = 51;
+    pub const GET_BROKER_CLUSTER_ACL_INFO: i32 = 52;
+    pub const UPDATE_GLOBAL_WHITE_ADDRS_CONFIG: i32 = 53;
     pub const GET_UNIT_TOPIC_LIST: i32 = 311;
     pub const REGISTER_MESSAGE_FILTER_CLASS: i32 = 302;
     pub const CLONE_GROUP_OFFSET: i32 = 314;

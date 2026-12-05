@@ -176,6 +176,25 @@ impl AclPolicy {
     }
 
     /// 4.9.8 `admin: true` accounts may run broker-management commands.
+    /// Read-only description for `GET_BROKER_CLUSTER_ACL_INFO(52)`.
+    pub fn describe(&self) -> serde_json::Value {
+        let accounts: Vec<serde_json::Value> = self
+            .accounts
+            .values()
+            .map(|account| {
+                serde_json::json!({
+                    "accessKey": account.access_key,
+                    "admin": account.admin,
+                    "permissions": account.permissions.len(),
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "globalWhiteRemoteAddresses": self.global_white,
+            "accounts": accounts,
+        })
+    }
+
     pub fn is_admin(&self, access_key: &str) -> bool {
         self.accounts
             .get(access_key)
