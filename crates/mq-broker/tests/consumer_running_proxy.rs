@@ -263,3 +263,72 @@ fn consumer_running_info_prefers_the_requested_client() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn consume_message_directly_is_proxied() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-proxy309-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir);
+
+    let mut consumer = TcpStream::connect(("127.0.0.1", port)).expect("consumer connect");
+    consumer
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let body = serde_json::json!({
+        "clientID": "direct-cid",
+        "consumerDataSet": [{
+            "groupName": "direct-group",
+            "consumeType": "CONSUME_PASSIVELY",
+            "messageModel": "CLUSTERING",
+            "consumeFromWhere": "CONSUME_FROM_LAST_OFFSET",
+            "subscriptionDataSet": []
+        }]
+    });
+    let mut beat = RemotingCommand::request(request_code::HEART_BEAT, 1);
+    beat.put_ext("clientID", "direct-cid");
+    beat.body = Bytes::from(body.to_string());
+    consumer.write_all(&beat.encode().unwrap()).unwrap();
+    let mut consumer_buf = BytesMut::new();
+    assert_eq!(read_command(&mut consumer, &mut consumer_buf).opaque, 1);
+
+    let mut service = consumer.try_clone().expect("clone consumer");
+    let responder = std::thread::spawn(move || {
+        let mut buf = BytesMut::new();
+        let request = read_command(&mut service, &mut buf);
+        assert_eq!(request.code, request_code::CONSUME_MESSAGE_DIRECTLY);
+        let mut response = RemotingCommand::response(response_code::SUCCESS, request.opaque);
+        response.body = Bytes::from_static(b"direct-result");
+        service.write_all(&response.encode().unwrap()).unwrap();
+    });
+
+    let mut requester = TcpStream::connect(("127.0.0.1", port)).expect("requester connect");
+    requester
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut direct = RemotingCommand::request(request_code::CONSUME_MESSAGE_DIRECTLY, 2);
+    direct.put_ext("consumerGroup", "direct-group");
+    direct.put_ext("clientId", "direct-cid");
+    direct.body = Bytes::from_static(b"{}");
+    requester.write_all(&direct.encode().unwrap()).unwrap();
+    let mut requester_buf = BytesMut::new();
+    let response = read_command(&mut requester, &mut requester_buf);
+    assert_eq!(response.opaque, 2);
+    assert_eq!(
+        response.code,
+        response_code::SUCCESS,
+        "response: {response:?}"
+    );
+    assert_eq!(&response.body[..], b"direct-result");
+    responder.join().expect("responder");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

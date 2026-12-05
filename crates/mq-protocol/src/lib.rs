@@ -372,6 +372,7 @@ pub mod request_code {
     pub const REGISTER_MESSAGE_FILTER_CLASS: i32 = 302;
     pub const CLONE_GROUP_OFFSET: i32 = 314;
     pub const QUERY_TOPIC_CONSUME_BY_WHO: i32 = 300;
+    pub const CONSUME_MESSAGE_DIRECTLY: i32 = 309;
     pub const GET_HAS_UNIT_SUB_TOPIC_LIST: i32 = 312;
     pub const GET_HAS_UNIT_SUB_UNUNIT_TOPIC_LIST: i32 = 313;
     pub const GET_ALL_CONSUMER_OFFSET: i32 = 43;

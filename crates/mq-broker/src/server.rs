@@ -843,6 +843,60 @@ fn request_field(
         .unwrap_or_default()
 }
 
+/// Forward a client-invoking request to a consumer connection and relay the
+/// answer (used by 307 and 309).
+async fn forward_to_consumer(
+    config: &BrokerConfig,
+    group: &str,
+    client_id: &str,
+    code: i32,
+    opaque: i32,
+    cmd: &RemotingCommand,
+) -> MqResult<Option<RemotingCommand>> {
+    let forward_opaque = CLIENT_REQUEST_OPAQUE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    pending_client_requests()
+        .lock()
+        .unwrap()
+        .insert(forward_opaque, tx);
+    let mut forward = RemotingCommand::request(code, forward_opaque);
+    forward.ext_fields = cmd.ext_fields.clone();
+    forward.body = cmd.body.clone();
+    let delivered = if client_id.is_empty() {
+        config.consumers.send(group, forward.clone())
+    } else {
+        config.consumers.send_to(group, client_id, forward.clone())
+            || config.consumers.send(group, forward.clone())
+    };
+    if !delivered {
+        pending_client_requests()
+            .lock()
+            .unwrap()
+            .remove(&forward_opaque);
+        return Ok(Some(
+            RemotingCommand::response(response_code::CONSUMER_NOT_ONLINE, opaque)
+                .with_remark(format!("the consumer group[{group}] not online")),
+        ));
+    }
+    match tokio::time::timeout(std::time::Duration::from_secs(5), rx).await {
+        Ok(Ok(mut response)) => {
+            response.opaque = opaque;
+            Ok(Some(response))
+        }
+        _ => {
+            pending_client_requests()
+                .lock()
+                .unwrap()
+                .remove(&forward_opaque);
+            Ok(Some(
+                RemotingCommand::response(response_code::SYSTEM_ERROR, opaque).with_remark(
+                    format!("client {client_id} did not answer request code {code}"),
+                ),
+            ))
+        }
+    }
+}
+
 async fn handle_command(
     cmd: RemotingCommand,
     config: &BrokerConfig,
@@ -1681,6 +1735,31 @@ async fn handle_command(
                 response_code::SUCCESS,
                 opaque,
             )))
+        }
+        request_code::CONSUME_MESSAGE_DIRECTLY => {
+            let group = request_field(ext, &cmd.body, "consumerGroup");
+            let client_id = request_field(ext, &cmd.body, "clientId");
+            if group.is_empty() {
+                Ok(Some(
+                    RemotingCommand::response(response_code::CONSUMER_NOT_ONLINE, opaque)
+                        .with_remark("consumerGroup is required"),
+                ))
+            } else if config.store.consumer_ids(&group).is_empty() {
+                Ok(Some(
+                    RemotingCommand::response(response_code::CONSUMER_NOT_ONLINE, opaque)
+                        .with_remark(format!("the consumer group[{group}] not online")),
+                ))
+            } else {
+                forward_to_consumer(
+                    config,
+                    &group,
+                    &client_id,
+                    request_code::CONSUME_MESSAGE_DIRECTLY,
+                    opaque,
+                    &cmd,
+                )
+                .await
+            }
         }
         request_code::QUERY_TOPIC_CONSUME_BY_WHO => {
             let topic = request_field(ext, &cmd.body, "topic");
