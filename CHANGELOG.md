@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 网络分区：`scripts/raft-partition-smoke.sh`（iptables 双向分区，适用于多主机；单机 loopback 为全局规则，已记录限制）。
 - Raft 失联节点：`scripts/raft-freeze-smoke.sh` 用 SIGSTOP 冻结 leader，验证重选、写入与解冻后追平。
 - Raft 故障切换：`scripts/raft-failover-smoke.sh` kill -9 leader → 新 leader 接管写入 → 旧 leader 重启追平，三节点一致。
 - 三节点 Raft 集群：`scripts/raft-cluster-smoke.sh` 启动 3 broker，选出 leader，官方 4.9.8 客户端直连写入并验证三节点均应用。
