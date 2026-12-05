@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 百万级基准：`bench-store` + `scripts/bench-store.sh`；1M 消息批量写入 ~50k/s，冷启动回放 42.5s vs 快照 51.9s——快照当前无收益，G4 改判待索引化。
 - 阶段复核：新增 `docs/35-阶段复核-G清单与1.0路线.md`（G1–G23 归档、证据入口、1.0 验收门槛与 P1–P3 路线）。
 - 网络分区：`scripts/raft-partition-smoke.sh`（iptables 双向分区，适用于多主机；单机 loopback 为全局规则，已记录限制）。
 - Raft 失联节点：`scripts/raft-freeze-smoke.sh` 用 SIGSTOP 冻结 leader，验证重选、写入与解冻后追平。
