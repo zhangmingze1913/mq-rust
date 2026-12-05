@@ -362,6 +362,13 @@ pub mod request_code {
     pub const LOCK_BATCH_MQ: i32 = 41;
     pub const UNLOCK_BATCH_MQ: i32 = 42;
     pub const CHECK_CLIENT_CONFIG: i32 = 46;
+    pub const UPDATE_BROKER_CONFIG: i32 = 25;
+    pub const GET_ALL_CONSUMER_OFFSET: i32 = 43;
+    pub const GET_TOPIC_STATS_INFO: i32 = 202;
+    pub const GET_CONSUMER_CONNECTION_LIST: i32 = 203;
+    pub const GET_PRODUCER_CONNECTION_LIST: i32 = 204;
+    pub const CLEAN_EXPIRED_CONSUMEQUEUE: i32 = 306;
+    pub const QUERY_CORRECTION_OFFSET: i32 = 308;
     pub const GET_ALL_TOPIC_LIST_FROM_NAMESERVER: i32 = 206;
     pub const GET_CONSUME_STATS: i32 = 208;
     pub const GET_ROUTEINFO_BY_TOPIC: i32 = 105;

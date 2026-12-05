@@ -751,3 +751,56 @@ fn stats_report_real_tps_after_send_and_pull() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn management_codes_added_by_r706_respond() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-mgmt-r706-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    // 25 UPDATE_BROKER_CONFIG: accepted at runtime.
+    let updated = call(&mut stream, RemotingCommand::request(25, 1));
+    assert_eq!(updated.code, response_code::SUCCESS, "{updated:?}");
+    assert!(updated
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("accepted"));
+
+    // 43 GET_ALL_CONSUMER_OFFSET: JSON map (empty or filled).
+    let mut commit = RemotingCommand::request(request_code::UPDATE_CONSUMER_OFFSET, 2);
+    commit.put_ext("consumerGroup", "mgmt-group");
+    commit.put_ext("topic", "mgmt-topic");
+    commit.put_ext("queueId", "0");
+    commit.put_ext("commitOffset", "7");
+    assert_eq!(call(&mut stream, commit).code, response_code::SUCCESS);
+    let offsets = call(&mut stream, RemotingCommand::request(43, 3));
+    assert_eq!(offsets.code, response_code::SUCCESS, "{offsets:?}");
+    let body: serde_json::Value = serde_json::from_slice(&offsets.body).expect("offsets json");
+    assert_eq!(body["mgmt-group"]["mgmt-topic@0"].as_i64(), Some(7));
+
+    // 306 CLEAN_EXPIRED_CONSUMEQUEUE: success with a released-bytes remark.
+    let cleaned = call(&mut stream, RemotingCommand::request(306, 4));
+    assert_eq!(cleaned.code, response_code::SUCCESS, "{cleaned:?}");
+
+    // 308 QUERY_CORRECTION_OFFSET: zero offset.
+    let corrected = call(&mut stream, RemotingCommand::request(308, 5));
+    assert_eq!(corrected.code, response_code::SUCCESS);
+    let body: serde_json::Value = serde_json::from_slice(&corrected.body).expect("correction");
+    assert_eq!(body["offset"].as_i64(), Some(0));
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

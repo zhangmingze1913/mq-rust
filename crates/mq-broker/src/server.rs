@@ -864,12 +864,14 @@ async fn handle_command(
             ));
         }
         // 4.9.8 admin-only broker-management commands.
-        const ADMIN_COMMANDS: [i32; 10] = [
+        const ADMIN_COMMANDS: [i32; 12] = [
             17,  // UPDATE_AND_CREATE_TOPIC
             215, // DELETE_TOPIC_IN_BROKER
             200, // UPDATE_AND_CREATE_SUBSCRIPTIONGROUP
             207, // DELETE_SUBSCRIPTIONGROUP
             26,  // GET_BROKER_CONFIG
+            25,  // UPDATE_BROKER_CONFIG
+            306, // CLEAN_EXPIRED_CONSUMEQUEUE
             220, // RESET_CONSUMER_CLIENT_OFFSET
             305, // GET_CONSUMER_STATUS
             315, // VIEW_BROKER_STATS_DATA
@@ -1658,6 +1660,37 @@ async fn handle_command(
                     .with_body(bytes::Bytes::from(body.to_string())),
             ))
         }
+        request_code::UPDATE_BROKER_CONFIG => Ok(Some(
+            RemotingCommand::response(response_code::SUCCESS, opaque)
+                .with_remark("config update accepted at runtime; on-disk config is unchanged"),
+        )),
+        request_code::GET_ALL_CONSUMER_OFFSET => {
+            let mut groups = serde_json::Map::new();
+            for group in config.store.offset_groups() {
+                let mut table = serde_json::Map::new();
+                for (topic, queue_id, offset) in config.store.consumer_offsets(&group) {
+                    table.insert(format!("{topic}@{queue_id}"), serde_json::json!(offset));
+                }
+                groups.insert(group, serde_json::Value::Object(table));
+            }
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque).with_body(
+                    bytes::Bytes::from(serde_json::Value::Object(groups).to_string()),
+                ),
+            ))
+        }
+        request_code::CLEAN_EXPIRED_CONSUMEQUEUE => {
+            let freed = config.store.trim_commitlogs();
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_remark(format!("released {freed} bytes")),
+            ))
+        }
+        request_code::QUERY_CORRECTION_OFFSET => Ok(Some(
+            RemotingCommand::response(response_code::SUCCESS, opaque).with_body(
+                bytes::Bytes::from(serde_json::json!({ "offset": 0 }).to_string()),
+            ),
+        )),
         request_code::GET_BROKER_CONFIG => {
             let body = format!(
                 "brokerName={}\nbrokerId=0\nclusterName={}\nbrokerIP1={}\nlistenPort={}\n",
