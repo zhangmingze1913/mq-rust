@@ -1229,3 +1229,42 @@ fn broker_kv_roundtrip() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn reset_consumer_client_offset() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-reset-220-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 2);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let mut reset = RemotingCommand::request(220, 1);
+    reset.put_ext("consumerGroup", "reset220-group");
+    reset.put_ext("topic", "reset220-topic");
+    reset.put_ext("queueId", "0");
+    reset.put_ext("resetOffset", "5");
+    let response = call(&mut stream, reset);
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    assert!(response
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("reset reset220-group"));
+
+    let offsets = call(&mut stream, RemotingCommand::request(43, 2));
+    let body: serde_json::Value = serde_json::from_slice(&offsets.body).expect("offsets");
+    assert_eq!(body["reset220-group"]["reset220-topic@0"].as_i64(), Some(5));
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

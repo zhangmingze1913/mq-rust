@@ -1747,6 +1747,35 @@ async fn handle_command(
                 opaque,
             )))
         }
+        request_code::RESET_CONSUMER_CLIENT_OFFSET => {
+            let group = request_field(ext, &cmd.body, "consumerGroup");
+            let topic = request_field(ext, &cmd.body, "topic");
+            let queue_id = request_field(ext, &cmd.body, "queueId")
+                .parse::<i32>()
+                .unwrap_or(-1);
+            let offset = request_field(ext, &cmd.body, "resetOffset")
+                .parse::<i64>()
+                .or_else(|_| request_field(ext, &cmd.body, "commitOffset").parse::<i64>())
+                .unwrap_or(0);
+            if group.is_empty() || topic.is_empty() {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("consumerGroup and topic are required"),
+                ));
+            }
+            let queues: Vec<i32> = if queue_id >= 0 {
+                vec![queue_id]
+            } else {
+                (0..config.store.queue_nums()).collect()
+            };
+            for queue in queues {
+                config.store.update_offset(&group, &topic, queue, offset);
+            }
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_remark(format!("reset {group}/{topic} to {offset}")),
+            ))
+        }
         request_code::INVOKE_BROKER_TO_RESET_OFFSET => {
             let group = request_field(ext, &cmd.body, "consumerGroup");
             let topic = request_field(ext, &cmd.body, "topic");
