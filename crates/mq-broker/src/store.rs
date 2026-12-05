@@ -763,6 +763,13 @@ impl BrokerStore {
         std::fs::create_dir_all(root)?;
         let cq_root = Some(root.to_path_buf());
         let shards = shards.max(1);
+        let open_started = Instant::now();
+        let profile_open = std::env::var("MQ_PROFILE_OPEN").as_deref() == Ok("1");
+        let mark = |label: &str| {
+            if profile_open {
+                eprintln!("[open] {label}: {}ms", open_started.elapsed().as_millis());
+            }
+        };
         let mut records = Vec::new();
         let mut logs = Vec::with_capacity(shards);
         let mut writer = None;
@@ -809,6 +816,7 @@ impl BrokerStore {
                 logs.push(Mutex::new(log));
             }
         }
+        mark("commitlogs-opened");
         let mut half_log = CommitLog::open_dir(root.join("half"), segment_bytes)?;
         let half_records = half_log.scan()?;
         let mut op_log = CommitLog::open_dir(root.join("op_half"), segment_bytes)?;
@@ -832,7 +840,13 @@ impl BrokerStore {
             }
         }
         let mut index_log = CommitLog::open_dir(root.join("index_log"), segment_bytes)?;
-        let index_records = index_log.scan()?;
+        // The index log mirrors every message; a lazy start does not need the
+        // id→(topic,queue,offset) map, and scanning it would dominate boot.
+        let index_records = if lazy_requested() {
+            Vec::new()
+        } else {
+            index_log.scan()?
+        };
         let mut offset_log = CommitLog::open_dir(root.join("offsets"), segment_bytes)?;
         let offset_records = offset_log.scan()?;
         let (index_slots, index_entries) = index_capacity();
@@ -865,7 +879,7 @@ impl BrokerStore {
             index_log: Some(Arc::new(Mutex::new(index_log))),
             index_log_tx: None,
             index_log_enabled,
-            index_file: if index_enabled {
+            index_file: if index_enabled && !lazy_requested() {
                 // RocketMQ keeps index files under `index/` with a 20-digit
                 // name; the historical mq-rust path was a single `indexfile`.
                 let index_path = if commitlog_format == mq_store::RecordFormat::RocketMq {
@@ -913,6 +927,7 @@ impl BrokerStore {
             replica_quorum: AtomicUsize::new(1),
             notify: Notify::new(),
         };
+        mark("store-constructed");
         let mut index = std::collections::HashMap::new();
         for payload in index_records {
             if let Ok((id, topic, queue, offset)) =
@@ -1001,6 +1016,7 @@ impl BrokerStore {
         } else {
             records
         };
+        mark(if lazy { "lazy-queues" } else { "replay" });
         for payload in records {
             let decoded = StoredMessage::decode(&payload)
                 .map(|(msg, _)| msg)
@@ -1019,11 +1035,14 @@ impl BrokerStore {
         store.load_abort_marker();
         store.load_schedule_recalled();
         store.repair_cq()?;
+        mark("cq-repaired");
         store.recover_delayed_from_schedule();
+        mark("delayed-recovered");
         if std::env::var("MQ_COMPACT_COMMITLOG").as_deref() == Ok("1") {
             store.compact_commitlogs_exact()?;
             store.repair_cq_force()?;
         }
+        mark("ready");
         if let Ok((op_messages, _, _)) = store.read(mq_txn::OP_TOPIC, 0, 0, 100_000) {
             let mut done = store.op_done.write().unwrap();
             for msg in op_messages {
@@ -1484,7 +1503,6 @@ impl BrokerStore {
             // No CQ directory means an empty store; still a successful lazy open.
             return Ok(true);
         };
-        let segment = self.cq_segment_entries.load(Ordering::Relaxed);
         for topic_entry in entries.flatten() {
             let path = topic_entry.path();
             if !path.is_dir() {
@@ -1493,14 +1511,20 @@ impl BrokerStore {
             let topic = topic_entry.file_name().to_string_lossy().to_string();
             let mut queues = Vec::with_capacity(self.queue_nums.max(0) as usize);
             for queue_id in 0..self.queue_nums {
-                let cq_path = path.join(queue_id.to_string()).join("00000000000000000000");
-                let len = ConsumeQueue::open_with_segment_naming(
-                    &cq_path,
-                    segment,
-                    self.cq_byte_offset_names,
-                )
-                .map(|cq| cq.len() as i64)
-                .unwrap_or(0);
+                let queue_dir = path.join(queue_id.to_string());
+                // A CQ entry is 20 bytes (i64 offset + i32 size + i64 tag hash);
+                // deriving the length from file sizes avoids opening and
+                // scanning every segment during a lazy start.
+                let mut len = 0i64;
+                if let Ok(entries) = std::fs::read_dir(&queue_dir) {
+                    for entry in entries.flatten() {
+                        if let Ok(meta) = entry.metadata() {
+                            if meta.is_file() {
+                                len += (meta.len() / 20) as i64;
+                            }
+                        }
+                    }
+                }
                 let base = self.lazy_base_offset(&topic, queue_id);
                 queues.push(RwLock::new(QueueState {
                     messages: Vec::new(),
