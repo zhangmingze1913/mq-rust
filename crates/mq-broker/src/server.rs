@@ -140,6 +140,14 @@ pub struct BrokerConfig {
 static PENDING_CLIENT_REQUESTS: std::sync::OnceLock<
     std::sync::Mutex<HashMap<i32, tokio::sync::oneshot::Sender<RemotingCommand>>>,
 > = std::sync::OnceLock::new();
+/// Broker KV configuration: (namespace, key) -> value.
+static BROKER_KV: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), String>>> =
+    std::sync::OnceLock::new();
+
+fn broker_kv() -> &'static std::sync::Mutex<HashMap<(String, String), String>> {
+    BROKER_KV.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
 static CLIENT_REQUEST_OPAQUE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
 
 fn pending_client_requests(
@@ -950,7 +958,7 @@ async fn handle_command(
             ));
         }
         // 4.9.8 admin-only broker-management commands.
-        const ADMIN_COMMANDS: [i32; 14] = [
+        const ADMIN_COMMANDS: [i32; 16] = [
             17,  // UPDATE_AND_CREATE_TOPIC
             215, // DELETE_TOPIC_IN_BROKER
             200, // UPDATE_AND_CREATE_SUBSCRIPTIONGROUP
@@ -960,6 +968,8 @@ async fn handle_command(
             306, // CLEAN_EXPIRED_CONSUMEQUEUE
             205, // WIPE_WRITE_PERM_OF_BROKER
             314, // CLONE_GROUP_OFFSET
+            100, // PUT_KV_CONFIG
+            102, // DELETE_KV_CONFIG
             220, // RESET_CONSUMER_CLIENT_OFFSET
             305, // GET_CONSUMER_STATUS
             315, // VIEW_BROKER_STATS_DATA
@@ -1878,10 +1888,81 @@ async fn handle_command(
                 ),
             ))
         }
-        request_code::GET_KVLIST_BY_NAMESPACE => Ok(Some(
-            RemotingCommand::response(response_code::SUCCESS, opaque)
-                .with_body(bytes::Bytes::from(serde_json::json!({}).to_string())),
-        )),
+        request_code::PUT_KV_CONFIG => {
+            let namespace = request_field(ext, &cmd.body, "namespace");
+            let key = request_field(ext, &cmd.body, "key");
+            let value = request_field(ext, &cmd.body, "value");
+            if namespace.is_empty() || key.is_empty() {
+                Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("namespace and key are required"),
+                ))
+            } else {
+                broker_kv().lock().unwrap().insert((namespace, key), value);
+                Ok(Some(RemotingCommand::response(
+                    response_code::SUCCESS,
+                    opaque,
+                )))
+            }
+        }
+        request_code::GET_KV_CONFIG => {
+            let namespace = request_field(ext, &cmd.body, "namespace");
+            let key = request_field(ext, &cmd.body, "key");
+            match broker_kv()
+                .lock()
+                .unwrap()
+                .get(&(namespace.clone(), key.clone()))
+            {
+                Some(value) => Ok(Some(
+                    RemotingCommand::response(response_code::SUCCESS, opaque).with_body(
+                        bytes::Bytes::from(
+                            serde_json::json!({
+                                "namespace": namespace,
+                                "key": key,
+                                "value": value,
+                            })
+                            .to_string(),
+                        ),
+                    ),
+                )),
+                None => Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark(format!("no config for {namespace}/{key}")),
+                )),
+            }
+        }
+        request_code::DELETE_KV_CONFIG => {
+            let namespace = request_field(ext, &cmd.body, "namespace");
+            let key = request_field(ext, &cmd.body, "key");
+            let removed = broker_kv()
+                .lock()
+                .unwrap()
+                .remove(&(namespace.clone(), key.clone()));
+            match removed {
+                Some(_) => Ok(Some(RemotingCommand::response(
+                    response_code::SUCCESS,
+                    opaque,
+                ))),
+                None => Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark(format!("no config for {namespace}/{key}")),
+                )),
+            }
+        }
+        request_code::GET_KVLIST_BY_NAMESPACE => {
+            let namespace = request_field(ext, &cmd.body, "namespace");
+            let mut map = serde_json::Map::new();
+            for ((known_namespace, key), value) in broker_kv().lock().unwrap().iter() {
+                if *known_namespace == namespace {
+                    map.insert(key.clone(), serde_json::json!(value));
+                }
+            }
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque).with_body(
+                    bytes::Bytes::from(serde_json::Value::Object(map).to_string()),
+                ),
+            ))
+        }
         request_code::GET_UNIT_TOPIC_LIST
         | request_code::GET_HAS_UNIT_SUB_TOPIC_LIST
         | request_code::GET_HAS_UNIT_SUB_UNUNIT_TOPIC_LIST => Ok(Some(

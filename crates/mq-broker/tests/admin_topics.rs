@@ -1174,3 +1174,58 @@ fn invoke_broker_to_reset_offset() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn broker_kv_roundtrip() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-kv-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let mut put = RemotingCommand::request(100, 1);
+    put.put_ext("namespace", "kv-ns");
+    put.put_ext("key", "kv-key");
+    put.put_ext("value", "kv-value");
+    assert_eq!(call(&mut stream, put).code, response_code::SUCCESS);
+
+    let mut get = RemotingCommand::request(101, 2);
+    get.put_ext("namespace", "kv-ns");
+    get.put_ext("key", "kv-key");
+    let response = call(&mut stream, get);
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    let body: serde_json::Value = serde_json::from_slice(&response.body).expect("kv json");
+    assert_eq!(body["value"].as_str(), Some("kv-value"));
+
+    let mut list = RemotingCommand::request(219, 3);
+    list.put_ext("namespace", "kv-ns");
+    let response = call(&mut stream, list);
+    let body: serde_json::Value = serde_json::from_slice(&response.body).expect("kv list");
+    assert_eq!(body["kv-key"].as_str(), Some("kv-value"));
+
+    let mut delete = RemotingCommand::request(102, 4);
+    delete.put_ext("namespace", "kv-ns");
+    delete.put_ext("key", "kv-key");
+    assert_eq!(call(&mut stream, delete).code, response_code::SUCCESS);
+
+    let mut get_again = RemotingCommand::request(101, 5);
+    get_again.put_ext("namespace", "kv-ns");
+    get_again.put_ext("key", "kv-key");
+    assert_eq!(
+        call(&mut stream, get_again).code,
+        response_code::SYSTEM_ERROR
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

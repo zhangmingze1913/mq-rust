@@ -368,6 +368,9 @@ pub mod request_code {
     pub const RESUME_CONSUMER: i32 = 210;
     pub const WHO_CONSUME_THE_MESSAGE: i32 = 214;
     pub const GET_KVLIST_BY_NAMESPACE: i32 = 219;
+    pub const PUT_KV_CONFIG: i32 = 100;
+    pub const GET_KV_CONFIG: i32 = 101;
+    pub const DELETE_KV_CONFIG: i32 = 102;
     pub const GET_UNIT_TOPIC_LIST: i32 = 311;
     pub const REGISTER_MESSAGE_FILTER_CLASS: i32 = 302;
     pub const CLONE_GROUP_OFFSET: i32 = 314;
