@@ -155,3 +155,111 @@ fn consumer_running_info_is_proxied_to_the_consumer() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn heartbeat(group: &str, client_id: &str, opaque: i32) -> RemotingCommand {
+    let mut beat = RemotingCommand::request(request_code::HEART_BEAT, opaque);
+    beat.put_ext("clientID", client_id);
+    let body = serde_json::json!({
+        "clientID": client_id,
+        "consumerDataSet": [{
+            "groupName": group,
+            "consumeType": "CONSUME_PASSIVELY",
+            "messageModel": "CLUSTERING",
+            "consumeFromWhere": "CONSUME_FROM_LAST_OFFSET",
+            "subscriptionDataSet": [],
+            "unitMode": false
+        }]
+    });
+    beat.body = Bytes::from(body.to_string());
+    beat
+}
+
+#[test]
+fn consumer_running_info_prefers_the_requested_client() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-proxy307-cid-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir);
+
+    let mut first = TcpStream::connect(("127.0.0.1", port)).expect("first connect");
+    first
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut first_buf = BytesMut::new();
+    first
+        .write_all(&heartbeat("precise-group", "cid-1", 1).encode().unwrap())
+        .unwrap();
+    assert_eq!(read_command(&mut first, &mut first_buf).opaque, 1);
+
+    let mut second = TcpStream::connect(("127.0.0.1", port)).expect("second connect");
+    second
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut second_buf = BytesMut::new();
+    second
+        .write_all(&heartbeat("precise-group", "cid-2", 2).encode().unwrap())
+        .unwrap();
+    assert_eq!(read_command(&mut second, &mut second_buf).opaque, 2);
+
+    let mut service = second.try_clone().expect("clone second");
+    let responder = std::thread::spawn(move || {
+        let mut buf = BytesMut::new();
+        let request = read_command(&mut service, &mut buf);
+        assert_eq!(request.code, request_code::GET_CONSUMER_RUNNING_INFO);
+        let mut response = RemotingCommand::response(response_code::SUCCESS, request.opaque);
+        response.body = Bytes::from_static(b"cid-2-info");
+        service.write_all(&response.encode().unwrap()).unwrap();
+    });
+
+    let mut requester = TcpStream::connect(("127.0.0.1", port)).expect("requester connect");
+    requester
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut running = RemotingCommand::request(request_code::GET_CONSUMER_RUNNING_INFO, 3);
+    running.put_ext("consumerGroup", "precise-group");
+    running.put_ext("clientId", "cid-2");
+    requester.write_all(&running.encode().unwrap()).unwrap();
+    let mut requester_buf = BytesMut::new();
+    let response = read_command(&mut requester, &mut requester_buf);
+    assert_eq!(
+        response.code,
+        response_code::SUCCESS,
+        "response: {response:?}"
+    );
+    assert_eq!(&response.body[..], b"cid-2-info");
+    responder.join().expect("responder");
+
+    // cid-1 may see NOTIFY_CONSUMER_IDS_CHANGED (40) when cid-2 joined, but it
+    // must never receive the proxied 307 request meant for cid-2.
+    first
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        match first.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                first_buf.extend_from_slice(&chunk[..n]);
+                while let Some(frame) = decode_frame(&mut first_buf).expect("decode") {
+                    let cmd = RemotingCommand::decode(frame).expect("command");
+                    assert_ne!(
+                        cmd.code,
+                        request_code::GET_CONSUMER_RUNNING_INFO,
+                        "cid-1 received cid-2's request: {cmd:?}"
+                    );
+                }
+            }
+            Err(_) => break,
+        }
+    }
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

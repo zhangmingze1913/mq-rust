@@ -77,6 +77,14 @@ impl ConsumerConnections {
         is_new
     }
 
+    /// Send `cmd` to the connection registered for `(group, client_id)`.
+    pub fn send_to(&self, group: &str, client_id: &str, cmd: RemotingCommand) -> bool {
+        let map = self.inner.read().unwrap();
+        map.get(&(group.to_string(), client_id.to_string()))
+            .map(|sender| sender.send(cmd.clone()).is_ok())
+            .unwrap_or(false)
+    }
+
     /// Send `cmd` to any live connection of `group` (used by the 307 proxy).
     pub fn send(&self, group: &str, cmd: RemotingCommand) -> bool {
         let map = self.inner.read().unwrap();

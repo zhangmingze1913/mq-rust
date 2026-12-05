@@ -1792,7 +1792,15 @@ async fn handle_command(
                 );
                 forward.ext_fields = cmd.ext_fields.clone();
                 forward.body = cmd.body.clone();
-                if !config.consumers.send(&group, forward) {
+                let delivered = if client_id.is_empty() {
+                    config.consumers.send(&group, forward.clone())
+                } else {
+                    config
+                        .consumers
+                        .send_to(&group, &client_id, forward.clone())
+                        || config.consumers.send(&group, forward.clone())
+                };
+                if !delivered {
                     pending_client_requests()
                         .lock()
                         .unwrap()
