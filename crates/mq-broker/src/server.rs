@@ -1730,6 +1730,24 @@ async fn handle_command(
                 ))
             }
         }
+        request_code::GET_ALL_PRODUCER_INFO => {
+            let mut groups: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
+                std::collections::BTreeMap::new();
+            for (group, client_id, addr, last_seen) in config.store.producer_table() {
+                groups.entry(group).or_default().push(serde_json::json!({
+                    "clientId": client_id,
+                    "remoteIP": addr,
+                    "language": "JAVA",
+                    "version": 0,
+                    "lastUpdateTimestamp": last_seen,
+                }));
+            }
+            let body = serde_json::json!({ "data": groups });
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_body(bytes::Bytes::from(body.to_string())),
+            ))
+        }
         request_code::GET_BROKER_CLUSTER_INFO => {
             let addr = format!("{}:{}", config.listen.ip(), config.store_port);
             let mut table = serde_json::Map::new();

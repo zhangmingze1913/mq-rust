@@ -339,3 +339,57 @@ fn consumer_list_and_broker_stats_codes() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn producer_table_lists_heartbeat_producers() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-admin-producers-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let mut beat = RemotingCommand::request(request_code::HEART_BEAT, 1);
+    let body = serde_json::json!({
+        "clientID": "producer-client",
+        "producerDataSet": [{ "groupName": "producer-group" }]
+    });
+    beat.body = bytes::Bytes::from(body.to_string());
+    assert_eq!(call(&mut stream, beat).code, response_code::SUCCESS);
+
+    let response = call(
+        &mut stream,
+        RemotingCommand::request(request_code::GET_ALL_PRODUCER_INFO, 2),
+    );
+    assert_eq!(response.code, response_code::SUCCESS);
+    let json = body_json(&response);
+    let group = json
+        .get("data")
+        .and_then(|value| value.get("producer-group"))
+        .and_then(|value| value.as_array())
+        .expect("producer group data");
+    assert_eq!(group.len(), 1);
+    assert_eq!(
+        group[0].get("clientId").and_then(|value| value.as_str()),
+        Some("producer-client")
+    );
+    assert!(
+        group[0]
+            .get("lastUpdateTimestamp")
+            .and_then(|value| value.as_i64())
+            .unwrap_or(0)
+            > 0
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

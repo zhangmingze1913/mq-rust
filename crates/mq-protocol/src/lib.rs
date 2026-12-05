@@ -376,6 +376,7 @@ pub mod request_code {
     pub const QUERY_CONSUME_TIME_SPAN: i32 = 303;
     pub const QUERY_CONSUME_QUEUE: i32 = 321;
     pub const VIEW_BROKER_STATS_DATA: i32 = 315;
+    pub const GET_ALL_PRODUCER_INFO: i32 = 328;
     pub const REGISTER_BROKER: i32 = 103;
     pub const UNREGISTER_BROKER: i32 = 104;
 }

@@ -2766,6 +2766,26 @@ impl BrokerStore {
         }
     }
 
+    /// 4.9.8 `GET_ALL_PRODUCER_INFO`: (group, clientId, address, lastSeenMs).
+    pub fn producer_table(&self) -> Vec<(String, String, String, i64)> {
+        let now = mq_common::now_ms();
+        let producers = self.producers.read().unwrap();
+        let addrs = self.producer_addrs.read().unwrap();
+        let mut out = Vec::new();
+        for (group, clients) in producers.iter() {
+            for (client_id, seen) in clients.iter() {
+                let elapsed = seen.elapsed().as_millis() as i64;
+                out.push((
+                    group.clone(),
+                    client_id.clone(),
+                    addrs.get(client_id).cloned().unwrap_or_default(),
+                    now - elapsed,
+                ));
+            }
+        }
+        out
+    }
+
     pub fn producer_clients(&self, group: &str) -> Vec<String> {
         self.producers
             .read()
