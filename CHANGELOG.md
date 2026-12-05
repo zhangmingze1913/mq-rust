@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 启动优化：恢复路径 `append_restored` 跳过逐条 CQ open+flush；1M 回放 42.5s→30.3s（-29%），快照 51.9s→42.0s。
 - Trace topic：`RMQ_SYS_TRACE_TOPIC` 的 4.9.8 `TraceContext` JSON 解析并索引，`/traces/4x` 可见客户端打点。
 - 百万级基准：`bench-store` + `scripts/bench-store.sh`；1M 消息批量写入 ~50k/s，冷启动回放 42.5s vs 快照 51.9s——快照当前无收益，G4 改判待索引化。
 - 阶段复核：新增 `docs/35-阶段复核-G清单与1.0路线.md`（G1–G23 归档、证据入口、1.0 验收门槛与 P1–P3 路线）。
