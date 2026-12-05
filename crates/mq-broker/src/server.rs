@@ -144,6 +144,29 @@ static PENDING_CLIENT_REQUESTS: std::sync::OnceLock<
 static BROKER_KV: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), String>>> =
     std::sync::OnceLock::new();
 
+/// Used ratio (0.0-1.0) of the filesystem that holds the store root.
+#[cfg(unix)]
+fn disk_used_ratio(path: &std::path::Path) -> Option<f64> {
+    use std::ffi::CString;
+    let path = CString::new(path.to_string_lossy().as_bytes()).ok()?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
+        return None;
+    }
+    let total = stat.f_blocks as u64 * stat.f_frsize as u64;
+    let free = stat.f_bfree as u64 * stat.f_frsize as u64;
+    if total == 0 {
+        None
+    } else {
+        Some(1.0 - free as f64 / total as f64)
+    }
+}
+
+#[cfg(not(unix))]
+fn disk_used_ratio(_path: &std::path::Path) -> Option<f64> {
+    None
+}
+
 /// Runtime broker-config overrides accepted by UPDATE_BROKER_CONFIG (25).
 static BROKER_CONFIG_OVERRIDES: std::sync::OnceLock<
     std::sync::Mutex<std::collections::BTreeMap<String, String>>,
@@ -2607,7 +2630,10 @@ async fn handle_command(
                     "pullThreadPoolQueueHeadWaitTimeMills": "0",
                     "pageCacheLockTimeMills": "0",
                     "earliestMessageTimeStamp": earliest.to_string(),
-                    "commitLogDiskRatio": "0.0",
+                    "commitLogDiskRatio": format!(
+                    "{:.4}",
+                    disk_used_ratio(config.store.root()).unwrap_or(0.0)
+                ),
                     "brokerVersionDesc": "MQ_RUST_R2",
                     "brokerVersion": "MQ_RUST_R2"
                 }

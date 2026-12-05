@@ -717,6 +717,11 @@ impl BrokerStore {
     }
 
     /// Whether this store was opened in lazy startup mode.
+    /// The store root directory (used by the admin disk-usage stats).
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn lazy_mode(&self) -> bool {
         self.lazy
     }

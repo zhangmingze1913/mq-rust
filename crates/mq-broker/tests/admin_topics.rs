@@ -1447,6 +1447,13 @@ fn runtime_info_reports_real_counters() {
     assert_eq!(table["msgGetTotalTodayNow"].as_str(), Some("1"));
     let tps = table["putTps"].as_str().expect("putTps");
     assert_eq!(tps.split(' ').count(), 3, "tps: {tps}");
+    let ratio: f64 = table["commitLogDiskRatio"]
+        .as_str()
+        .expect("disk ratio")
+        .parse()
+        .expect("ratio number");
+    #[cfg(unix)]
+    assert!(ratio > 0.0, "disk ratio: {ratio}");
 
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
