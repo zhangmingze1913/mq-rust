@@ -1956,6 +1956,10 @@ async fn handle_command(
             EarliestStoreTimeResponse { timestamp }.apply(&mut resp);
             Ok(Some(resp))
         }
+        request_code::VIEW_MESSAGE_BY_ID if config.store.lazy_mode() => Ok(Some(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("lazy startup: view message by id needs the id index"),
+        )),
         request_code::VIEW_MESSAGE_BY_ID => {
             let req = ViewMessageRequest::from_ext(ext)?;
             match config.store.find_by_physical(req.offset) {

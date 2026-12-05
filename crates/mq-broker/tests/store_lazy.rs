@@ -61,3 +61,58 @@ fn lazy_open_serves_messages_on_demand() {
     assert_eq!(messages.len(), 1);
     assert_eq!(&messages[0].body[..], b"lazy-body-100");
 }
+
+#[test]
+fn lazy_topic_stats_count_the_indexed_length() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-lazy-stats-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    {
+        let store = BrokerStore::open(&dir, 1).expect("open store");
+        for seq in 0..4 {
+            store.append(message(seq)).expect("append");
+        }
+    }
+    let store = BrokerStore::open_lazy(&dir, 1, 4).expect("lazy open");
+    let stats = store.topic_stats();
+    let (_, count, _) = stats
+        .iter()
+        .find(|(name, _, _)| name == "lazy-topic")
+        .expect("lazy topic in stats");
+    assert_eq!(*count, 4, "count comes from the CQ length");
+}
+
+#[test]
+fn lazy_retention_is_explicitly_skipped() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-lazy-retention-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    {
+        let store = BrokerStore::open(&dir, 1).expect("open store");
+        for seq in 0..5 {
+            store.append(message(seq)).expect("append");
+        }
+    }
+    let store = BrokerStore::open_lazy(&dir, 1, 4).expect("lazy open");
+    let dropped = store
+        .retain(1, 0, 0)
+        .expect("retention must not fail in lazy mode");
+    assert_eq!(dropped, 0, "lazy retention is a no-op");
+    assert_eq!(store.max_offset("lazy-topic", 0), 5);
+    let (messages, _, _) = store.read("lazy-topic", 0, 0, 10).expect("read");
+    assert_eq!(messages.len(), 5);
+}

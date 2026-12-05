@@ -171,6 +171,16 @@ fn lazy_broker_serves_messages_and_guards_timestamp_search() {
         .unwrap_or_default()
         .contains("lazy startup"));
 
+    let mut view = RemotingCommand::request(request_code::VIEW_MESSAGE_BY_ID, 3);
+    view.put_ext("msgId", "lazy-broker-0");
+    let viewed = call(&mut stream, view);
+    assert_eq!(viewed.code, response_code::SYSTEM_ERROR);
+    assert!(viewed
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("lazy startup"));
+
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1218,6 +1218,13 @@ impl BrokerStore {
         if max_messages == 0 && max_bytes == 0 && max_age_ms == 0 {
             return Ok(0);
         }
+        if self.lazy {
+            // Lazy startup keeps no in-memory message list, so age/size based
+            // retention cannot inspect the payloads; prune through the CQ and
+            // commitlog instead once that path exists.
+            tracing::warn!("retention skipped in lazy startup mode");
+            return Ok(0);
+        }
         let topics: Vec<_> = self
             .topics
             .read()
@@ -1709,7 +1716,7 @@ impl BrokerStore {
                 let mut bytes = 0u64;
                 for queue in &topic.queues {
                     let queue = queue.read().unwrap();
-                    messages += queue.messages.len();
+                    messages += queue.len.max(0) as usize;
                     bytes += queue
                         .messages
                         .iter()
