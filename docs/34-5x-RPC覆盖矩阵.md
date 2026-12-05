@@ -86,7 +86,7 @@
 | G1 | NameServer 动态注册与路由 | ✅（版本通知留 M2.4） |
 | G2 | CommitLog 文件格式 | 🟢 R650–R660 导入/导出 + R666 真实数据验证 + R667 导入→mq-rust→4.9.8 消费闭环 |
 | G3 | 刷盘语义 | ✅（组提交留 M7） |
-| G4 | checkpoint/abort | 🟡 R664 abort/checkpoint + R665 管理面接口；快速启动回放待做 |
+| G4 | checkpoint/abort | 🟢 R664 abort/checkpoint + R665 管理面 + R668 快照快速启动（需显式 checkpoint） |
 | G5 | 4.9.8 请求码补全 | ✅ |
 | G6 | 消费位点/读扩散 | ✅ |
 | G7 | Raft/TC fsync | ✅（掉电验证留 M7） |
@@ -113,7 +113,7 @@
 | P2 | schedule 副本/墓碑的 retention 清理 | G13 |
 | P2 | 其余管理命令纳入 admin 校验 | G15 |
 | P2 | 主从分叉尾部截断 | G10 |
-| P3 | checkpoint/abort（G4）、Trace 结构（G14）、3 节点容器矩阵（G20） | — |
+| P3 | Trace 结构（G14）、3 节点容器矩阵（G20）、快照定期化/百万级基准 | — |
 
 ---
 
