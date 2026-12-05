@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- lazy 索引端到端（R739）：`sdk-smoke-lazy.sh` phase 3 断言 `/index/query` 非空（实测 6 条）。
 - lazy 索引查询：`query_by_time`/`query_by_key` 在 lazy 下按需扫描 CQ，`/index/query` 不再为空。
 - 差距复评（R737）：G1–G23 逐项复核，剩余差距聚焦索引迁移/lazy 默认/K8s 多节点/性能承诺。
 - 无 ACL 时 52 返回空账号列表（新增单测）。
