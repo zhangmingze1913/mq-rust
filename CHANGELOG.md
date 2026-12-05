@@ -82,6 +82,7 @@
 - FIFO 与 DLQ：`MQ_GRPC_FIFO_GROUPS` 指定消费组返回 `fifo=true`/批量 1；消息组经 `MESSAGE_GROUP` 属性透传；官方 FIFO PushConsumer 失败后调用 `ForwardMessageToDeadLetterQueue`，可从 `%DLQ%` 读回。
 - FIFO 配置化：新增 `--fifo-groups` 与配置文件 `fifoGroups`（CLI > 配置 > 环境变量），SDK 冒烟改用 CLI 验证。
 - FIFO 队头串行：FIFO 消费组遇到不可见队头时不再跳过、直接返回空批次，保证按 offset 顺序消费。
+- 4.9.8 CommitLog 导入：新增 `commitlog4x` 解析器（magic/长度/CRC 校验）与 `migrate-4x` 工具（dry-run + 导入 mq-rust store）。
 - 4.9.8 管理码 303/321：`QUERY_CONSUME_TIME_SPAN` 返回每队列时间跨度/延迟；`QUERY_CONSUME_QUEUE` 返回 min/max index 与队列数据。
 - 4.9.8 topic 管理码：补齐 21/22/23/224，21 的响应体修正为 `topicConfigTable`（原误用 `topicList`）；新增 `admin_topics` 测试。
 - 5.x 覆盖矩阵：新增 `docs/34-5x-RPC覆盖矩阵.md`（17 Messaging + 16 Admin × 语义/测试/SDK 覆盖 + G1–G20 收官状态）。
@@ -94,7 +95,7 @@
 
 ### 质量
 
-- Rust 240 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 243 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
