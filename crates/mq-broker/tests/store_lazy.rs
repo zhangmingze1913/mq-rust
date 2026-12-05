@@ -209,3 +209,26 @@ fn lazy_trim_uses_the_cq_head() {
         .count();
     assert!(segments_after < segments_before);
 }
+
+#[test]
+fn lazy_message_by_id_builds_the_map_on_demand() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-lazy-idmap-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    {
+        let store = BrokerStore::open(&dir, 1).expect("open store");
+        for seq in 0..3 {
+            store.append(message(seq)).expect("append");
+        }
+    }
+    let store = BrokerStore::open_lazy(&dir, 1, 4).expect("lazy open");
+    let found = store.message_by_id("lazy-2").expect("lazy id lookup");
+    assert_eq!(&found.body[..], b"lazy-body-2");
+}

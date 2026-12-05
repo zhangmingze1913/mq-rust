@@ -2337,9 +2337,89 @@ impl BrokerStore {
         Ok(msg)
     }
 
+    /// Build the id→(topic, queue, offset) map on first use in lazy mode. The
+    /// index log is one record per message, so the first lookup pays a scan and
+    /// later lookups reuse the map.
+    fn ensure_lazy_id_index(&self) {
+        if !self.lazy || !self.msg_index.read().is_empty() {
+            return;
+        }
+        // Decode the commitlog once to map physical offset -> msg id, then walk
+        // the CQ to turn each entry's physical offset into a queue offset. CQ
+        // entries are the source of truth after retention trimming.
+        let mut by_physical: std::collections::HashMap<u64, String> =
+            std::collections::HashMap::new();
+        for shard_id in 0..self.logs.len() {
+            let path = self.root.join(format!("commitlog-{shard_id}"));
+            let Ok(mut log) = CommitLog::open_dir(path, 128 * 1024 * 1024) else {
+                continue;
+            };
+            let Ok(payloads) = log.scan() else {
+                continue;
+            };
+            for payload in payloads {
+                if let Ok((msg, _)) = StoredMessage::decode(&payload) {
+                    by_physical.insert(msg.physical_offset as u64, msg.msg_id.clone());
+                }
+            }
+        }
+        let mut index = self.msg_index.write();
+        for name in self.topic_names() {
+            let Some(topic_lock) = self.topics.read().unwrap().get(&name).cloned() else {
+                continue;
+            };
+            let topic = topic_lock.read().unwrap();
+            for (queue_id, queue) in topic.queues.iter().enumerate() {
+                let queue = queue.read().unwrap();
+                let Some(path) = self.cq_path(&name, queue_id as i32) else {
+                    continue;
+                };
+                let segment = self.cq_segment_entries.load(Ordering::Relaxed).max(1);
+                let Ok(mut cq) = ConsumeQueue::open_with_segment_naming(
+                    &path,
+                    segment,
+                    self.cq_byte_offset_names,
+                ) else {
+                    continue;
+                };
+                let total = cq.len() as usize;
+                let mut read = 0usize;
+                while read < total {
+                    let Ok(entries) = cq.read(read as u64, 1000) else {
+                        break;
+                    };
+                    if entries.is_empty() {
+                        break;
+                    }
+                    for entry in &entries {
+                        if let Some(msg_id) =
+                            by_physical.get(&(entry.commitlog_offset.max(0) as u64))
+                        {
+                            index.insert(
+                                msg_id.clone(),
+                                (
+                                    name.clone(),
+                                    queue_id as i32,
+                                    queue.base_offset + read as i64,
+                                ),
+                            );
+                        }
+                        read += 1;
+                    }
+                }
+            }
+        }
+        tracing::info!(entries = index.len(), "lazy id index built on demand");
+    }
+
     pub fn message_by_id(&self, msg_id: &str) -> Option<StoredMessage> {
+        self.ensure_lazy_id_index();
         let started = Instant::now();
         let (topic, queue_id, queue_offset) = self.msg_index.read().get(msg_id).cloned()?;
+        if self.lazy {
+            let (messages, _, _) = self.read(&topic, queue_id, queue_offset, 1).ok()?;
+            return messages.into_iter().next();
+        }
         record_msg_index_query(started.elapsed().as_micros() as u64);
         let topic = self.topics.read().unwrap().get(&topic).cloned()?;
         let topic = topic.read().unwrap();
