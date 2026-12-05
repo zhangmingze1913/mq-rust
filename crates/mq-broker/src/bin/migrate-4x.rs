@@ -190,7 +190,12 @@ fn main() {
     };
     let mut imported = 0usize;
     for record in records {
-        let queue_id = if queue_nums > 0 {
+        // Keep the original queue when the target has enough queues, so the
+        // imported ConsumeQueue layout matches the 4.9.x source; otherwise fold
+        // the id into the available range.
+        let queue_id = if queue_nums > 0 && record.queue_id >= 0 && record.queue_id < queue_nums {
+            record.queue_id
+        } else if queue_nums > 0 {
             record.queue_id.rem_euclid(queue_nums)
         } else {
             0

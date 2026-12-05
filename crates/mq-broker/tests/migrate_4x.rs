@@ -104,6 +104,51 @@ fn migrate_4x_imports_a_commitlog_into_the_store() {
 }
 
 #[test]
+fn migrate_4x_preserves_original_queue_ids() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-migrate-queues-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let log_path = dir.join("00000000000000000000");
+    let mut file = encode_record("queue-topic", b"queue-0", "", 0, 0);
+    file.extend_from_slice(&encode_record("queue-topic", b"queue-1", "", 1, 1));
+    std::fs::write(&log_path, &file).unwrap();
+
+    let store_root = dir.join("store");
+    let imported = Command::new(env!("CARGO_BIN_EXE_migrate-4x"))
+        .arg("--commitlog")
+        .arg(&log_path)
+        .arg("--store-root")
+        .arg(&store_root)
+        .arg("--queue-nums")
+        .arg("2")
+        .output()
+        .expect("run migrate-4x import");
+    assert!(
+        imported.status.success(),
+        "import stderr: {}",
+        String::from_utf8_lossy(&imported.stderr)
+    );
+
+    let store = mq_broker::store::BrokerStore::open(&store_root, 2).expect("open store");
+    let (queue0, _, _) = store.read("queue-topic", 0, 0, 8).expect("read queue 0");
+    let (queue1, _, _) = store.read("queue-topic", 1, 0, 8).expect("read queue 1");
+    assert_eq!(queue0.len(), 1);
+    assert_eq!(queue1.len(), 1);
+    assert_eq!(&queue0[0].body[..], b"queue-0");
+    assert_eq!(&queue1[0].body[..], b"queue-1");
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn migrate_4x_scans_a_directory_and_exports_back_to_4x() {
     let dir = std::env::temp_dir().join(format!(
         "mq-rust-migrate-dir-{}-{}",
