@@ -91,6 +91,7 @@
 - 延时恢复：store 打开时扫描 `SCHEDULE_TOPIC_XXXX` 重建内存延时队列（按 store_timestamp+level 计算到期，剥离 REAL_* 属性）。
 - 延时存储：延时消息镜像写入 `SCHEDULE_TOPIC_XXXX`（queue=level-1，`REAL_TOPIC/REAL_QUEUE_ID/DELAY_LEVEL` 属性），管理工具可见。
 - 4.9.8 统计码 315：`VIEW_BROKER_STATS_DATA` 支持 SEND_NUMS/CONSUME_NUMS，返回 minute/hour/day 结构；补 38 回归测试。
+- 管理面 abort：新增 `GET/POST /abort`、`POST /abort/clear`、`POST /checkpoint` 接口。
 - Store abort/checkpoint：`abort()` 写 `abort.json` 并阻断后续写入（重启保持），`clear_abort()` 恢复；`checkpoint()` 记录消息量/字节数/topic 数。
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
@@ -109,7 +110,7 @@
 
 ### 质量
 
-- Rust 260 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 261 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
