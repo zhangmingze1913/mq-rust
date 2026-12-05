@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 审计更新（R711）：`docs/36` 覆盖 R571–R710（286 项测试、管理码补全、202 put/get 统计）。
 - 管理码 302/314：过滤器注册接受、CLONE_GROUP_OFFSET 真实复制消费位点。
 - 管理码 205/209/210/214/219/311–313：只读开关、暂停/恢复、消费客户端查询、KV 空表、UNIT 空列表。
 - get 统计：按 topic 累计 PULL 条数/字节，202 `TopicStatsTable` 的 get 字段不再为 0。
