@@ -232,3 +232,65 @@ fn lazy_message_by_id_builds_the_map_on_demand() {
     let found = store.message_by_id("lazy-2").expect("lazy id lookup");
     assert_eq!(&found.body[..], b"lazy-body-2");
 }
+
+#[test]
+fn lazy_retention_honours_bytes_and_age() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-lazy-bytes-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    {
+        let store = BrokerStore::open(&dir, 1).expect("open store");
+        for seq in 0..5 {
+            store.append(message(seq)).expect("append");
+        }
+    }
+    let store = BrokerStore::open_lazy(&dir, 1, 4).expect("lazy open");
+    // Each body is 11 bytes; keeping 25 bytes leaves two messages.
+    let dropped = store.retain(0, 25, 0).expect("retain by bytes");
+    assert_eq!(dropped, 3);
+    assert_eq!(store.max_offset("lazy-topic", 0), 5);
+    let (messages, start, _) = store.read("lazy-topic", 0, 0, 10).expect("read");
+    assert_eq!(start, 3);
+    assert_eq!(messages.len(), 2);
+}
+
+#[test]
+fn lazy_retention_drops_messages_older_than_the_age_limit() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-lazy-age-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = mq_common::now_ms() - 120_000;
+    {
+        let store = BrokerStore::open(&dir, 1).expect("open store");
+        for seq in 0..3 {
+            let mut msg = message(seq);
+            msg.born_timestamp = old;
+            msg.store_timestamp = old;
+            store.append(msg).expect("append old");
+        }
+        for seq in 3..5 {
+            store.append(message(seq)).expect("append fresh");
+        }
+    }
+    let store = BrokerStore::open_lazy(&dir, 1, 4).expect("lazy open");
+    let dropped = store.retain(0, 0, 30_000).expect("retain by age");
+    assert_eq!(dropped, 3);
+    assert_eq!(store.max_offset("lazy-topic", 0), 5);
+    let (messages, start, _) = store.read("lazy-topic", 0, 0, 10).expect("read");
+    assert_eq!(start, 3);
+    assert_eq!(messages.len(), 2);
+}

@@ -540,7 +540,7 @@ pub fn schedule_level_for_delay_ms(delay_ms: i64) -> i32 {
 }
 
 /// (topic, queue) -> positions with their store timestamps (lazy startup).
-type TimeIndex = HashMap<(String, i32), Vec<(i64, i64)>>;
+type TimeIndex = HashMap<(String, i32), Vec<(i64, i64, i64)>>;
 
 pub struct BrokerStore {
     topics: RwLock<HashMap<String, Arc<RwLock<TopicState>>>>,
@@ -1225,15 +1225,14 @@ impl BrokerStore {
             return Ok(0);
         }
         if self.lazy {
-            // Lazy startup keeps no in-memory message list, so only the
-            // message-count limit can be enforced: the CQ head is dropped and
-            // the logical offset advanced. Byte/age limits need payloads and
-            // timestamps that are not loaded.
-            if max_bytes > 0 || max_age_ms > 0 {
-                tracing::warn!("lazy startup: only the max-messages retention limit is enforced");
-            }
-            if max_messages == 0 {
+            // Lazy startup has no in-memory messages, so the limits are
+            // derived from the on-demand time/size index (built here if a
+            // bytes/age limit is active).
+            if max_messages == 0 && max_bytes == 0 && max_age_ms == 0 {
                 return Ok(0);
+            }
+            if max_bytes > 0 || max_age_ms > 0 {
+                self.ensure_lazy_id_index();
             }
             let topics: Vec<_> = self
                 .topics
@@ -1248,10 +1247,37 @@ impl BrokerStore {
                 for (queue_id, queue) in topic.queues.iter().enumerate() {
                     let mut queue = queue.write().unwrap();
                     let len = queue.len;
-                    if len <= max_messages as i64 {
+                    let mut drop = 0usize;
+                    if max_messages > 0 && len > max_messages as i64 {
+                        drop = (len - max_messages as i64) as usize;
+                    }
+                    let entries = self
+                        .time_index
+                        .read()
+                        .get(&(name.clone(), queue_id as i32))
+                        .cloned()
+                        .unwrap_or_default();
+                    if !entries.is_empty() {
+                        if max_bytes > 0 {
+                            let mut total: u64 =
+                                entries.iter().map(|(_, _, size)| *size as u64).sum();
+                            let mut by_bytes = 0usize;
+                            while total > max_bytes && by_bytes < entries.len() {
+                                total -= entries[by_bytes].2 as u64;
+                                by_bytes += 1;
+                            }
+                            drop = drop.max(by_bytes);
+                        }
+                        if max_age_ms > 0 {
+                            let cutoff = mq_common::now_ms() - max_age_ms;
+                            let by_age =
+                                entries.partition_point(|(_, stored_at, _)| *stored_at < cutoff);
+                            drop = drop.max(by_age);
+                        }
+                    }
+                    if drop == 0 {
                         continue;
                     }
-                    let drop = (len - max_messages as i64) as usize;
                     if self
                         .drop_cq_prefix(&name, queue_id as i32, len as usize, drop)
                         .unwrap_or(false)
@@ -2353,7 +2379,7 @@ impl BrokerStore {
         // Decode the commitlog once to map physical offset -> msg id, then walk
         // the CQ to turn each entry's physical offset into a queue offset. CQ
         // entries are the source of truth after retention trimming.
-        let mut by_physical: std::collections::HashMap<u64, (String, i64)> =
+        let mut by_physical: std::collections::HashMap<u64, (String, i64, i64)> =
             std::collections::HashMap::new();
         for shard_id in 0..self.logs.len() {
             let path = self.root.join(format!("commitlog-{shard_id}"));
@@ -2367,7 +2393,11 @@ impl BrokerStore {
                 if let Ok((msg, _)) = StoredMessage::decode(&payload) {
                     by_physical.insert(
                         msg.physical_offset as u64,
-                        (msg.msg_id.clone(), msg.store_timestamp),
+                        (
+                            msg.msg_id.clone(),
+                            msg.store_timestamp,
+                            msg.body.len() as i64,
+                        ),
                     );
                 }
             }
@@ -2401,7 +2431,7 @@ impl BrokerStore {
                         break;
                     }
                     for entry in &entries {
-                        if let Some((msg_id, timestamp)) =
+                        if let Some((msg_id, timestamp, body_len)) =
                             by_physical.get(&(entry.commitlog_offset.max(0) as u64))
                         {
                             let position = queue.base_offset + read as i64;
@@ -2410,7 +2440,7 @@ impl BrokerStore {
                                 .write()
                                 .entry((name.clone(), queue_id as i32))
                                 .or_default()
-                                .push((position, *timestamp));
+                                .push((position, *timestamp, *body_len));
                         }
                         read += 1;
                     }
@@ -3637,10 +3667,9 @@ impl BrokerStore {
             self.ensure_lazy_id_index();
             let max = queue.base_offset + queue.len;
             if let Some(entries) = self.time_index.read().get(&(topic_key, queue_id)) {
-                for (position, stored_at) in entries {
-                    if *stored_at >= timestamp_ms {
-                        return *position;
-                    }
+                let index = entries.partition_point(|(_, stored_at, _)| *stored_at < timestamp_ms);
+                if let Some((position, _, _)) = entries.get(index) {
+                    return *position;
                 }
             }
             return max;
