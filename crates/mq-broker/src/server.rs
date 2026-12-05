@@ -17,6 +17,7 @@ use mq_protocol::message::{new_msg_id, StoredMessage};
 use mq_protocol::request_code;
 use mq_protocol::response_code;
 use mq_protocol::{decode_frame, RemotingCommand};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -133,6 +134,17 @@ pub struct BrokerConfig {
     pub consumers: Arc<crate::connections::ConsumerConnections>,
     /// Wakes parked gRPC long-poll receives when a message is appended.
     pub delivery_notify: Arc<tokio::sync::Notify>,
+}
+
+/// Broker→client requests waiting for the matching response (307 proxy).
+static PENDING_CLIENT_REQUESTS: std::sync::OnceLock<
+    std::sync::Mutex<HashMap<i32, tokio::sync::oneshot::Sender<RemotingCommand>>>,
+> = std::sync::OnceLock::new();
+static CLIENT_REQUEST_OPAQUE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
+
+fn pending_client_requests(
+) -> &'static std::sync::Mutex<HashMap<i32, tokio::sync::oneshot::Sender<RemotingCommand>>> {
+    PENDING_CLIENT_REQUESTS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
 static INFLIGHT_SENDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -552,6 +564,13 @@ where
             let cmd = RemotingCommand::decode(frame)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
             if cmd.is_response() {
+                if let Some(waiter) = pending_client_requests()
+                    .lock()
+                    .unwrap()
+                    .remove(&cmd.opaque)
+                {
+                    let _ = waiter.send(cmd);
+                }
                 continue;
             }
             let oneway = cmd.is_oneway();
@@ -1760,13 +1779,47 @@ async fn handle_command(
                         .with_remark(format!("the consumer group[{group}] not online")),
                 ))
             } else {
-                Ok(Some(
-                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque).with_remark(
-                        format!(
-                            "client {client_id} is online but mq-rust does not proxy client-side running info"
-                        ),
-                    ),
-                ))
+                let forward_opaque =
+                    CLIENT_REQUEST_OPAQUE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                pending_client_requests()
+                    .lock()
+                    .unwrap()
+                    .insert(forward_opaque, tx);
+                let mut forward = RemotingCommand::request(
+                    request_code::GET_CONSUMER_RUNNING_INFO,
+                    forward_opaque,
+                );
+                forward.ext_fields = cmd.ext_fields.clone();
+                forward.body = cmd.body.clone();
+                if !config.consumers.send(&group, forward) {
+                    pending_client_requests()
+                        .lock()
+                        .unwrap()
+                        .remove(&forward_opaque);
+                    return Ok(Some(
+                        RemotingCommand::response(response_code::CONSUMER_NOT_ONLINE, opaque)
+                            .with_remark(format!("the consumer group[{group}] not online")),
+                    ));
+                }
+                match tokio::time::timeout(std::time::Duration::from_secs(5), rx).await {
+                    Ok(Ok(mut response)) => {
+                        response.opaque = opaque;
+                        Ok(Some(response))
+                    }
+                    _ => {
+                        pending_client_requests()
+                            .lock()
+                            .unwrap()
+                            .remove(&forward_opaque);
+                        Ok(Some(
+                            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                                .with_remark(format!(
+                                    "client {client_id} did not answer GET_CONSUMER_RUNNING_INFO"
+                                )),
+                        ))
+                    }
+                }
             }
         }
         request_code::GET_BROKER_CONSUME_STATS => {

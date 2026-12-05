@@ -583,12 +583,14 @@ fn consumer_running_info_is_degraded() {
     request.put_ext("consumerGroup", "running-group");
     request.put_ext("clientId", "running-client");
     let response = call(&mut stream, request);
+    // The heartbeat registered this connection, so the broker now proxies the
+    // request to it; this test never answers, so the 5s proxy timeout applies.
     assert_eq!(response.code, response_code::SYSTEM_ERROR);
     assert!(response
         .remark
         .as_deref()
         .unwrap_or_default()
-        .contains("does not proxy client-side running info"));
+        .contains("did not answer GET_CONSUMER_RUNNING_INFO"));
 
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);

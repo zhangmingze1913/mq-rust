@@ -77,6 +77,17 @@ impl ConsumerConnections {
         is_new
     }
 
+    /// Send `cmd` to any live connection of `group` (used by the 307 proxy).
+    pub fn send(&self, group: &str, cmd: RemotingCommand) -> bool {
+        let map = self.inner.read().unwrap();
+        for ((known_group, _), sender) in map.iter() {
+            if known_group == group && sender.send(cmd.clone()).is_ok() {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Remove all entries of a client; returns the groups it belonged to.
     pub fn remove_client(&self, client_id: &str) -> Vec<String> {
         let mut map = self.inner.write().unwrap();
