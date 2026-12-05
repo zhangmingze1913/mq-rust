@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- lazy 时间索引：按需构建 `(topic,queue)→(position,timestamp)`，`SEARCH_OFFSET_BY_TIMESTAMP` 在 lazy 下可用。
 - lazy physical 查询：`VIEW_MESSAGE_BY_ID` 在 lazy 下按 CQ 反查 physical offset 后按需读取。
 - lazy id 索引：首次 `message_by_id` 解码 commitlog + 映射 CQ，按需构建 id→位点。
 - lazy commitlog 裁剪：`trim_commitlogs()` 用 CQ 首条 physical offset 驱动过期段删除。
