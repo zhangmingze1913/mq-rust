@@ -65,6 +65,32 @@ pub async fn serve(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// `/ready` body: fenced brokers and Raft followers are not ready.
+fn readiness(fenced: bool, leader: Option<bool>) -> (&'static str, String) {
+    if fenced {
+        return (
+            "503 Service Unavailable",
+            serde_json::json!({"ready": false, "reason": "fenced"}).to_string(),
+        );
+    }
+    match leader {
+        Some(false) => (
+            "503 Service Unavailable",
+            serde_json::json!({"ready": false, "reason": "not leader", "leader": false})
+                .to_string(),
+        ),
+        Some(true) => (
+            "200 OK",
+            serde_json::json!({"ready": true, "fenced": false, "leader": true}).to_string(),
+        ),
+        None => (
+            "200 OK",
+            serde_json::json!({"ready": true, "fenced": false}).to_string(),
+        ),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn handle(
     mut stream: TcpStream,
     store: Arc<BrokerStore>,
@@ -765,20 +791,11 @@ async fn handle(
         }
     } else if path.starts_with("/ready") {
         // Readiness reflects whether this broker should receive traffic: a
-        // fenced (read-only) broker must be taken out of the Service endpoints
-        // even though the process is still alive.
+        // fenced (read-only) broker or a Raft follower must be taken out of the
+        // Service endpoints even though the process is still alive.
         let fenced = read_only.load(std::sync::atomic::Ordering::Relaxed);
-        if fenced {
-            (
-                "503 Service Unavailable",
-                serde_json::json!({"ready": false, "reason": "fenced"}).to_string(),
-            )
-        } else {
-            (
-                "200 OK",
-                serde_json::json!({"ready": true, "fenced": false}).to_string(),
-            )
-        }
+        let leader = raft.get().map(|raft| raft.is_leader());
+        readiness(fenced, leader)
     } else if path.starts_with("/health") {
         ("200 OK", "ok".to_string())
     } else {
@@ -790,4 +807,29 @@ async fn handle(
         body.len()
     );
     stream.write_all(response.as_bytes()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::readiness;
+
+    #[test]
+    fn readiness_reflects_fencing_and_raft_leadership() {
+        let (status, body) = readiness(true, None);
+        assert_eq!(status, "503 Service Unavailable");
+        assert!(body.contains("fenced"), "body: {body}");
+
+        let (status, body) = readiness(false, Some(false));
+        assert_eq!(status, "503 Service Unavailable");
+        assert!(body.contains("not leader"), "body: {body}");
+
+        let (status, body) = readiness(false, Some(true));
+        assert_eq!(status, "200 OK");
+        assert!(body.contains("\"leader\":true"), "body: {body}");
+
+        // Without Raft (non-replicated broker) readiness stays true.
+        let (status, body) = readiness(false, None);
+        assert_eq!(status, "200 OK");
+        assert!(body.contains("\"ready\":true"), "body: {body}");
+    }
 }
