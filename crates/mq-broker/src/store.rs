@@ -570,6 +570,8 @@ pub struct BrokerStore {
     root: PathBuf,
     /// Set by `abort()`: every later write fails until `clear_abort()`.
     aborted: AtomicBool,
+    /// True when the last open restored the state from `snapshot.bin`.
+    snapshot_restored: AtomicBool,
     abort_reason: RwLock<Option<String>>,
     /// Per-replica highest acked physical offset, used for quorum accounting.
     replica_ack_slots: Arc<Mutex<Vec<Arc<AtomicI64>>>>,
@@ -629,6 +631,7 @@ impl BrokerStore {
             replica_ack_slots: Arc::new(Mutex::new(Vec::new())),
             root: PathBuf::new(),
             aborted: AtomicBool::new(false),
+            snapshot_restored: AtomicBool::new(false),
             abort_reason: RwLock::new(None),
             replica_active: Arc::new(AtomicBool::new(false)),
             sync_replicate: AtomicBool::new(false),
@@ -848,6 +851,7 @@ impl BrokerStore {
             replica_ack_slots: Arc::new(Mutex::new(Vec::new())),
             root: root.to_path_buf(),
             aborted: AtomicBool::new(false),
+            snapshot_restored: AtomicBool::new(false),
             abort_reason: RwLock::new(None),
             replica_active: Arc::new(AtomicBool::new(false)),
             sync_replicate: AtomicBool::new(false),
@@ -932,6 +936,8 @@ impl BrokerStore {
                 _ => {}
             }
         }
+        let snapshot_loaded = store.load_snapshot_if_current();
+        let records = if snapshot_loaded { Vec::new() } else { records };
         for payload in records {
             let decoded = StoredMessage::decode(&payload)
                 .map(|(msg, _)| msg)
@@ -1328,6 +1334,11 @@ impl BrokerStore {
         tracing::error!(reason, "store aborted");
     }
 
+    /// Whether this instance skipped the commitlog replay via `snapshot.bin`.
+    pub fn restored_from_snapshot(&self) -> bool {
+        self.snapshot_restored.load(Ordering::Relaxed)
+    }
+
     pub fn aborted(&self) -> bool {
         self.aborted.load(Ordering::Relaxed)
     }
@@ -1347,6 +1358,7 @@ impl BrokerStore {
     /// written on graceful shutdown and lets the next start report how much
     /// replay is expected.
     pub fn checkpoint(&self) -> Result<()> {
+        self.write_snapshot()?;
         let payload = serde_json::json!({
             "messages": self.append_count.load(Ordering::Relaxed),
             "commitlog_bytes": self.commitlog_bytes(),
@@ -1357,6 +1369,99 @@ impl BrokerStore {
             std::fs::write(self.root.join("checkpoint.json"), payload.to_string())?;
         }
         Ok(())
+    }
+
+    fn snapshot_path(&self) -> Option<PathBuf> {
+        self.cq_root.as_ref().map(|root| root.join("snapshot.bin"))
+    }
+
+    /// Persist every in-memory message so the next start can skip the commitlog
+    /// replay (G4 fast start). The snapshot is only accepted when the commitlog
+    /// byte count still matches the checkpoint.
+    fn write_snapshot(&self) -> Result<()> {
+        let Some(path) = self.snapshot_path() else {
+            return Ok(());
+        };
+        let topics: Vec<_> = self
+            .topics
+            .read()
+            .unwrap()
+            .iter()
+            .map(|(name, topic)| (name.clone(), Arc::clone(topic)))
+            .collect();
+        let mut payloads: Vec<Vec<u8>> = Vec::new();
+        for (_, topic) in topics {
+            let topic = topic.read().unwrap();
+            for queue in &topic.queues {
+                for msg in &queue.read().unwrap().messages {
+                    payloads.push(msg.encode());
+                }
+            }
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(b"MQSN1");
+        out.extend_from_slice(&(payloads.len() as u32).to_be_bytes());
+        for payload in payloads {
+            out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+            out.extend_from_slice(&payload);
+        }
+        std::fs::write(path, out)?;
+        Ok(())
+    }
+
+    fn load_snapshot_if_current(&self) -> bool {
+        let Some(path) = self.snapshot_path() else {
+            return false;
+        };
+        let Ok(bytes) = std::fs::read(&path) else {
+            return false;
+        };
+        // The snapshot is stale once the commitlog grew past the checkpoint.
+        let Some(checkpoint) = self
+            .cq_root
+            .as_ref()
+            .map(|root| root.join("checkpoint.json"))
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        else {
+            return false;
+        };
+        let expected = checkpoint
+            .get("commitlog_bytes")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(u64::MAX);
+        if expected != self.commitlog_bytes() {
+            return false;
+        }
+        if bytes.len() < 9 || &bytes[..5] != b"MQSN1" {
+            return false;
+        }
+        let count = u32::from_be_bytes([bytes[5], bytes[6], bytes[7], bytes[8]]) as usize;
+        let mut at = 9usize;
+        let mut loaded = 0usize;
+        while loaded < count {
+            if at + 4 > bytes.len() {
+                return false;
+            }
+            let len = u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+                as usize;
+            at += 4;
+            if at + len > bytes.len() {
+                return false;
+            }
+            let payload = &bytes[at..at + len];
+            at += len;
+            let Ok((msg, _)) = StoredMessage::decode(payload) else {
+                return false;
+            };
+            if self.append_internal(msg, false).is_err() {
+                return false;
+            }
+            loaded += 1;
+        }
+        tracing::info!(loaded, "broker store restored from snapshot");
+        self.snapshot_restored.store(true, Ordering::Relaxed);
+        true
     }
 
     fn load_abort_marker(&self) {
