@@ -77,7 +77,7 @@ sleep 1
 echo "== phase 2: lazy restart"
 start_broker --lazy-startup
 wait_port "$BROKER_PORT"
-java -cp "$CP" dev.mqrust.RemotingSmoke "127.0.0.1:${NAMESRV_PORT}" "$TOPIC" 3 | tee -a "$LOG"
+java -cp "$CP" dev.mqrust.RemotingSmoke "127.0.0.1:${NAMESRV_PORT}" "$TOPIC" 3 "sdk4-consumer-lazy" | tee -a "$LOG"
 
 echo "== phase 3: broker health (index queries stay empty in lazy mode)"
 curl -s --max-time 5 "http://127.0.0.1:${ADMIN_PORT}/health" | tee -a "$LOG"

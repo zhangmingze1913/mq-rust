@@ -324,3 +324,30 @@ fn lazy_topic_stats_report_indexed_bytes() {
     assert_eq!(*count, 3);
     assert_eq!(*bytes, 33, "three 11-byte bodies");
 }
+
+#[test]
+fn lazy_open_keeps_committed_offsets() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-lazy-offsets-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    {
+        let store = BrokerStore::open(&dir, 1).expect("open store");
+        for seq in 0..3 {
+            store.append(message(seq)).expect("append");
+        }
+        store.update_offset("lazy-group", "lazy-topic", 0, 3);
+    }
+    let store = BrokerStore::open_lazy(&dir, 1, 4).expect("lazy open");
+    assert_eq!(
+        store.query_offset("lazy-group", "lazy-topic", 0),
+        3,
+        "committed offsets must survive a lazy open"
+    );
+}

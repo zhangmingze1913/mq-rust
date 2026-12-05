@@ -57,7 +57,8 @@ public final class RemotingSmoke {
 
         List<String> bodies = Collections.synchronizedList(new ArrayList<>());
         CountDownLatch latch = new CountDownLatch(count);
-        DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("sdk4-consumer");
+        String group = args.length > 3 ? args[3] : "sdk4-consumer";
+        DefaultMQPushConsumer consumer = new DefaultMQPushConsumer(group);
         consumer.setNamesrvAddr(namesrv);
         consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
         consumer.subscribe(topic, "*");
