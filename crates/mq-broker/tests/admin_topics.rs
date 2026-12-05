@@ -971,3 +971,53 @@ fn r709_management_codes_respond() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn clone_group_offset_copies_offsets() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-clone-offsets-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let mut commit = RemotingCommand::request(request_code::UPDATE_CONSUMER_OFFSET, 1);
+    commit.put_ext("consumerGroup", "clone-src");
+    commit.put_ext("topic", "clone-topic");
+    commit.put_ext("queueId", "0");
+    commit.put_ext("commitOffset", "9");
+    assert_eq!(call(&mut stream, commit).code, response_code::SUCCESS);
+
+    let mut clone = RemotingCommand::request(314, 2);
+    clone.put_ext("srcGroup", "clone-src");
+    clone.put_ext("destGroup", "clone-dst");
+    clone.put_ext("topic", "clone-topic");
+    let cloned = call(&mut stream, clone);
+    assert_eq!(cloned.code, response_code::SUCCESS, "{cloned:?}");
+    assert!(cloned
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("cloned 1 offsets"));
+
+    let offsets = call(&mut stream, RemotingCommand::request(43, 3));
+    let body: serde_json::Value = serde_json::from_slice(&offsets.body).expect("offsets");
+    assert_eq!(body["clone-src"]["clone-topic@0"].as_i64(), Some(9));
+    assert_eq!(body["clone-dst"]["clone-topic@0"].as_i64(), Some(9));
+
+    // 302: filter class registration is accepted.
+    let filter = call(&mut stream, RemotingCommand::request(302, 4));
+    assert_eq!(filter.code, response_code::SUCCESS, "{filter:?}");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -896,7 +896,7 @@ async fn handle_command(
             ));
         }
         // 4.9.8 admin-only broker-management commands.
-        const ADMIN_COMMANDS: [i32; 13] = [
+        const ADMIN_COMMANDS: [i32; 14] = [
             17,  // UPDATE_AND_CREATE_TOPIC
             215, // DELETE_TOPIC_IN_BROKER
             200, // UPDATE_AND_CREATE_SUBSCRIPTIONGROUP
@@ -905,6 +905,7 @@ async fn handle_command(
             25,  // UPDATE_BROKER_CONFIG
             306, // CLEAN_EXPIRED_CONSUMEQUEUE
             205, // WIPE_WRITE_PERM_OF_BROKER
+            314, // CLONE_GROUP_OFFSET
             220, // RESET_CONSUMER_CLIENT_OFFSET
             305, // GET_CONSUMER_STATUS
             315, // VIEW_BROKER_STATS_DATA
@@ -1680,6 +1681,35 @@ async fn handle_command(
                 response_code::SUCCESS,
                 opaque,
             )))
+        }
+        request_code::REGISTER_MESSAGE_FILTER_CLASS => Ok(Some(
+            RemotingCommand::response(response_code::SUCCESS, opaque)
+                .with_remark("filter class registered (filtering runs on the consumer)"),
+        )),
+        request_code::CLONE_GROUP_OFFSET => {
+            let source = request_field(ext, &cmd.body, "srcGroup");
+            let target = request_field(ext, &cmd.body, "destGroup");
+            let topic = request_field(ext, &cmd.body, "topic");
+            if source.is_empty() || target.is_empty() {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("srcGroup and destGroup are required"),
+                ));
+            }
+            let mut cloned = 0usize;
+            for (offset_topic, queue_id, offset) in config.store.consumer_offsets(&source) {
+                if !topic.is_empty() && offset_topic != topic {
+                    continue;
+                }
+                config
+                    .store
+                    .update_offset(&target, &offset_topic, queue_id, offset);
+                cloned += 1;
+            }
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_remark(format!("cloned {cloned} offsets from {source} to {target}")),
+            ))
         }
         request_code::WIPE_WRITE_PERM_OF_BROKER => {
             config
