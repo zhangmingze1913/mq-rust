@@ -1682,6 +1682,17 @@ async fn handle_command(
                 opaque,
             )))
         }
+        request_code::QUERY_TOPIC_CONSUME_BY_WHO => {
+            let topic = request_field(ext, &cmd.body, "topic");
+            let groups = config.store.groups_subscribed_to(&topic);
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque).with_body(
+                    bytes::Bytes::from(
+                        serde_json::to_string(&groups).unwrap_or_else(|_| "[]".into()),
+                    ),
+                ),
+            ))
+        }
         request_code::REGISTER_MESSAGE_FILTER_CLASS => Ok(Some(
             RemotingCommand::response(response_code::SUCCESS, opaque)
                 .with_remark("filter class registered (filtering runs on the consumer)"),

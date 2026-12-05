@@ -1021,3 +1021,54 @@ fn clone_group_offset_copies_offsets() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn query_topic_consume_by_who_lists_groups() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-who-300-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let body = serde_json::json!({
+        "clientID": "who-client",
+        "consumerDataSet": [{
+            "groupName": "who-group",
+            "consumeType": "CONSUME_PASSIVELY",
+            "messageModel": "CLUSTERING",
+            "consumeFromWhere": "CONSUME_FROM_LAST_OFFSET",
+            "subscriptionDataSet": [{
+                "topic": "who-topic",
+                "subString": "*",
+                "expressionType": "TAG"
+            }]
+        }]
+    });
+    let mut beat = RemotingCommand::request(request_code::HEART_BEAT, 1);
+    beat.put_ext("clientID", "who-client");
+    beat.body = bytes::Bytes::from(body.to_string());
+    assert_eq!(call(&mut stream, beat).code, response_code::SUCCESS);
+
+    let mut query = RemotingCommand::request(300, 2);
+    query.put_ext("topic", "who-topic");
+    let response = call(&mut stream, query);
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    let groups: Vec<String> = serde_json::from_slice(&response.body).expect("who json");
+    assert!(
+        groups.contains(&"who-group".to_string()),
+        "groups: {groups:?}"
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

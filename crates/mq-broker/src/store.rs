@@ -3956,6 +3956,19 @@ impl BrokerStore {
             .collect()
     }
 
+    /// Consumer groups with a registered subscription for `topic`.
+    pub fn groups_subscribed_to(&self, topic: &str) -> Vec<String> {
+        let mut groups: Vec<String> = self
+            .subscriptions()
+            .into_iter()
+            .filter(|(_, known, _, _)| known == topic)
+            .map(|(group, _, _, _)| group)
+            .collect();
+        groups.sort();
+        groups.dedup();
+        groups
+    }
+
     pub fn subscriptions_for_group(&self, group: &str) -> Vec<(String, String, String)> {
         self.subscriptions
             .read()
