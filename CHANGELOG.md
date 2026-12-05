@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- migrate-4x 保留原始 queueId（目标队列数足够时），导入后 CQ 分布与 4.9.x 一致。
 - lazy 索引端到端（R739）：`sdk-smoke-lazy.sh` phase 3 断言 `/index/query` 非空（实测 6 条）。
 - lazy 索引查询：`query_by_time`/`query_by_key` 在 lazy 下按需扫描 CQ，`/index/query` 不再为空。
 - 差距复评（R737）：G1–G23 逐项复核，剩余差距聚焦索引迁移/lazy 默认/K8s 多节点/性能承诺。
@@ -184,7 +185,7 @@
 
 ### 质量
 
-- Rust 300 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
+- Rust 301 项测试（R571 +4、R572 +3、R573 +1、R574 +2、R575 +2、R576 +1、R577 +8、R578 +1、R579 +2、R580 +2、R581 +1、R582 +1、R583 +2、R584 +2、R585 +1、R586 +1、R588 +2、R589 +3、R590 +1、R591 +1、R592 +2、R593 +1、R594 +1、R595 +1、R596 +1、R597 +1、R598 +1、R599 +1、R600 +1、R601 +1、R602 +1、R603 +1、R604 +1、R605 +1、R606 +1、R607 +1、R608 +1、R609 +1、R610 +2、R611 +3、R612 +1、R613 +1、R614 +1、R615 +2；R587 扩展断言语义）；fmt/clippy/test 全绿。
 - Java SDK 兼容矩阵本轮未复跑（宿主无 JDK）。
 
 ## 0.9.0-rc.1 — 2026-11-25
