@@ -66,6 +66,7 @@
 | 328 | GET_ALL_PRODUCER_INFO（ProducerTableInfo） | ✅ R657 |
 | 329 | DELETE_EXPIRED_COMMITLOG（retention trim） | ✅ R661 |
 | 317 | GET_BROKER_CONSUME_STATS（ConsumeStatsList） | ✅ R662 |
+| 307 | GET_CONSUMER_RUNNING_INFO | 🟡 R663 降级（离线 206 / 在线明确拒绝） |
 
 ## 3. 官方 SDK 冒烟覆盖（`tools/sdk-smoke`）
 
@@ -97,7 +98,7 @@
 | G13 | `SCHEDULE_TOPIC_XXXX` | 🟢 R652 镜像写入 + R653 启动恢复 + R654 取消墓碑；retention 联动待做 |
 | G14 | Trace `TraceBean/TraceContext` | ❌ 结构不同 |
 | G15 | `plain_acl.yml` | 🟢 R655 兼容 + R656 管理命令（17/215/200/207）需 admin；其余命令待纳入 |
-| G16 | 管理请求码 10+ | 🟡 21/22/23/224、303/321、315、317、328、329 已补；仅 307 待补 |
+| G16 | 管理请求码 10+ | 🟢 清单全部有响应；307 为降级实现 |
 | G17 | mq-client | 🟢 4.9.8 SDK 互操作已验证 |
 | G18 | 5.x gRPC + SDK | ✅ 17/17 + 16/16 + 认证/授权/热加载 + 4 个 SDK 客户端 |
 | G19 | 部署清单接线 | 🟡 probes 已有 + `/ready` 接 Raft 领导权（R658）；多节点部署验证待补 |
@@ -108,7 +109,7 @@
 | 优先级 | 事项 | 关联 |
 |---|---|---|
 | P1 | 4.9.8 迁移：真实数据验证/索引重建 | G2 |
-| P1 | 管理请求码剩余（307） | G16 |
+| P2 | 307 客户端代理由（请求关联表） | G16 |
 | P2 | schedule 副本/墓碑的 retention 清理 | G13 |
 | P2 | 其余管理命令纳入 admin 校验 | G15 |
 | P2 | 主从分叉尾部截断 | G10 |
