@@ -96,7 +96,7 @@
 | G11 | 批量锁 | ✅ |
 | G12 | 重试退避 | ✅ |
 | G13 | `SCHEDULE_TOPIC_XXXX` | 🟢 R652 镜像写入 + R653 启动恢复 + R654 取消墓碑；retention 联动待做 |
-| G14 | Trace `TraceBean/TraceContext` | 🟡 R669 导出兼容结构；trace topic 接收未做 |
+| G14 | Trace `TraceBean/TraceContext` | 🟢 R669 导出 + R676 trace topic 接收/索引；专用读取接口待做 |
 | G15 | `plain_acl.yml` | 🟢 R655 兼容 + R656 管理命令（17/215/200/207）需 admin；其余命令待纳入 |
 | G16 | 管理请求码 10+ | 🟢 清单全部有响应；307 为降级实现 |
 | G17 | mq-client | 🟢 4.9.8 SDK 互操作已验证 |
