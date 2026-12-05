@@ -157,6 +157,11 @@ struct Args {
     /// (`TOTALSIZE`-first, records packed back-to-back).
     #[arg(long, default_value = "mqrust")]
     commitlog_format: String,
+    /// Lazy startup: skip commitlog replay, seed queue lengths from the CQ
+    /// files and read messages on demand (prototype; some admin features such
+    /// as timestamp offset search are unavailable).
+    #[arg(long, default_value_t = false)]
+    lazy_startup: bool,
     #[arg(long, default_value_t = 300000)]
     cq_segment_entries: u64,
     #[arg(long, default_value_t = false)]
@@ -366,17 +371,31 @@ async fn main() -> Result<(), Box<dyn Error>> {
             )
         }
     };
-    let store = Arc::new(BrokerStore::open_sharded_with_group_segment_opts_format(
-        &store_root,
-        queues,
-        args.commitlog_shards,
-        args.group_commit,
-        args.commitlog_segment_bytes,
-        !args.no_index_file,
-        !args.no_index_log,
-        args.index_log_async,
-        commitlog_format,
-    )?);
+    let store = if args.lazy_startup {
+        Arc::new(BrokerStore::open_lazy_with_options(
+            &store_root,
+            queues,
+            args.commitlog_shards,
+            args.group_commit,
+            args.commitlog_segment_bytes,
+            !args.no_index_file,
+            !args.no_index_log,
+            args.index_log_async,
+            commitlog_format,
+        )?)
+    } else {
+        Arc::new(BrokerStore::open_sharded_with_group_segment_opts_format(
+            &store_root,
+            queues,
+            args.commitlog_shards,
+            args.group_commit,
+            args.commitlog_segment_bytes,
+            !args.no_index_file,
+            !args.no_index_log,
+            args.index_log_async,
+            commitlog_format,
+        )?)
+    };
     // RocketMQ's FlushDiskType is SYNC or ASYNC; reject anything else instead of
     // silently falling back to ASYNC.
     let flush_disk_type = args

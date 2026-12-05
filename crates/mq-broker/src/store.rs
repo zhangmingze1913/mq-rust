@@ -593,6 +593,8 @@ pub struct BrokerStore {
     aborted: AtomicBool,
     /// True when the last open restored the state from `snapshot.bin`.
     snapshot_restored: AtomicBool,
+    /// True when this store was opened with the lazy startup path.
+    lazy: bool,
     abort_reason: RwLock<Option<String>>,
     /// Per-replica highest acked physical offset, used for quorum accounting.
     replica_ack_slots: Arc<Mutex<Vec<Arc<AtomicI64>>>>,
@@ -653,6 +655,7 @@ impl BrokerStore {
             root: PathBuf::new(),
             aborted: AtomicBool::new(false),
             snapshot_restored: AtomicBool::new(false),
+            lazy: lazy_requested(),
             abort_reason: RwLock::new(None),
             replica_active: Arc::new(AtomicBool::new(false)),
             sync_replicate: AtomicBool::new(false),
@@ -677,6 +680,40 @@ impl BrokerStore {
         LAZY_STARTUP.with(|flag| flag.set(true));
         let _guard = LazyGuard;
         Self::open_sharded(root, queue_nums, shards)
+    }
+
+    /// Lazy startup with the broker's explicit storage options (shards,
+    /// segment size, index settings, commitlog framing).
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_lazy_with_options(
+        root: impl AsRef<Path>,
+        queue_nums: i32,
+        shards: usize,
+        group_commit: bool,
+        segment_bytes: u64,
+        index_enabled: bool,
+        index_log_enabled: bool,
+        index_log_async: bool,
+        commitlog_format: mq_store::RecordFormat,
+    ) -> Result<Self> {
+        LAZY_STARTUP.with(|flag| flag.set(true));
+        let _guard = LazyGuard;
+        Self::open_sharded_with_group_segment_opts_format(
+            root,
+            queue_nums,
+            shards,
+            group_commit,
+            segment_bytes,
+            index_enabled,
+            index_log_enabled,
+            index_log_async,
+            commitlog_format,
+        )
+    }
+
+    /// Whether this store was opened in lazy startup mode.
+    pub fn lazy_mode(&self) -> bool {
+        self.lazy
     }
 
     /// Open `shards` CommitLogs, sharded by `queue_id % shards`.
@@ -929,6 +966,7 @@ impl BrokerStore {
             root: root.to_path_buf(),
             aborted: AtomicBool::new(false),
             snapshot_restored: AtomicBool::new(false),
+            lazy: lazy_requested(),
             abort_reason: RwLock::new(None),
             replica_active: Arc::new(AtomicBool::new(false)),
             sync_replicate: AtomicBool::new(false),

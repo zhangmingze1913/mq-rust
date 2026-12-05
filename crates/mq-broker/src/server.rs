@@ -1928,6 +1928,11 @@ async fn handle_command(
         }
         // RocketMQ routes 29/32 to AdminBrokerProcessor; the request/response
         // headers are the same flat extFields map.
+        request_code::SEARCH_OFFSET_BY_TIMESTAMP if config.store.lazy_mode() => Ok(Some(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque).with_remark(
+                "lazy startup: search offset by timestamp needs the full message index",
+            ),
+        )),
         request_code::SEARCH_OFFSET_BY_TIMESTAMP => {
             let req = SearchOffsetRequest::from_ext(ext)?;
             let offset = config
