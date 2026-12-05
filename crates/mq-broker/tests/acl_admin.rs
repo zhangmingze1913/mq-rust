@@ -153,8 +153,12 @@ fn admin_commands_require_an_admin_account() {
     let allowed = call(&mut stream, signed(215, 2, "admin-key", "admin-secret"));
     assert_eq!(allowed.code, response_code::SUCCESS, "allowed: {allowed:?}");
 
-    // Other management commands are admin-gated too (34/220/315/328).
-    for (opaque, code) in [(10, 34), (11, 220), (12, 315), (13, 328)] {
+    // Heartbeat (34) must not be admin-gated: consumers/producers use it.
+    let beat = call(&mut stream, signed(34, 20, "user-key", "user-secret"));
+    assert_eq!(beat.code, response_code::SUCCESS, "heartbeat: {beat:?}");
+
+    // Other management commands are admin-gated too (26/220/315/328).
+    for (opaque, code) in [(10, 26), (11, 220), (12, 315), (13, 328)] {
         let denied = call(&mut stream, signed(code, opaque, "user-key", "user-secret"));
         assert_eq!(
             denied.code,
