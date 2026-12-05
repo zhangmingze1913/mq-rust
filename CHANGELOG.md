@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- lazy 端到端：`scripts/sdk-smoke-lazy.sh` 用官方 4.9.8 SDK 验证 lazy 启动后的生产/消费。
 - 1.0 预览发行说明：新增 `docs/37`（能力范围、快速开始、使用注意、已知缺口与验证矩阵）。
 - 管理码 222/223：broker 侧重置位点；223 代理给客户端（复用 `forward_to_consumer`）。
 - 管理码 309：`CONSUME_MESSAGE_DIRECTLY` 真代理（复用 `forward_to_consumer`，5s 超时）。
