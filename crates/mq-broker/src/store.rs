@@ -566,6 +566,11 @@ pub struct BrokerStore {
     /// Highest acked physical offset across replicas (reporting only).
     replica_acked: Arc<AtomicI64>,
     replica_ack_events: Arc<AtomicI64>,
+    /// Store root (abort marker / checkpoint live here).
+    root: PathBuf,
+    /// Set by `abort()`: every later write fails until `clear_abort()`.
+    aborted: AtomicBool,
+    abort_reason: RwLock<Option<String>>,
     /// Per-replica highest acked physical offset, used for quorum accounting.
     replica_ack_slots: Arc<Mutex<Vec<Arc<AtomicI64>>>>,
     replica_active: Arc<AtomicBool>,
@@ -622,6 +627,9 @@ impl BrokerStore {
             replica_acked: Arc::new(AtomicI64::new(0)),
             replica_ack_events: Arc::new(AtomicI64::new(0)),
             replica_ack_slots: Arc::new(Mutex::new(Vec::new())),
+            root: PathBuf::new(),
+            aborted: AtomicBool::new(false),
+            abort_reason: RwLock::new(None),
             replica_active: Arc::new(AtomicBool::new(false)),
             sync_replicate: AtomicBool::new(false),
             sync_flush: AtomicBool::new(false),
@@ -838,6 +846,9 @@ impl BrokerStore {
             replica_acked: Arc::new(AtomicI64::new(0)),
             replica_ack_events: Arc::new(AtomicI64::new(0)),
             replica_ack_slots: Arc::new(Mutex::new(Vec::new())),
+            root: root.to_path_buf(),
+            aborted: AtomicBool::new(false),
+            abort_reason: RwLock::new(None),
             replica_active: Arc::new(AtomicBool::new(false)),
             sync_replicate: AtomicBool::new(false),
             sync_flush: AtomicBool::new(false),
@@ -936,6 +947,7 @@ impl BrokerStore {
         }
         store.load_retention();
         store.load_admin_meta();
+        store.load_abort_marker();
         store.load_schedule_recalled();
         store.repair_cq()?;
         store.recover_delayed_from_schedule();
@@ -1299,6 +1311,73 @@ impl BrokerStore {
             }
         }
         freed
+    }
+
+    /// 4.9.8-style fail-stop: mark the store aborted so later writes fail and
+    /// leave an `abort.json` marker for the next startup.
+    pub fn abort(&self, reason: &str) {
+        *self.abort_reason.write().unwrap() = Some(reason.to_string());
+        self.aborted.store(true, Ordering::Relaxed);
+        let payload = serde_json::json!({
+            "reason": reason,
+            "at": mq_common::now_ms(),
+        });
+        if !self.root.as_os_str().is_empty() {
+            let _ = std::fs::write(self.root.join("abort.json"), payload.to_string());
+        }
+        tracing::error!(reason, "store aborted");
+    }
+
+    pub fn aborted(&self) -> bool {
+        self.aborted.load(Ordering::Relaxed)
+    }
+
+    pub fn abort_reason(&self) -> Option<String> {
+        self.abort_reason.read().unwrap().clone()
+    }
+
+    /// Remove the abort marker and allow writes again (operator recovery).
+    pub fn clear_abort(&self) {
+        self.aborted.store(false, Ordering::Relaxed);
+        *self.abort_reason.write().unwrap() = None;
+        let _ = std::fs::remove_file(self.root.join("abort.json"));
+    }
+
+    /// Persist a lightweight checkpoint (counts, not a full snapshot). It is
+    /// written on graceful shutdown and lets the next start report how much
+    /// replay is expected.
+    pub fn checkpoint(&self) -> Result<()> {
+        let payload = serde_json::json!({
+            "messages": self.append_count.load(Ordering::Relaxed),
+            "commitlog_bytes": self.commitlog_bytes(),
+            "topics": self.topic_names().len(),
+            "updated_at": mq_common::now_ms(),
+        });
+        if !self.root.as_os_str().is_empty() {
+            std::fs::write(self.root.join("checkpoint.json"), payload.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn load_abort_marker(&self) {
+        if self.root.as_os_str().is_empty() {
+            return;
+        }
+        let path = self.root.join("abort.json");
+        let Ok(text) = std::fs::read(&path) else {
+            return;
+        };
+        let reason = serde_json::from_slice::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|json| {
+                json.get("reason")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "previous abort".to_string());
+        tracing::error!(%reason, "store was aborted previously; writes are blocked");
+        *self.abort_reason.write().unwrap() = Some(reason);
+        self.aborted.store(true, Ordering::Relaxed);
     }
 
     pub fn commitlog_bytes(&self) -> u64 {
@@ -1668,6 +1747,16 @@ impl BrokerStore {
     }
 
     fn append_internal(&self, mut msg: StoredMessage, persist: bool) -> Result<StoredMessage> {
+        if self.aborted.load(Ordering::Relaxed) {
+            return Err(MqError::Store(format!(
+                "store is aborted: {}",
+                self.abort_reason
+                    .read()
+                    .unwrap()
+                    .clone()
+                    .unwrap_or_else(|| "unknown".to_string())
+            )));
+        }
         let shard = dedup_shard(&msg.topic, &msg.msg_id);
         let dedup_hit = {
             let dedup = self.dedup[shard].lock().unwrap();
