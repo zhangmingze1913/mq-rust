@@ -735,6 +735,21 @@ async fn handle_command(
                     .with_remark("invalid AccessKey/Signature"),
             ));
         }
+        // 4.9.8 admin-only broker-management commands.
+        const ADMIN_COMMANDS: [i32; 4] = [
+            17,  // UPDATE_AND_CREATE_TOPIC
+            215, // DELETE_TOPIC_IN_BROKER
+            200, // UPDATE_AND_CREATE_SUBSCRIPTIONGROUP
+            207, // DELETE_SUBSCRIPTIONGROUP
+        ];
+        if ADMIN_COMMANDS.contains(&cmd.code)
+            && !policy.is_admin(access_key.map(String::as_str).unwrap_or_default())
+        {
+            return Ok(Some(
+                RemotingCommand::response(response_code::NO_PERMISSION, opaque)
+                    .with_remark("admin permission required"),
+            ));
+        }
         let topic = ext
             .and_then(|fields| match cmd.code {
                 request_code::SEND_MESSAGE_V2 | request_code::SEND_BATCH_MESSAGE => {

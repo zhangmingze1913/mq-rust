@@ -1,0 +1,178 @@
+//! R656: admin-only broker commands require a 4.9.8 `admin: true` account.
+use bytes::BytesMut;
+use mq_protocol::{decode_frame, request_code, response_code, RemotingCommand};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct Broker {
+    child: Child,
+    dir: std::path::PathBuf,
+}
+
+impl Drop for Broker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn free_port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+    listener.local_addr().unwrap().port()
+}
+
+fn start(dir: &std::path::Path, acl: &std::path::Path) -> (Broker, u16) {
+    for _ in 0..5 {
+        let port = free_port();
+        let metrics = free_port();
+        let admin = free_port();
+        let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
+        let err = log.try_clone().unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mq-broker"));
+        command
+            .arg("--listen")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--advertise-addr")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--store-root")
+            .arg(dir)
+            .arg("--queues")
+            .arg("1")
+            .arg("--acl-file")
+            .arg(acl)
+            .arg("--metrics-listen")
+            .arg(format!("127.0.0.1:{metrics}"))
+            .arg("--admin-listen")
+            .arg(format!("127.0.0.1:{admin}"))
+            .arg("--audit-path")
+            .arg(dir.join("audit.log"))
+            .arg("--inbox-path")
+            .arg(dir.join("inbox.log"))
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(err));
+        let mut broker = Broker {
+            child: command.spawn().expect("spawn mq-broker"),
+            dir: dir.to_path_buf(),
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if broker.child.try_wait().ok().flatten().is_some() {
+                break;
+            }
+            if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                return (broker, port);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = broker.child.kill();
+        let _ = broker.child.wait();
+    }
+    panic!("could not start a broker");
+}
+
+fn call(stream: &mut TcpStream, cmd: RemotingCommand) -> RemotingCommand {
+    let opaque = cmd.opaque;
+    stream.write_all(&cmd.encode().unwrap()).unwrap();
+    let mut buf = BytesMut::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let n = stream.read(&mut chunk).expect("read response");
+        assert!(n > 0, "broker closed the connection");
+        buf.extend_from_slice(&chunk[..n]);
+        while let Some(frame) = decode_frame(&mut buf).unwrap() {
+            let response = RemotingCommand::decode(frame).unwrap();
+            if response.is_response() && response.opaque == opaque {
+                return response;
+            }
+        }
+    }
+}
+
+fn signed(code: i32, opaque: i32, access_key: &str, secret: &str) -> RemotingCommand {
+    let mut cmd = RemotingCommand::request(code, opaque);
+    cmd.put_ext("AccessKey", access_key);
+    cmd.put_ext("topic", "acl-admin-topic");
+    cmd.put_ext("queueId", "0");
+    let mut fields: Vec<(&String, &String)> = cmd.ext_fields.as_ref().unwrap().iter().collect();
+    fields.sort_by(|a, b| a.0.cmp(b.0));
+    let values: String = fields
+        .into_iter()
+        .map(|(_, value)| value.as_str())
+        .collect();
+    let signature = mq_broker::hmac::rocketmq_signature(secret, &values, &cmd.body);
+    cmd.put_ext("Signature", &signature);
+    cmd
+}
+
+#[test]
+fn admin_commands_require_an_admin_account() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-acl-admin-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let acl = dir.join("plain_acl.yml");
+    std::fs::write(
+        &acl,
+        "accounts:\n  - accessKey: user-key\n    secretKey: user-secret\n    defaultTopicPerm: ANY\n    defaultGroupPerm: ANY\n  - accessKey: admin-key\n    secretKey: admin-secret\n    admin: true\n",
+    )
+    .unwrap();
+
+    let (broker, port) = start(&dir, &acl);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    // Non-admin: create/delete topic-style commands are rejected.
+    let denied = call(&mut stream, signed(215, 1, "user-key", "user-secret"));
+    assert_eq!(
+        denied.code,
+        response_code::NO_PERMISSION,
+        "denied: {denied:?}"
+    );
+    assert!(
+        denied
+            .remark
+            .as_deref()
+            .unwrap_or_default()
+            .contains("admin permission required"),
+        "remark: {}",
+        denied.remark.as_deref().unwrap_or_default()
+    );
+
+    // Admin: the same command is accepted (topic does not exist, still SUCCESS).
+    let allowed = call(&mut stream, signed(215, 2, "admin-key", "admin-secret"));
+    assert_eq!(allowed.code, response_code::SUCCESS, "allowed: {allowed:?}");
+
+    // Admin-only gating does not block regular writes.
+    let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, 3);
+    send.put_ext("AccessKey", "user-key");
+    send.put_ext("producerGroup", "acl-producer");
+    send.put_ext("topic", "acl-admin-topic");
+    send.put_ext("queueId", "0");
+    send.put_ext("sysFlag", "0");
+    send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+    send.put_ext("flag", "0");
+    send.body = bytes::Bytes::from_static(b"payload");
+    let mut fields: Vec<(&String, &String)> = send.ext_fields.as_ref().unwrap().iter().collect();
+    fields.sort_by(|a, b| a.0.cmp(b.0));
+    let values: String = fields
+        .into_iter()
+        .map(|(_, value)| value.as_str())
+        .collect();
+    let signature = mq_broker::hmac::rocketmq_signature("user-secret", &values, &send.body);
+    send.put_ext("Signature", &signature);
+    assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

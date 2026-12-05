@@ -175,6 +175,14 @@ impl AclPolicy {
             .map(|account| account.secret_key.as_str())
     }
 
+    /// 4.9.8 `admin: true` accounts may run broker-management commands.
+    pub fn is_admin(&self, access_key: &str) -> bool {
+        self.accounts
+            .get(access_key)
+            .map(|account| account.admin)
+            .unwrap_or(false)
+    }
+
     /// `action` is "READ" or "WRITE". DENY wins over any allow.
     pub fn allows(&self, access_key: &str, topic: &str, action: &str, peer: &str) -> bool {
         let Some(account) = self.accounts.get(access_key) else {
