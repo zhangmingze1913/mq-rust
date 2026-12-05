@@ -73,6 +73,7 @@ run_retry() {
 }
 
 run_retry sdk_lazy bash scripts/sdk-smoke-lazy.sh
+run admin_smoke bash scripts/admin-smoke-4x.sh
 
 if [ "$MODE" = "full" ] || [ "$MODE" = "docker" ] || [ "$MODE" = "all" ]; then
     run migrate_100k bash scripts/bench-migrate.sh 100000
