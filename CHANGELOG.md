@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 终审刷新（R753）：docs/36/37 对齐 305 项，docs/35 管理码行补充 R745/R746/R749/R751。
 - Broker KV 持久化：PUT/DELETE 写入 broker-kv.json，重启恢复。
 - 28 的 commitLogDiskRatio 通过 statvfs 返回真实磁盘占用（Unix）。
 - 回归确认（R750）：`acceptance.sh quick` 全绿（304 项）。
