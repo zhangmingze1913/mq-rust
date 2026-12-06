@@ -3252,6 +3252,27 @@ async fn handle_command(
                 )),
             ))
         }
+        213 => {
+            // 4.9.8 ADJUST_CONSUMER_THREAD_POOL: broker proxies the request to
+            // the consumer client and returns its response.
+            let group = request_field(ext, &cmd.body, "consumerGroup");
+            let client_id = request_field(ext, &cmd.body, "clientId");
+            if group.is_empty() {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("consumerGroup is required"),
+                ));
+            }
+            forward_to_consumer(
+                config,
+                &group,
+                &client_id,
+                request_code::ADJUST_CONSUMER_THREAD_POOL,
+                opaque,
+                &cmd,
+            )
+            .await
+        }
         202 => {
             // 4.9.8 TopicStatsTable: per-topic put/get counters and sizes.
             let mut stats = serde_json::Map::new();
