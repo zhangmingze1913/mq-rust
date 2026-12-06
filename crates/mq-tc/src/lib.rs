@@ -805,19 +805,30 @@ mod tests {
         let b = b.unwrap();
         let c = c.unwrap();
 
-        let mut leader = None;
-        for tc in [&a, &b, &c] {
-            if tc.raft.is_leader() {
-                leader = Some(tc);
+        // Election can move between the is_leader() check and the write, so
+        // retry against whichever node is leader at that moment.
+        let mut wrote = false;
+        for _ in 0..40 {
+            let leader = [&a, &b, &c].into_iter().find(|tc| tc.raft.is_leader());
+            if let Some(leader) = leader {
+                if leader.prepare("tx-3node").await.is_ok()
+                    && leader.commit("tx-3node").await.is_ok()
+                {
+                    wrote = true;
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(wrote, "no stable leader accepted the write");
+        let mut committed = false;
+        for _ in 0..20 {
+            if a.status("tx-3node").await.as_deref() == Some("committed") {
+                committed = true;
                 break;
             }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-        let leader = leader.expect("no leader elected");
-        leader.prepare("tx-3node").await.unwrap();
-        leader.commit("tx-3node").await.unwrap();
-        assert_eq!(
-            leader.status("tx-3node").await.as_deref(),
-            Some("committed")
-        );
+        assert!(committed, "transaction was not committed on node a");
     }
 }

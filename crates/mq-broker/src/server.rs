@@ -3351,20 +3351,89 @@ async fn handle_command(
                     ));
                 }
             };
-            let mut push = RemotingCommand::request(326, opaque);
+            let push_opaque =
+                CLIENT_REQUEST_OPAQUE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            pending_client_requests()
+                .lock()
+                .unwrap()
+                .insert(push_opaque, tx);
+            let mut push = RemotingCommand::request(326, push_opaque);
             push.ext_fields = cmd.ext_fields.clone();
             push.body = cmd.body.clone();
             if !config.producers.send_to_client(&sender_id, push) {
+                pending_client_requests()
+                    .lock()
+                    .unwrap()
+                    .remove(&push_opaque);
                 return Ok(Some(
                     RemotingCommand::response(response_code::SYSTEM_ERROR, opaque).with_remark(
                         format!("push reply message fail, channel of <{sender_id}> not found"),
                     ),
                 ));
             }
-            Ok(Some(
-                RemotingCommand::response(response_code::SUCCESS, opaque)
-                    .with_remark("reply message pushed to client"),
-            ))
+            // 4.9.8 waits for the client's PUSH_REPLY_MESSAGE_TO_CLIENT response
+            // before answering the producer.
+            match tokio::time::timeout(std::time::Duration::from_secs(5), rx).await {
+                Ok(Ok(response)) => {
+                    if response.code == response_code::SUCCESS {
+                        // 4.9.8 storeReplyMessageEnable (default false): keep a
+                        // copy of the reply in its topic when enabled.
+                        if std::env::var("MQ_STORE_REPLY_MESSAGE").as_deref() == Ok("1") {
+                            let topic = request_field(ext, &cmd.body, "topic");
+                            if !topic.is_empty() {
+                                let now = mq_common::now_ms();
+                                let reply = mq_protocol::message::StoredMessage {
+                                    msg_id: mq_protocol::message::new_msg_id(),
+                                    topic,
+                                    queue_id: 0,
+                                    queue_offset: 0,
+                                    physical_offset: 0,
+                                    sys_flag: 0,
+                                    flag: request_field(ext, &cmd.body, "flag")
+                                        .parse()
+                                        .unwrap_or(0),
+                                    born_timestamp: now,
+                                    born_host: [127, 0, 0, 1],
+                                    born_port: 0,
+                                    store_timestamp: now,
+                                    store_host: [127, 0, 0, 1],
+                                    store_port: config.store_port,
+                                    reconsume_times: 0,
+                                    prepared_transaction_offset: -1,
+                                    body: cmd.body.clone(),
+                                    properties,
+                                };
+                                if let Err(err) = config.store.append(reply) {
+                                    tracing::warn!(error = %err, "store reply message failed");
+                                }
+                            }
+                        }
+                        Ok(Some(
+                            RemotingCommand::response(response_code::SUCCESS, opaque)
+                                .with_remark("reply message pushed to client"),
+                        ))
+                    } else {
+                        Ok(Some(
+                            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                                .with_remark(format!(
+                                    "push reply message to {sender_id} fail, response code={} remark={:?}",
+                                    response.code, response.remark
+                                )),
+                        ))
+                    }
+                }
+                _ => {
+                    pending_client_requests()
+                        .lock()
+                        .unwrap()
+                        .remove(&push_opaque);
+                    Ok(Some(
+                        RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                            .with_remark(format!("push reply message to {sender_id} timeout")),
+                    ))
+                }
+            }
         }
         213 => {
             // 4.9.8 ADJUST_CONSUMER_THREAD_POOL: broker proxies the request to

@@ -52,6 +52,7 @@ fn start(dir: &std::path::Path) -> (Broker, u16) {
             .arg(dir.join("audit.log"))
             .arg("--inbox-path")
             .arg(dir.join("inbox.log"))
+            .env("MQ_STORE_REPLY_MESSAGE", "1")
             .stdout(Stdio::from(log))
             .stderr(Stdio::from(err));
         let mut broker = Broker {
@@ -159,6 +160,43 @@ fn send_reply_pushes_to_the_requesting_producer() {
     let response = call(&mut requester, reply);
     responder.join().expect("producer responder");
     assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+
+    // storeReplyMessageEnable: the reply is appended to its topic.
+    let mut stats = RemotingCommand::request(202, 20);
+    stats.put_ext("topic", "reply-topic");
+    let response = call(&mut requester, stats);
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    let body: serde_json::Value = serde_json::from_slice(&response.body).expect("stats json");
+    let entry = body
+        .get("topicStatsTable")
+        .and_then(|table| table.get("reply-topic"))
+        .or_else(|| body.get("reply-topic"))
+        .unwrap_or(&serde_json::Value::Null);
+    let put_count = entry
+        .get("putMessageCount")
+        .or_else(|| entry.get("topicPutNums"))
+        .and_then(|value| value.as_u64())
+        .unwrap_or(0);
+    assert!(put_count >= 1, "reply not stored: {body}");
+
+    // A failing client response surfaces as SYSTEM_ERROR.
+    let mut service2 = producer.try_clone().expect("clone producer");
+    let responder2 = std::thread::spawn(move || {
+        let mut buf = BytesMut::new();
+        let request = read_command(&mut service2, &mut buf);
+        assert_eq!(request.code, 326);
+        let mut response = RemotingCommand::response(1, request.opaque);
+        response.put_ext("remark", "client rejected");
+        service2.write_all(&response.encode().unwrap()).unwrap();
+    });
+    let mut failing = RemotingCommand::request(324, 9);
+    failing.put_ext("producerGroup", "reply-producer");
+    failing.put_ext("topic", "reply-topic");
+    failing.put_ext("properties", "REPLY_TO_CLIENT\u{2}cid-324");
+    failing.body = bytes::Bytes::from_static(b"reply-body-2");
+    let response = call(&mut requester, failing);
+    responder2.join().expect("producer responder 2");
+    assert_eq!(response.code, response_code::SYSTEM_ERROR, "{response:?}");
 
     // Missing REPLY_TO_CLIENT is rejected.
     let mut missing = RemotingCommand::request(325, 3);
