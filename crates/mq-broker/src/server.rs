@@ -260,6 +260,34 @@ fn broker_kv() -> &'static std::sync::Mutex<HashMap<(String, String), String>> {
 
 static CLIENT_REQUEST_OPAQUE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
 
+/// Opt-in SEND tail logging: `MQ_SLOW_SEND_LOG_MS=<n>` logs a warning with the
+/// per-phase microseconds for requests slower than `n` milliseconds.
+fn log_slow_send(
+    total_us: u64,
+    topic: &str,
+    queue_id: i32,
+    parse_us: u64,
+    append_us: u64,
+    post_us: u64,
+) {
+    let threshold_ms = std::env::var("MQ_SLOW_SEND_LOG_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    if threshold_ms == 0 || total_us < threshold_ms * 1000 {
+        return;
+    }
+    tracing::warn!(
+        topic,
+        queue_id,
+        total_us,
+        parse_us,
+        append_us,
+        post_us,
+        "slow send"
+    );
+}
+
 fn pending_client_requests(
 ) -> &'static std::sync::Mutex<HashMap<i32, tokio::sync::oneshot::Sender<RemotingCommand>>> {
     PENDING_CLIENT_REQUESTS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
@@ -1311,9 +1339,8 @@ async fn handle_command(
                 body: cmd.body,
                 properties: req.properties,
             };
-            config
-                .metrics
-                .observe_send_phase("parse", send_started.elapsed().as_micros() as u64);
+            let parse_us = send_started.elapsed().as_micros() as u64;
+            config.metrics.observe_send_phase("parse", parse_us);
             let append_started = std::time::Instant::now();
             let saved = if is_transaction {
                 config.store.prepare_half(msg)?
@@ -1388,9 +1415,8 @@ async fn handle_command(
                     }
                 }
             };
-            config
-                .metrics
-                .observe_send_phase("append", append_started.elapsed().as_micros() as u64);
+            let append_us = append_started.elapsed().as_micros() as u64;
+            config.metrics.observe_send_phase("append", append_us);
             let post_started = std::time::Instant::now();
             let append_elapsed_ms = append_started.elapsed().as_millis() as u64;
             if is_transaction {
@@ -1507,12 +1533,18 @@ async fn handle_command(
                 },
             }
             .apply(&mut resp);
-            config
-                .metrics
-                .observe_send_phase("post", post_started.elapsed().as_micros() as u64);
-            config
-                .metrics
-                .observe_send_latency(send_started.elapsed().as_micros() as u64);
+            let post_us = post_started.elapsed().as_micros() as u64;
+            config.metrics.observe_send_phase("post", post_us);
+            let total_us = send_started.elapsed().as_micros() as u64;
+            log_slow_send(
+                total_us,
+                &saved.topic,
+                saved.queue_id,
+                parse_us,
+                append_us,
+                post_us,
+            );
+            config.metrics.observe_send_latency(total_us);
             Ok(Some(resp))
         }
         request_code::SEND_BATCH_MESSAGE => {

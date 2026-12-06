@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 慢请求分段归因（R861）：`MQ_SLOW_SEND_LOG_MS`；17/25k 全部 append 主导。
 - p999 重复测量（R860）：服务端 >10ms 计数与 p999 对应（22–44ms）。
 - full 轮换回归（R859）：333 项 + 100k 迁移一次通过。
 - 容器回归（R858）：docker 全绿（333 项 + 故障切换）。
