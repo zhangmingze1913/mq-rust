@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 回归确认（R795）：quick 一次通过（322 项，无重试）。
 - 管理码 316：CLEAN_UNUSED_TOPIC 删除空主题。
 - 管理码 212：RESET_CONSUMER_OFFSET_IN_BROKER 按时间重置。
 - 201 GET_ALL_SUBSCRIPTIONGROUP_CONFIG 覆盖测试（实现已存在）。
