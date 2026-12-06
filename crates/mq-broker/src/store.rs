@@ -1094,6 +1094,7 @@ impl BrokerStore {
             }
         }
         store.load_retention();
+        store.load_topic_perms();
         store.load_admin_meta();
         store.load_abort_marker();
         store.load_schedule_recalled();
@@ -4021,10 +4022,43 @@ impl BrokerStore {
 
     /// Override the permission bits for a topic.
     pub fn set_topic_perm(&self, topic: &str, perm: u8) {
-        self.topic_perms
-            .write()
-            .unwrap()
-            .insert(topic.to_string(), perm);
+        let snapshot = {
+            let mut perms = self.topic_perms.write().unwrap();
+            perms.insert(topic.to_string(), perm);
+            perms.clone()
+        };
+        self.persist_topic_perms(&snapshot);
+    }
+
+    fn topic_perms_path(&self) -> Option<std::path::PathBuf> {
+        if self.root.as_os_str().is_empty() {
+            None
+        } else {
+            Some(self.root.join("topic_perms.json"))
+        }
+    }
+
+    fn persist_topic_perms(&self, perms: &HashMap<String, u8>) {
+        let Some(path) = self.topic_perms_path() else {
+            return;
+        };
+        if let Ok(bytes) = serde_json::to_vec(perms) {
+            let _ = std::fs::write(path, bytes);
+        }
+    }
+
+    /// Restore per-topic permissions written by [`Self::set_topic_perm`].
+    fn load_topic_perms(&self) {
+        let Some(path) = self.topic_perms_path() else {
+            return;
+        };
+        let Ok(bytes) = std::fs::read(path) else {
+            return;
+        };
+        let Ok(perms) = serde_json::from_slice::<HashMap<String, u8>>(&bytes) else {
+            return;
+        };
+        self.topic_perms.write().unwrap().extend(perms);
     }
 
     pub fn create_topic(&self, topic: &str) {

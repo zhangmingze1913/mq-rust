@@ -8,14 +8,13 @@ use std::time::{Duration, Instant};
 
 struct Broker {
     child: Child,
-    dir: std::path::PathBuf,
 }
 
 impl Drop for Broker {
     fn drop(&mut self) {
+        // Keep the directory so a restart test can reuse the same store.
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -57,7 +56,6 @@ fn start(dir: &std::path::Path) -> (Broker, u16) {
             .stderr(Stdio::from(err));
         let mut broker = Broker {
             child: command.spawn().expect("spawn mq-broker"),
-            dir: dir.to_path_buf(),
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
@@ -169,6 +167,56 @@ fn read_only_topic_rejects_writes_until_write_perm_is_added() {
         Some(6)
     );
 
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn topic_permission_survives_restart() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-perm-persist-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    {
+        let (broker, port) = start(&dir);
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut create = RemotingCommand::request(17, 1);
+        create.put_ext("topic", "perm-topic");
+        create.put_ext("perm", "4");
+        assert_eq!(call(&mut stream, create).code, response_code::SUCCESS);
+        drop(stream);
+        drop(broker);
+    }
+
+    // Restart on the same store: the read-only bit must still be present.
+    let (broker, port) = start(&dir);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    assert_eq!(
+        call(&mut stream, send(2)).code,
+        response_code::NO_PERMISSION,
+        "permission should survive a restart"
+    );
+    let config = call(&mut stream, RemotingCommand::request(21, 3));
+    let body: serde_json::Value = serde_json::from_slice(&config.body).expect("topics json");
+    assert_eq!(
+        body["topicConfigTable"]["perm-topic"]["perm"].as_u64(),
+        Some(4)
+    );
+
+    drop(stream);
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }

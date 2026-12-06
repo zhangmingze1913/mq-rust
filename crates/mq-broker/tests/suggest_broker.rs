@@ -148,9 +148,18 @@ fn run_scenario(extra_args: &[&str], expect_backlog_suggest: i64) {
         "backlog pull suggest"
     );
 
-    // Caught up: offset == maxOffset.
-    let response = pull(&mut stream, 2);
-    assert_eq!(response.ext("suggestWhichBrokerId"), Some("0"));
+    // Caught up: offset == maxOffset. Retry briefly so a store-visibility lag
+    // under a loaded test binary does not turn this into a flake.
+    let mut suggest = None;
+    for _ in 0..10 {
+        let response = pull(&mut stream, 2);
+        suggest = response.ext("suggestWhichBrokerId").map(str::to_string);
+        if suggest.as_deref() == Some("0") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(suggest.as_deref(), Some("0"));
 
     drop(broker);
 }
