@@ -159,8 +159,10 @@ public final class Bench {
         for (int t = 0; t < threads; t++) {
             final int index = t;
             Thread worker = new Thread(() -> {
-                DefaultLitePullConsumer consumer =
-                        new DefaultLitePullConsumer("bench-consumer-" + index);
+                // All consumer threads join the same group so the broker
+                // splits the queues between them instead of every thread
+                // consuming the full topic.
+                DefaultLitePullConsumer consumer = new DefaultLitePullConsumer(group);
                 consumer.setNamesrvAddr(namesrv);
                 consumer.setConsumerGroup(group);
                 consumer.setAutoCommit(false);

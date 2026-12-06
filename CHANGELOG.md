@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 消费对照（R827）：同组多消费者，mq-rust 983 vs RocketMQ 975 TPS。
 - 长尾对照实验（R826）：禁索引/checkpoint/trace 均不消除，判定为环境+JVM 组合。
 - 服务端 SEND 时延直方图（R825）：确认长尾来自 broker；329 项测试。
 - p999 排查（R824）：尾延迟与吞吐无关、flush 非主因；下轮加服务端直方图。
