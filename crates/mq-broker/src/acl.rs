@@ -21,7 +21,7 @@ pub struct AclFile {
     pub global_white: Vec<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Clone, Deserialize, serde::Serialize)]
 pub struct AclAccount {
     #[serde(rename = "accessKey")]
     pub access_key: String,
@@ -42,7 +42,7 @@ pub struct AclAccount {
     pub default_group_perm: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Clone, Deserialize, serde::Serialize)]
 pub struct AclPermission {
     #[serde(default = "star")]
     pub topic: String,
@@ -176,6 +176,18 @@ impl AclPolicy {
     }
 
     /// 4.9.8 `admin: true` accounts may run broker-management commands.
+    /// All accounts, for persisting runtime updates.
+    pub fn runtime_snapshot(&self) -> Vec<AclAccount> {
+        self.accounts.values().cloned().collect()
+    }
+
+    /// Merge accounts loaded from the runtime sidecar over the file contents.
+    pub fn merge_accounts(&mut self, accounts: Vec<AclAccount>) {
+        for account in accounts {
+            self.accounts.insert(account.access_key.clone(), account);
+        }
+    }
+
     /// Add or replace an account at runtime (`UPDATE_AND_CREATE_ACL_CONFIG` 50).
     pub fn upsert_account(&mut self, access_key: &str, secret_key: &str, admin: bool) {
         let account = AclAccount {

@@ -193,6 +193,31 @@ pub fn load_broker_kv(root: &std::path::Path) {
     }
 }
 
+/// Load runtime ACL changes persisted by UPDATE_AND_CREATE_ACL_CONFIG.
+pub fn load_runtime_acl(root: &std::path::Path, policy: &std::sync::RwLock<crate::acl::AclPolicy>) {
+    let path = root.join("acl-runtime.json");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    match serde_json::from_str::<Vec<crate::acl::AclAccount>>(&text) {
+        Ok(accounts) => policy.write().unwrap().merge_accounts(accounts),
+        Err(err) => tracing::warn!(path = %path.display(), %err, "cannot parse runtime acl"),
+    }
+}
+
+fn save_runtime_acl(root: &std::path::Path, policy: &std::sync::RwLock<crate::acl::AclPolicy>) {
+    let accounts = policy.read().unwrap().runtime_snapshot();
+    let path = root.join("acl-runtime.json");
+    match serde_json::to_vec(&accounts) {
+        Ok(payload) => {
+            if let Err(err) = std::fs::write(&path, payload) {
+                tracing::warn!(path = %path.display(), %err, "cannot persist runtime acl");
+            }
+        }
+        Err(err) => tracing::warn!(%err, "cannot encode runtime acl"),
+    }
+}
+
 /// Snapshot of the runtime config overrides (for the admin `/config` route).
 pub fn broker_config_overrides_snapshot() -> std::collections::BTreeMap<String, String> {
     broker_config_overrides().lock().unwrap().clone()
@@ -2018,6 +2043,7 @@ async fn handle_command(
                         .write()
                         .unwrap()
                         .upsert_account(&access_key, &secret_key, admin);
+                    save_runtime_acl(config.store.root(), policy);
                     Ok(Some(
                         RemotingCommand::response(response_code::SUCCESS, opaque).with_remark(
                             "account applied at runtime; on-disk acl file is unchanged",
@@ -2041,6 +2067,7 @@ async fn handle_command(
             match &config.acl_policy {
                 Some(policy) => {
                     let removed = policy.write().unwrap().remove_account(&access_key);
+                    save_runtime_acl(config.store.root(), policy);
                     Ok(Some(
                         RemotingCommand::response(response_code::SUCCESS, opaque)
                             .with_remark(format!("account removed at runtime: {removed}")),

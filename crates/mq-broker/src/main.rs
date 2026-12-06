@@ -1061,6 +1061,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         consumers,
         delivery_notify: Arc::clone(&delivery_notify),
     };
+    // R758: merge ACL accounts added at runtime (50) over the acl file.
+    if let Some(policy) = &config.acl_policy {
+        mq_broker::server::load_runtime_acl(config.store.root(), policy);
+    }
     // R752: restore broker KV entries persisted by PUT_KV_CONFIG.
     mq_broker::server::load_broker_kv(config.store.root());
     tracing::info!(namesrv = %namesrv, "broker configured (static route in R1)");

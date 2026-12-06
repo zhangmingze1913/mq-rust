@@ -9,14 +9,13 @@ use std::time::{Duration, Instant};
 
 struct Broker {
     child: Child,
-    dir: std::path::PathBuf,
 }
 
 impl Drop for Broker {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
+        // Keep the store: the test restarts on it and cleans up at the end.
     }
 }
 
@@ -58,7 +57,6 @@ fn start(dir: &std::path::Path, acl: &std::path::Path) -> (Broker, u16) {
         .stderr(Stdio::from(err));
     let broker = Broker {
         child: command.spawn().expect("spawn mq-broker"),
-        dir: dir.to_path_buf(),
     };
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
@@ -161,21 +159,52 @@ fn acl_runtime_account_updates_take_effect() {
     let allowed = call(&mut stream, signed(52, 2, "temp-key", "temp-secret", &[]));
     assert_eq!(allowed.code, response_code::SUCCESS, "{allowed:?}");
 
+    // R758: the runtime account survives a restart through acl-runtime.json.
+    drop(stream);
+    drop(broker);
+    let (broker, port) = start(&dir, &acl);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect after restart");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let restored = call(&mut stream, signed(52, 5, "temp-key", "temp-secret", &[]));
+    assert_eq!(
+        restored.code,
+        response_code::SUCCESS,
+        "runtime account was not restored: {restored:?}"
+    );
+
     // Remove it through 51 and the same call is now rejected.
     let deleted = call(
         &mut stream,
         signed(
             51,
-            3,
+            6,
             "admin-key",
             "admin-secret",
             &[("accessKey", "temp-key")],
         ),
     );
     assert_eq!(deleted.code, response_code::SUCCESS, "{deleted:?}");
-    let denied = call(&mut stream, signed(52, 4, "temp-key", "temp-secret", &[]));
+    let denied = call(&mut stream, signed(52, 7, "temp-key", "temp-secret", &[]));
     assert_eq!(denied.code, response_code::NO_PERMISSION, "{denied:?}");
 
+    // The deletion is persisted too: another restart keeps temp-key out.
+    drop(stream);
+    drop(broker);
+    let (broker, port) = start(&dir, &acl);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect after delete");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let still_denied = call(&mut stream, signed(52, 8, "temp-key", "temp-secret", &[]));
+    assert_eq!(
+        still_denied.code,
+        response_code::NO_PERMISSION,
+        "deleted account came back: {still_denied:?}"
+    );
+
+    drop(stream);
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
