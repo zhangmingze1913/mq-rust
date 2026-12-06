@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 目标收束（R817）：R1–R816 的评估/计划/实现/测试/文档/提交闭环证据汇总。
 - 最终门禁复跑（R816）：328 项全绿；docs 无陈旧数字。
 - 最终核验（R815）：328 项 + 三模式 + 远程一致性，写入 docs/36 第 6 节。
 - 收尾回归（R814）：quick 一次通过（328 项，无重试）。
