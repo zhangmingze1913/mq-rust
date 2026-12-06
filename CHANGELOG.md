@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 回复消息结论（R779）：324/325/326 不实现（producer 定向推送缺失），docs/36 记录缺口。
 - gRPC 矩阵复核（R778）：17+16 RPC 函数存在性核对，docs/34 标注行号可能漂移。
 - 容器回归（R777）：docker 全绿（315 项 + 3 节点故障切换）。
 - full 回归（R776）：一次通过（315 项 + 100k 迁移基准）。
