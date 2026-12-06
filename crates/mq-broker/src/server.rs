@@ -2672,6 +2672,27 @@ async fn handle_command(
                     .with_remark(format!("released {freed} bytes")),
             ))
         }
+        request_code::RESUME_CHECK_HALF_MESSAGE => {
+            let msg_id = request_field(ext, &cmd.body, "msgId");
+            if msg_id.is_empty() {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("msgId is required"),
+                ));
+            }
+            if config.store.resume_half(&msg_id) {
+                Ok(Some(
+                    RemotingCommand::response(response_code::SUCCESS, opaque)
+                        .with_remark(format!("half message {msg_id} scheduled for re-check")),
+                ))
+            } else {
+                Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque).with_remark(
+                        format!("half message {msg_id} not found or already settled"),
+                    ),
+                ))
+            }
+        }
         request_code::TRIGGER_DELETE_FILES => {
             // 4.9.8 TRIGGER_DELETE_FILES: run the retention/cleanup pass now.
             let freed = config.store.trim_commitlogs();

@@ -370,6 +370,7 @@ pub mod request_code {
     pub const WHO_CONSUME_THE_MESSAGE: i32 = 214;
     pub const GET_KVLIST_BY_NAMESPACE: i32 = 219;
     pub const QUERY_DATA_VERSION: i32 = 322;
+    pub const RESUME_CHECK_HALF_MESSAGE: i32 = 323;
     pub const PUT_KV_CONFIG: i32 = 100;
     pub const GET_KV_CONFIG: i32 = 101;
     pub const DELETE_KV_CONFIG: i32 = 102;

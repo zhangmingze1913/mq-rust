@@ -3206,6 +3206,21 @@ impl BrokerStore {
         self.op_done.read().unwrap().contains(msg_id)
     }
 
+    /// `RESUME_CHECK_HALF_MESSAGE(323)`: reset a half message's check counter so
+    /// the transaction checker picks it up again immediately.
+    pub fn resume_half(&self, msg_id: &str) -> bool {
+        let mut half = self.half.write().unwrap();
+        match half.get_mut(msg_id) {
+            Some(entry) => {
+                entry.check_count = 0;
+                entry.last_check_ms = 0;
+                entry.created_at_ms = mq_common::now_ms();
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn mark_checked(&self, tx_id: &str) {
         if let Some(entry) = self.half.write().unwrap().get_mut(tx_id) {
             entry.check_count = entry.check_count.saturating_add(1);
