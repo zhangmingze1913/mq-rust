@@ -9,14 +9,15 @@ use std::time::{Duration, Instant};
 
 struct Broker {
     child: Child,
-    dir: std::path::PathBuf,
 }
 
 impl Drop for Broker {
     fn drop(&mut self) {
+        // Do not delete the directory here: a failed start attempt can be
+        // retried with the same store, and deleting it removes test fixtures
+        // such as acl files. Tests remove the directory explicitly.
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -29,44 +30,52 @@ fn free_port() -> u16 {
 }
 
 fn start(dir: &std::path::Path) -> (Broker, u16) {
-    let port = free_port();
-    let admin = free_port();
-    let metrics = free_port();
-    let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
-    let err = log.try_clone().unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_mq-broker"));
-    command
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .arg("--advertise-addr")
-        .arg(format!("127.0.0.1:{port}"))
-        .arg("--store-root")
-        .arg(dir)
-        .arg("--queues")
-        .arg("1")
-        .arg("--admin-listen")
-        .arg(format!("127.0.0.1:{admin}"))
-        .arg("--metrics-listen")
-        .arg(format!("127.0.0.1:{metrics}"))
-        .arg("--audit-path")
-        .arg(dir.join("audit.log"))
-        .arg("--inbox-path")
-        .arg(dir.join("inbox.log"))
-        .stdout(Stdio::from(log))
-        .stderr(Stdio::from(err));
-    let mut broker = Broker {
-        child: command.spawn().expect("spawn mq-broker"),
-        dir: dir.to_path_buf(),
-    };
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if broker.child.try_wait().ok().flatten().is_some() {
-            break;
+    for _ in 0..5 {
+        let port = free_port();
+        let admin = free_port();
+        let metrics = free_port();
+        std::fs::create_dir_all(dir).expect("recreate store dir");
+        let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
+        let err = log.try_clone().unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mq-broker"));
+        command
+            .arg("--listen")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--advertise-addr")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--store-root")
+            .arg(dir)
+            .arg("--queues")
+            .arg("1")
+            .arg("--admin-listen")
+            .arg(format!("127.0.0.1:{admin}"))
+            .arg("--metrics-listen")
+            .arg(format!("127.0.0.1:{metrics}"))
+            .arg("--audit-path")
+            .arg(dir.join("audit.log"))
+            .arg("--inbox-path")
+            .arg(dir.join("inbox.log"))
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(err));
+        let mut broker = Broker {
+            child: command.spawn().expect("spawn mq-broker"),
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if broker.child.try_wait().ok().flatten().is_some() {
+                break;
+            }
+            if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                std::thread::sleep(Duration::from_millis(50));
+                if broker.child.try_wait().ok().flatten().is_none() {
+                    return (broker, port);
+                }
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
-        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            return (broker, port);
-        }
-        std::thread::sleep(Duration::from_millis(50));
+        let _ = broker.child.kill();
+        let _ = broker.child.wait();
     }
     panic!("could not start a broker");
 }

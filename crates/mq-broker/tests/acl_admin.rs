@@ -8,14 +8,17 @@ use std::time::{Duration, Instant};
 
 struct Broker {
     child: Child,
-    dir: std::path::PathBuf,
 }
 
 impl Drop for Broker {
     fn drop(&mut self) {
+        // Important: do NOT delete the directory here. The start() helper can
+        // drop a failed attempt and retry with the same dir; deleting it would
+        // remove the plain_acl.yml that the next attempt needs (observed as
+        // "No such file or directory" when starting the broker). Tests remove
+        // the directory explicitly when they are done.
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -71,7 +74,6 @@ fn start(dir: &std::path::Path, acl: &std::path::Path) -> (Broker, u16) {
             .stderr(Stdio::from(err));
         let mut broker = Broker {
             child: command.spawn().expect("spawn mq-broker"),
-            dir: dir.to_path_buf(),
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {

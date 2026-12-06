@@ -1892,10 +1892,14 @@ async fn handle_command(
             let queue_id = request_field(ext, &cmd.body, "queueId")
                 .parse::<i32>()
                 .unwrap_or(-1);
-            let offset = request_field(ext, &cmd.body, "resetOffset")
+            let explicit_offset = request_field(ext, &cmd.body, "resetOffset")
                 .parse::<i64>()
                 .or_else(|_| request_field(ext, &cmd.body, "commitOffset").parse::<i64>())
-                .unwrap_or(0);
+                .ok();
+            let timestamp = request_field(ext, &cmd.body, "timestamp")
+                .parse::<i64>()
+                .ok()
+                .filter(|value| *value >= 0);
             if group.is_empty() || topic.is_empty() {
                 return Ok(Some(
                     RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
@@ -1907,12 +1911,30 @@ async fn handle_command(
             } else {
                 (0..config.store.queue_nums()).collect()
             };
+            // 4.9.8 resetOffsetByTime: when no explicit offset is given, resolve
+            // the timestamp to the first offset at/after it per queue.
+            let mut last = 0i64;
             for queue in queues {
+                let offset = match explicit_offset {
+                    Some(offset) => offset,
+                    None => match timestamp {
+                        Some(ts) => config.store.offset_by_timestamp(&topic, queue, ts),
+                        None => 0,
+                    },
+                };
+                last = offset;
                 config.store.update_offset(&group, &topic, queue, offset);
             }
             Ok(Some(
-                RemotingCommand::response(response_code::SUCCESS, opaque)
-                    .with_remark(format!("reset {group}/{topic} to {offset}")),
+                RemotingCommand::response(response_code::SUCCESS, opaque).with_remark(
+                    if explicit_offset.is_some() {
+                        format!("reset {group}/{topic} to {last}")
+                    } else if timestamp.is_some() {
+                        format!("reset {group}/{topic} to timestamp {last}")
+                    } else {
+                        format!("reset {group}/{topic} to 0")
+                    },
+                ),
             ))
         }
         request_code::INVOKE_BROKER_TO_RESET_OFFSET => {

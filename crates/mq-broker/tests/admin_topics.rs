@@ -24,6 +24,21 @@ fn free_port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 
+/// Confirm the broker on `port` answers a Remoting request before handing it
+/// to the test (any response counts; ACL/validation may reject the payload).
+fn probe(port: u16) -> bool {
+    let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let request = RemotingCommand::request(request_code::CHECK_CLIENT_CONFIG, 0);
+    if stream.write_all(&request.encode().unwrap()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 1024];
+    matches!(stream.read(&mut buf), Ok(n) if n > 0)
+}
+
 fn start(dir: &std::path::Path, queues: i32) -> (Broker, u16) {
     for _ in 0..5 {
         let port = free_port();
@@ -67,7 +82,7 @@ fn start(dir: &std::path::Path, queues: i32) -> (Broker, u16) {
                 // Guard against a port that another test grabbed between the
                 // probe and the bind: the child exits and the socket resets.
                 std::thread::sleep(Duration::from_millis(50));
-                if broker.child.try_wait().ok().flatten().is_none() {
+                if broker.child.try_wait().ok().flatten().is_none() && probe(port) {
                     return (broker, port);
                 }
                 break;
@@ -1710,6 +1725,58 @@ fn trigger_delete_files_runs_cleanup() {
     pull.put_ext("expressionType", "TAG");
     let response = call(&mut stream, pull);
     assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reset_offset_by_timestamp() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-reset-ts-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, seq);
+        send.put_ext("producerGroup", "ts-producer");
+        send.put_ext("topic", "ts-reset-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from_static(b"ts-body");
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
+
+    // i64::MAX resolves past the end: the queue offset becomes the max offset.
+    let mut reset = RemotingCommand::request(220, 10);
+    reset.put_ext("consumerGroup", "ts-group");
+    reset.put_ext("topic", "ts-reset-topic");
+    reset.put_ext("queueId", "0");
+    reset.put_ext("timestamp", i64::MAX.to_string());
+    let response = call(&mut stream, reset);
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    assert!(response
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("timestamp"));
+
+    let offsets = call(&mut stream, RemotingCommand::request(43, 11));
+    let body: serde_json::Value = serde_json::from_slice(&offsets.body).expect("offsets");
+    assert_eq!(body["ts-group"]["ts-reset-topic@0"].as_i64(), Some(2));
 
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
