@@ -1867,3 +1867,53 @@ fn get_all_subscription_groups_lists_created_group() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn reset_consumer_offset_in_broker_by_time() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-reset212-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, seq);
+        send.put_ext("producerGroup", "r212-producer");
+        send.put_ext("topic", "r212-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from_static(b"r212-body");
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
+
+    let mut reset = RemotingCommand::request(212, 10);
+    reset.put_ext("groupName", "r212-group");
+    reset.put_ext("topic", "r212-topic");
+    reset.put_ext("timestamp", i64::MAX.to_string());
+    let response = call(&mut stream, reset);
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    assert!(response
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("timestamp"));
+
+    let offsets = call(&mut stream, RemotingCommand::request(43, 11));
+    let body: serde_json::Value = serde_json::from_slice(&offsets.body).expect("offsets");
+    assert_eq!(body["r212-group"]["r212-topic@0"].as_i64(), Some(2));
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

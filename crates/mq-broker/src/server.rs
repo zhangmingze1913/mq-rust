@@ -3188,6 +3188,46 @@ async fn handle_command(
                     .with_body(serde_json::to_vec(&body).unwrap_or_default()),
             ))
         }
+        212 => {
+            // 4.9.8 RESET_CONSUMER_OFFSET_IN_BROKER: reset by timestamp for the
+            // given topic/group (all queues), without involving the client.
+            let group = ext
+                .and_then(|m| m.get("groupName"))
+                .or_else(|| ext.and_then(|m| m.get("consumerGroup")))
+                .map(String::as_str)
+                .unwrap_or("")
+                .to_string();
+            let topic = ext
+                .and_then(|m| m.get("topic"))
+                .map(String::as_str)
+                .unwrap_or("")
+                .to_string();
+            let timestamp = ext
+                .and_then(|m| m.get("timestamp"))
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(0);
+            if group.is_empty() || topic.is_empty() {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("groupName and topic are required"),
+                ));
+            }
+            let mut last = 0i64;
+            for queue in 0..config.store.queue_nums() {
+                let offset = if timestamp > 0 {
+                    config.store.offset_by_timestamp(&topic, queue, timestamp)
+                } else {
+                    0
+                };
+                last = offset;
+                config.store.update_offset(&group, &topic, queue, offset);
+            }
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque).with_remark(format!(
+                    "reset {group}/{topic} to timestamp {timestamp} (queue0 offset {last})"
+                )),
+            ))
+        }
         202 => {
             // 4.9.8 TopicStatsTable: per-topic put/get counters and sizes.
             let mut stats = serde_json::Map::new();
