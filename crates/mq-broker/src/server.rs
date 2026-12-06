@@ -929,7 +929,7 @@ fn topic_config_table(
                 "topicName": topic,
                 "readQueueNums": queues,
                 "writeQueueNums": queues,
-                "perm": 6,
+                "perm": config.store.topic_perm(&topic),
                 "topicSysFlag": 0,
                 "topicFilterType": "SINGLE_TAG",
                 "order": false,
@@ -1200,6 +1200,30 @@ async fn handle_command(
             return Ok(Some(
                 RemotingCommand::response(response_code::NO_PERMISSION, opaque)
                     .with_remark("access key is missing or not allowed"),
+            ));
+        }
+    }
+
+    // Per-topic write permission (independent of ACL configuration).
+    if matches!(
+        cmd.code,
+        request_code::SEND_MESSAGE
+            | request_code::SEND_MESSAGE_V2
+            | request_code::SEND_BATCH_MESSAGE
+    ) {
+        let perm_topic = ext
+            .and_then(|fields| match cmd.code {
+                request_code::SEND_MESSAGE_V2 | request_code::SEND_BATCH_MESSAGE => {
+                    fields.get("b").or_else(|| fields.get("topic"))
+                }
+                _ => fields.get("topic"),
+            })
+            .map(String::as_str)
+            .unwrap_or("");
+        if !perm_topic.is_empty() && config.store.topic_perm(perm_topic) & 2 == 0 {
+            return Ok(Some(
+                RemotingCommand::response(response_code::NO_PERMISSION, opaque)
+                    .with_remark(format!("topic {perm_topic} is read-only")),
             ));
         }
     }
@@ -3126,8 +3150,19 @@ async fn handle_command(
                 .and_then(|m| m.get("topic"))
                 .map(String::as_str)
                 .unwrap_or_default();
+            let perm = ext
+                .and_then(|m| m.get("perm"))
+                .and_then(|value| value.parse::<u8>().ok())
+                .or_else(|| {
+                    serde_json::from_slice::<serde_json::Value>(&cmd.body)
+                        .ok()
+                        .and_then(|v| v.get("perm").and_then(|p| p.as_u64()))
+                        .map(|p| p as u8)
+                })
+                .unwrap_or(6);
             if !topic.is_empty() {
                 config.store.create_topic(topic);
+                config.store.set_topic_perm(topic, perm);
             }
             Ok(Some(RemotingCommand::response(
                 response_code::SUCCESS,
@@ -3251,6 +3286,24 @@ async fn handle_command(
                     "reset {group}/{topic} to timestamp {timestamp} (queue0 offset {last})"
                 )),
             ))
+        }
+        327 => {
+            // 4.9.8 ADD_WRITE_PERM_OF_BROKER: add WRITE to an existing topic.
+            let topic = ext
+                .and_then(|m| m.get("topic"))
+                .map(String::as_str)
+                .unwrap_or_default();
+            let mut added = 0;
+            if !topic.is_empty() {
+                let perm = config.store.topic_perm(topic);
+                if perm & 2 == 0 {
+                    config.store.set_topic_perm(topic, perm | 2);
+                    added = 1;
+                }
+            }
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.put_ext("addTopicCount", added.to_string());
+            Ok(Some(resp))
         }
         213 => {
             // 4.9.8 ADJUST_CONSUMER_THREAD_POOL: broker proxies the request to

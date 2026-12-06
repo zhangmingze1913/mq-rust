@@ -544,6 +544,8 @@ type TimeIndex = HashMap<(String, i32), Vec<(i64, i64, i64)>>;
 
 pub struct BrokerStore {
     topics: RwLock<HashMap<String, Arc<RwLock<TopicState>>>>,
+    /// Per-topic permission bits (R799): 4 = read, 6 = read+write.
+    topic_perms: RwLock<HashMap<String, u8>>,
     offsets: RwLock<HashMap<OffsetKey, i64>>,
     offset_log: Option<Mutex<CommitLog>>,
     queue_nums: i32,
@@ -614,6 +616,7 @@ impl BrokerStore {
     pub fn new(queue_nums: i32) -> Self {
         Self {
             topics: RwLock::new(HashMap::new()),
+            topic_perms: RwLock::new(HashMap::new()),
             offsets: RwLock::new(HashMap::new()),
             offset_log: None,
             queue_nums: queue_nums.max(1),
@@ -909,6 +912,7 @@ impl BrokerStore {
         let (index_slots, index_entries) = index_capacity();
         let mut store = Self {
             topics: RwLock::new(HashMap::new()),
+            topic_perms: RwLock::new(HashMap::new()),
             offsets: RwLock::new(HashMap::new()),
             offset_log: Some(Mutex::new(offset_log)),
             queue_nums: queue_nums.max(1),
@@ -4010,6 +4014,19 @@ impl BrokerStore {
         }
     }
 
+    /// Permission bits for a topic (defaults to read+write).
+    pub fn topic_perm(&self, topic: &str) -> u8 {
+        *self.topic_perms.read().unwrap().get(topic).unwrap_or(&6)
+    }
+
+    /// Override the permission bits for a topic.
+    pub fn set_topic_perm(&self, topic: &str, perm: u8) {
+        self.topic_perms
+            .write()
+            .unwrap()
+            .insert(topic.to_string(), perm);
+    }
+
     pub fn create_topic(&self, topic: &str) {
         let mut topics = self.topics.write().unwrap();
         if topics.contains_key(topic) {
@@ -4034,6 +4051,7 @@ impl BrokerStore {
     }
 
     pub fn delete_topic(&self, topic: &str) {
+        self.topic_perms.write().unwrap().remove(topic);
         self.topics.write().unwrap().remove(topic);
         self.msg_index.write().retain(|_, (t, _, _)| t != topic);
         for dedup in &self.dedup {
