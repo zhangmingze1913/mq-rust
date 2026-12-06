@@ -1,0 +1,82 @@
+#!/bin/bash
+# Performance benchmark for mq-rust with the official rocketmq-client 4.9.8.
+#
+#   scripts/bench-mqrust.sh [namesrv-port] [send|consume|all] [size] [count] [threads] [--async]
+#
+# Starts a namesrv + single broker (queues 4) in a temp dir, runs tools/mq-bench
+# and prints the JSON lines. Logs: /tmp/bench-mqrust-*.log
+set -uo pipefail
+export PATH="$HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+PORT=${1:-21876}
+MODE=${2:-all}
+SIZE=${3:-1024}
+COUNT=${4:-20000}
+THREADS=${5:-4}
+ASYNC_FLAG=""
+for arg in "$@"; do
+    [ "$arg" = "--async" ] && ASYNC_FLAG="--async"
+done
+case "$THREADS" in
+    ''|*[!0-9]*) THREADS=4 ;;
+esac
+BROKER_PORT=$((PORT + 10))
+DIR=$(mktemp -d)
+NAMESRV_LOG=/tmp/bench-mqrust-namesrv.log
+BROKER_LOG=/tmp/bench-mqrust-broker.log
+
+cleanup() {
+    kill "${BROKER_PID:-0}" "${NAMESRV_PID:-0}" 2>/dev/null || true
+    wait "${BROKER_PID:-0}" "${NAMESRV_PID:-0}" 2>/dev/null || true
+    rm -rf "$DIR"
+}
+trap cleanup EXIT
+
+cargo build -q -p mq-namesrv -p mq-broker || exit 1
+
+"$ROOT/target/debug/mq-namesrv" --listen "127.0.0.1:${PORT}" >"$NAMESRV_LOG" 2>&1 &
+NAMESRV_PID=$!
+"$ROOT/target/debug/mq-broker" \
+    --listen "127.0.0.1:${BROKER_PORT}" \
+    --namesrv "127.0.0.1:${PORT}" \
+    --advertise-addr "127.0.0.1:${BROKER_PORT}" \
+    --store-root "$DIR" \
+    --queues 4 \
+    --metrics-listen "127.0.0.1:$((BROKER_PORT + 1))" \
+    --admin-listen "127.0.0.1:$((BROKER_PORT + 2))" \
+    --audit-path "$DIR/audit.log" \
+    --inbox-path "$DIR/inbox.log" >"$BROKER_LOG" 2>&1 &
+BROKER_PID=$!
+
+for port in "$PORT" "$BROKER_PORT"; do
+    ready=0
+    for _ in $(seq 1 100); do
+        if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
+            ready=1
+            break
+        fi
+        sleep 0.1
+    done
+    if [ "$ready" != "1" ]; then
+        echo "port $port did not become ready" >&2
+        tail -5 "$NAMESRV_LOG" "$BROKER_LOG" >&2 || true
+        exit 1
+    fi
+done
+
+cd "$ROOT/tools/mq-bench" || exit 1
+mvn -q -DskipTests package dependency:build-classpath -Dmdep.outputFile=target/cp.txt || exit 1
+CP="target/classes:$(cat target/cp.txt)"
+NS="127.0.0.1:${PORT}"
+
+if [ "$MODE" = "send" ] || [ "$MODE" = "all" ]; then
+    java -cp "$CP" dev.mqrust.Bench send \
+        --namesrv "$NS" --topic BenchTest --size "$SIZE" --count "$COUNT" \
+        --threads "$THREADS" $ASYNC_FLAG
+fi
+if [ "$MODE" = "consume" ] || [ "$MODE" = "all" ]; then
+    java -cp "$CP" dev.mqrust.Bench consume \
+        --namesrv "$NS" --topic BenchTest --group "bench-consumer-$$" \
+        --threads "$THREADS" --duration 20
+fi
