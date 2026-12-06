@@ -1565,3 +1565,58 @@ fn pull_commit_offset_updates_consumer_offset() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn query_consume_time_span_reports_queue_times() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-timespan-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, seq);
+        send.put_ext("producerGroup", "span-producer");
+        send.put_ext("topic", "span-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from_static(b"span-body");
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
+
+    let mut commit = RemotingCommand::request(request_code::UPDATE_CONSUMER_OFFSET, 10);
+    commit.put_ext("consumerGroup", "span-group");
+    commit.put_ext("topic", "span-topic");
+    commit.put_ext("queueId", "0");
+    commit.put_ext("commitOffset", "1");
+    assert_eq!(call(&mut stream, commit).code, response_code::SUCCESS);
+
+    let mut span = RemotingCommand::request(303, 11);
+    span.put_ext("topic", "span-topic");
+    span.put_ext("group", "span-group");
+    let response = call(&mut stream, span);
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    let body: serde_json::Value = serde_json::from_slice(&response.body).expect("span json");
+    let spans = body["consumeTimeSpanSet"].as_array().expect("spans");
+    assert!(!spans.is_empty());
+    let first = &spans[0];
+    assert_eq!(first["messageQueue"]["queueId"].as_i64(), Some(0));
+    assert!(first["maxTimeStamp"].as_i64().unwrap_or(0) > 0);
+    assert!(first["consumeTimeStamp"].as_i64().unwrap_or(0) > 0);
+    assert!(first["delayTime"].as_i64().unwrap_or(-1) >= 0);
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
