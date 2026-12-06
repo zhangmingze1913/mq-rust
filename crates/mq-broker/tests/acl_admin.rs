@@ -231,14 +231,15 @@ fn acl_info_lists_accounts() {
     assert!(keys.contains(&"admin-key"), "keys: {keys:?}");
     assert!(keys.contains(&"user-key"), "keys: {keys:?}");
 
-    // 50/51/53 are accepted with an explanation (file-driven ACL).
+    // 50 without accessKey/secretKey is rejected; the real runtime update path
+    // is covered by acl_runtime_updates.rs.
     let update = call(&mut stream, signed(50, 2, "admin-key", "admin-secret"));
-    assert_eq!(update.code, response_code::SUCCESS, "{update:?}");
+    assert_eq!(update.code, response_code::SYSTEM_ERROR, "{update:?}");
     assert!(update
         .remark
         .as_deref()
         .unwrap_or_default()
-        .contains("acl file"));
+        .contains("required"));
 
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);

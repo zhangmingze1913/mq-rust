@@ -176,6 +176,22 @@ impl AclPolicy {
     }
 
     /// 4.9.8 `admin: true` accounts may run broker-management commands.
+    /// Add or replace an account at runtime (`UPDATE_AND_CREATE_ACL_CONFIG` 50).
+    pub fn upsert_account(&mut self, access_key: &str, secret_key: &str, admin: bool) {
+        let account = AclAccount {
+            access_key: access_key.to_string(),
+            secret_key: secret_key.to_string(),
+            admin,
+            ..AclAccount::default()
+        };
+        self.accounts.insert(access_key.to_string(), account);
+    }
+
+    /// Remove an account at runtime (`DELETE_ACL_CONFIG` 51).
+    pub fn remove_account(&mut self, access_key: &str) -> bool {
+        self.accounts.remove(access_key).is_some()
+    }
+
     /// Read-only description for `GET_BROKER_CLUSTER_ACL_INFO(52)`.
     pub fn describe(&self) -> serde_json::Value {
         let accounts: Vec<serde_json::Value> = self

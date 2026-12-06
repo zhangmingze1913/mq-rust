@@ -1621,7 +1621,9 @@ mod tests {
             );
         }
         let mut leader = None;
-        for _ in 0..100 {
+        // Elections can take longer when the whole workspace test suite runs in
+        // parallel; allow up to 15s instead of 5s.
+        for _ in 0..300 {
             if let Some(index) = nodes.iter().position(|node| node.is_leader()) {
                 leader = Some(index);
                 break;

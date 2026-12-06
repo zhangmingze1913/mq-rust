@@ -2002,11 +2002,56 @@ async fn handle_command(
                     .with_body(bytes::Bytes::from(body.to_string())),
             ))
         }
-        request_code::UPDATE_AND_CREATE_ACL_CONFIG | request_code::DELETE_ACL_CONFIG => Ok(Some(
-            RemotingCommand::response(response_code::SUCCESS, opaque).with_remark(
-                "ACL changes are applied from the configured acl file, not at runtime",
-            ),
-        )),
+        request_code::UPDATE_AND_CREATE_ACL_CONFIG => {
+            let access_key = request_field(ext, &cmd.body, "accessKey");
+            let secret_key = request_field(ext, &cmd.body, "secretKey");
+            let admin = request_field(ext, &cmd.body, "admin") == "true";
+            if access_key.is_empty() || secret_key.is_empty() {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("accessKey and secretKey are required"),
+                ));
+            }
+            match &config.acl_policy {
+                Some(policy) => {
+                    policy
+                        .write()
+                        .unwrap()
+                        .upsert_account(&access_key, &secret_key, admin);
+                    Ok(Some(
+                        RemotingCommand::response(response_code::SUCCESS, opaque).with_remark(
+                            "account applied at runtime; on-disk acl file is unchanged",
+                        ),
+                    ))
+                }
+                None => Ok(Some(
+                    RemotingCommand::response(response_code::SUCCESS, opaque)
+                        .with_remark("no acl policy configured; account not applied"),
+                )),
+            }
+        }
+        request_code::DELETE_ACL_CONFIG => {
+            let access_key = request_field(ext, &cmd.body, "accessKey");
+            if access_key.is_empty() {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("accessKey is required"),
+                ));
+            }
+            match &config.acl_policy {
+                Some(policy) => {
+                    let removed = policy.write().unwrap().remove_account(&access_key);
+                    Ok(Some(
+                        RemotingCommand::response(response_code::SUCCESS, opaque)
+                            .with_remark(format!("account removed at runtime: {removed}")),
+                    ))
+                }
+                None => Ok(Some(
+                    RemotingCommand::response(response_code::SUCCESS, opaque)
+                        .with_remark("no acl policy configured"),
+                )),
+            }
+        }
         request_code::UPDATE_GLOBAL_WHITE_ADDRS_CONFIG => Ok(Some(
             RemotingCommand::response(response_code::SUCCESS, opaque)
                 .with_remark("global white addresses are applied from the configured acl file"),
