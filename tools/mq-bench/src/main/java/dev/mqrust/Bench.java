@@ -142,6 +142,7 @@ public final class Bench {
         String group = opt(args, "--group", "bench-consumer");
         int threads = Integer.parseInt(opt(args, "--threads", "8"));
         long durationMs = Long.parseLong(opt(args, "--duration", "30")) * 1000L;
+        int batch = Integer.parseInt(opt(args, "--batch", "100"));
 
         AtomicLong ok = new AtomicLong();
         long[] latencies = new long[0];
@@ -158,6 +159,7 @@ public final class Bench {
                 consumer.setConsumerGroup(group);
                 consumer.setAutoCommit(false);
                 consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                consumer.setPullBatchSize(batch);
                 try {
                     consumer.subscribe(topic, "*");
                     consumer.start();

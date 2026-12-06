@@ -78,5 +78,5 @@ fi
 if [ "$MODE" = "consume" ] || [ "$MODE" = "all" ]; then
     java -cp "$CP" dev.mqrust.Bench consume \
         --namesrv "$NS" --topic BenchTest --group "bench-consumer-$$" \
-        --threads "$THREADS" --duration 20
+        --threads "$THREADS" --duration 20 --batch 100
 fi
