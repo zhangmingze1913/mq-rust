@@ -1650,3 +1650,61 @@ fn delay_offset_table_lists_levels() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn trigger_delete_files_runs_cleanup() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-trigger27-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, seq);
+        send.put_ext("producerGroup", "trigger-producer");
+        send.put_ext("topic", "trigger-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from_static(b"trigger-body");
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
+
+    let response = call(&mut stream, RemotingCommand::request(27, 10));
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    assert!(response
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("released"));
+
+    // Recent messages stay readable: the cleanup only trims expired segments.
+    let mut pull = RemotingCommand::request(request_code::PULL_MESSAGE, 11);
+    pull.put_ext("consumerGroup", "trigger-group");
+    pull.put_ext("topic", "trigger-topic");
+    pull.put_ext("queueId", "0");
+    pull.put_ext("queueOffset", "0");
+    pull.put_ext("maxMsgNums", "2");
+    pull.put_ext("sysFlag", "0");
+    pull.put_ext("commitOffset", "0");
+    pull.put_ext("suspendTimeoutMillis", "0");
+    pull.put_ext("subscription", "*");
+    pull.put_ext("subVersion", "1");
+    pull.put_ext("expressionType", "TAG");
+    let response = call(&mut stream, pull);
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1061,7 +1061,7 @@ async fn handle_command(
             ));
         }
         // 4.9.8 admin-only broker-management commands.
-        const ADMIN_COMMANDS: [i32; 17] = [
+        const ADMIN_COMMANDS: [i32; 18] = [
             17,  // UPDATE_AND_CREATE_TOPIC
             215, // DELETE_TOPIC_IN_BROKER
             200, // UPDATE_AND_CREATE_SUBSCRIPTIONGROUP
@@ -1079,6 +1079,7 @@ async fn handle_command(
             315, // VIEW_BROKER_STATS_DATA
             317, // GET_BROKER_CONSUME_STATS
             328, // GET_ALL_PRODUCER_INFO
+            27,  // TRIGGER_DELETE_FILES
         ];
         if ADMIN_COMMANDS.contains(&cmd.code)
             && !policy.is_admin(access_key.map(String::as_str).unwrap_or_default())
@@ -2660,6 +2661,15 @@ async fn handle_command(
             Ok(Some(
                 RemotingCommand::response(response_code::SUCCESS, opaque)
                     .with_remark(format!("released {freed} bytes")),
+            ))
+        }
+        request_code::TRIGGER_DELETE_FILES => {
+            // 4.9.8 TRIGGER_DELETE_FILES: run the retention/cleanup pass now.
+            let freed = config.store.trim_commitlogs();
+            tracing::info!(freed, "delete files triggered");
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_remark(format!("triggered file cleanup, released {freed} bytes")),
             ))
         }
         request_code::GET_ALL_PRODUCER_INFO => {
