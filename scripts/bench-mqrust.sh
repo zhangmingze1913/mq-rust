@@ -70,13 +70,19 @@ mvn -q -DskipTests package dependency:build-classpath -Dmdep.outputFile=target/c
 CP="target/classes:$(cat target/cp.txt)"
 NS="127.0.0.1:${PORT}"
 
+WARMUP=${WARMUP:-5000}
+if [ "$WARMUP" -gt 0 ] && [ "$MODE" = "send" ]; then
+    echo "warmup: $WARMUP messages" >&2
+    timeout 120 java -cp "$CP" dev.mqrust.Bench send \
+        --namesrv "$NS" --topic BenchTest --size "$SIZE" --count "$WARMUP" --threads "$THREADS" >/dev/null 2>&1 || true
+fi
 if [ "$MODE" = "send" ] || [ "$MODE" = "all" ]; then
-    java -cp "$CP" dev.mqrust.Bench send \
+    timeout 180 java -cp "$CP" dev.mqrust.Bench send \
         --namesrv "$NS" --topic BenchTest --size "$SIZE" --count "$COUNT" \
         --threads "$THREADS" $ASYNC_FLAG
 fi
 if [ "$MODE" = "consume" ] || [ "$MODE" = "all" ]; then
-    java -cp "$CP" dev.mqrust.Bench consume \
+    timeout 180 java -cp "$CP" dev.mqrust.Bench consume \
         --namesrv "$NS" --topic BenchTest --group "bench-consumer-$$" \
         --threads "$THREADS" --duration 20 --batch 100
 fi
