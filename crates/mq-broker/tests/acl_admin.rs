@@ -64,7 +64,14 @@ fn start(dir: &std::path::Path, acl: &std::path::Path) -> (Broker, u16) {
                 break;
             }
             if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-                return (broker, port);
+                // A port free_port() handed out can still be taken by another
+                // test between the probe and the bind; the child then exits and
+                // the connection resets. Give it a moment to prove it stays up.
+                std::thread::sleep(Duration::from_millis(50));
+                if broker.child.try_wait().ok().flatten().is_none() {
+                    return (broker, port);
+                }
+                break;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
