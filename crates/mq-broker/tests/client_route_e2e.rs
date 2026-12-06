@@ -122,6 +122,7 @@ fn namesrv_config(listen: std::net::SocketAddr, dir: &std::path::Path) -> NameSe
         tls_cert: None,
         tls_key: None,
         tls_client_ca: None,
+        overrides: Arc::new(RwLock::new(std::collections::BTreeMap::new())),
     }
 }
 

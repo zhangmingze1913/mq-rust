@@ -346,6 +346,8 @@ pub mod request_code {
     pub const RESET_CONSUMER_OFFSET_IN_CONSUMER: i32 = 211;
     pub const ADJUST_CONSUMER_THREAD_POOL: i32 = 213;
     pub const ADD_WRITE_PERM_OF_BROKER: i32 = 327;
+    pub const GET_NAMESRV_CONFIG: i32 = 318;
+    pub const UPDATE_NAMESRV_CONFIG: i32 = 319;
     pub const QUERY_CONSUMER_OFFSET: i32 = 14;
     pub const UPDATE_CONSUMER_OFFSET: i32 = 15;
     pub const GET_MAX_OFFSET: i32 = 30;

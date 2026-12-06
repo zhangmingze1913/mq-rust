@@ -130,6 +130,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         tls_cert: args.tls_cert,
         tls_key: args.tls_key,
         tls_client_ca: args.tls_client_ca,
+        overrides: std::sync::Arc::new(std::sync::RwLock::new(std::collections::BTreeMap::new())),
     };
     run(config).await?;
     Ok(())

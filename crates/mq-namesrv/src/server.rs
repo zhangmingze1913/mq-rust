@@ -42,6 +42,8 @@ pub struct NameServerConfig {
     pub tls_cert: Option<String>,
     pub tls_key: Option<String>,
     pub tls_client_ca: Option<String>,
+    /// Runtime config overrides managed through 318/319.
+    pub overrides: Arc<RwLock<BTreeMap<String, String>>>,
 }
 
 pub async fn run(config: NameServerConfig) -> std::io::Result<()> {
@@ -692,6 +694,48 @@ fn handle_command(
                 );
             }
         }
+        request_code::GET_NAMESRV_CONFIG => {
+            let overrides = state.overrides.read().unwrap();
+            let mut config = serde_json::Map::new();
+            config.insert(
+                "listenAddr".into(),
+                serde_json::json!(state.listen.to_string()),
+            );
+            config.insert("clusterName".into(), serde_json::json!(state.cluster));
+            config.insert("brokerName".into(), serde_json::json!(state.broker_name));
+            config.insert("queues".into(), serde_json::json!(state.queues));
+            config.insert("brokerTtlMs".into(), serde_json::json!(state.broker_ttl_ms));
+            config.insert(
+                "brokerEpoch".into(),
+                serde_json::json!(*state.broker_epoch.read().unwrap()),
+            );
+            for (key, value) in overrides.iter() {
+                config.insert(key.clone(), serde_json::json!(value));
+            }
+            let body = serde_json::json!({ "config": config });
+            resp = resp.with_body(serde_json::to_vec(&body).unwrap_or_default());
+        }
+        request_code::UPDATE_NAMESRV_CONFIG => {
+            let parsed: serde_json::Value = serde_json::from_slice(&cmd.body).unwrap_or_default();
+            let entries = parsed
+                .get("config")
+                .and_then(|v| v.as_object())
+                .cloned()
+                .or_else(|| parsed.as_object().cloned())
+                .unwrap_or_default();
+            let mut overrides = state.overrides.write().unwrap();
+            for (key, value) in entries {
+                let text = match value {
+                    serde_json::Value::String(text) => text,
+                    other => other.to_string(),
+                };
+                overrides.insert(key, text);
+            }
+            resp = resp.with_remark(format!(
+                "updated {} namesrv config entries",
+                overrides.len()
+            ));
+        }
         request_code::QUERY_DATA_VERSION => {
             // The nameserver keeps a monotonic epoch that advances on every
             // broker registration; expose it as the topic-config data version.
@@ -843,6 +887,7 @@ mod tests {
             tls_cert: None,
             tls_key: None,
             tls_client_ca: None,
+            overrides: Arc::new(RwLock::new(BTreeMap::new())),
         }
     }
 
