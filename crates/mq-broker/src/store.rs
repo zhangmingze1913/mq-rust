@@ -828,13 +828,13 @@ impl BrokerStore {
                 // Lazy startup trusts the persisted data and must not scan or
                 // recover every commitlog record just to boot.
                 CommitLog::open_dir_unrecovered_with_format(
-                    Self::commitlog_dir(&root, 0, 1, commitlog_format),
+                    Self::commitlog_dir(root, 0, 1, commitlog_format),
                     segment_bytes,
                     commitlog_format,
                 )?
             } else {
                 CommitLog::open_dir_with_format(
-                    Self::commitlog_dir(&root, 0, 1, commitlog_format),
+                    Self::commitlog_dir(root, 0, 1, commitlog_format),
                     segment_bytes,
                     commitlog_format,
                 )?
@@ -849,13 +849,13 @@ impl BrokerStore {
             for i in 0..shards {
                 let mut log = if lazy_requested() {
                     CommitLog::open_dir_unrecovered_with_format(
-                        Self::commitlog_dir(&root, i, shards, commitlog_format),
+                        Self::commitlog_dir(root, i, shards, commitlog_format),
                         segment_bytes,
                         commitlog_format,
                     )?
                 } else {
                     CommitLog::open_dir_with_format(
-                        Self::commitlog_dir(&root, i, shards, commitlog_format),
+                        Self::commitlog_dir(root, i, shards, commitlog_format),
                         segment_bytes,
                         commitlog_format,
                     )?
@@ -1701,7 +1701,7 @@ impl BrokerStore {
             };
             let slots = data.len() / 20;
             let mut count = 0usize;
-            for chunk in data.chunks_exact(20) {
+            for chunk in data.as_chunks::<20>().0 {
                 let offset = i64::from_be_bytes(chunk[0..8].try_into().unwrap());
                 let size = i32::from_be_bytes(chunk[8..12].try_into().unwrap());
                 if offset == 0 && size == 0 {

@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- full 回归（R852）：334 项 + 迁移一次通过；修正 2 条 clippy lint。
 - F2 完成（R851）：4.9.8 存储直读消费 3/3；334 项测试。
 - F2 第一步（R850）：懒启动直读 `consumequeue/`，有效长度扫描；332 项测试。
 - F2 可行性（R849）：真实 CQ 目录/预分配/长度三差异定位。
