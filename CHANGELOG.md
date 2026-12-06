@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 容器回归（R757）：`acceptance.sh docker` 全绿，`DOCKER_RAFT_FAILOVER_OK`（new_leader=3）。
 - 回归确认（R756）：`acceptance.sh full` 全绿（307 项 + 迁移基准）。
 - ACL 50/51 运行时增删账号并即时影响鉴权（仅内存，重启回文件）。
 - admin `/config`：返回 store 根路径与 25 接受的运行时覆盖。
