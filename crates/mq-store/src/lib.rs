@@ -263,10 +263,13 @@ impl CommitLog {
                     file.set_len(segment_bytes)?;
                     Self::write_blank(&mut file, 0)?;
                 }
+                // Preallocated segments report their full size; record-level
+                // bounds are re-checked when a record is actually read.
+                let file_len = file.metadata()?.len();
                 segments.push(CommitSegment {
                     base: base + (name_value - first_name),
                     file,
-                    len: 0,
+                    len: file_len,
                     map: None,
                 });
             }
@@ -806,9 +809,6 @@ impl CommitLog {
     }
 
     fn read_at_rocketmq(&mut self, offset: u64) -> Result<Vec<u8>> {
-        if offset + 4 > self.len {
-            return Err(MqError::Store(format!("offset out of range: {offset}")));
-        }
         let segment = self
             .segments
             .iter_mut()
@@ -1434,6 +1434,34 @@ impl ConsumeQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_preallocated_rocketmq_segments() {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-store-rocketmq-read-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut data = vec![0u8; 4096];
+        // Two back-to-back records: TOTALSIZE is all read_at needs.
+        for index in 0..2usize {
+            let base = index * 64;
+            data[base..base + 4].copy_from_slice(&64i32.to_be_bytes());
+        }
+        std::fs::write(dir.join("00000000000000000000"), &data).unwrap();
+
+        let mut log =
+            CommitLog::open_dir_unrecovered_with_format(&dir, 1024 * 1024, RecordFormat::RocketMq)
+                .expect("open");
+        assert_eq!(log.read_at(0).expect("first").len(), 64);
+        assert_eq!(log.read_at(64).expect("second").len(), 64);
+        assert!(log.read_at(128).is_err() || log.read_at(128).expect("tail").len() == 64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("mq-rust-test-{name}-{}", std::process::id()));

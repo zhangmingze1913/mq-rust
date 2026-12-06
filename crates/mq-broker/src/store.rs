@@ -828,13 +828,13 @@ impl BrokerStore {
                 // Lazy startup trusts the persisted data and must not scan or
                 // recover every commitlog record just to boot.
                 CommitLog::open_dir_unrecovered_with_format(
-                    root.join("commitlog-0"),
+                    Self::commitlog_dir(&root, 0, 1, commitlog_format),
                     segment_bytes,
                     commitlog_format,
                 )?
             } else {
                 CommitLog::open_dir_with_format(
-                    root.join("commitlog-0"),
+                    Self::commitlog_dir(&root, 0, 1, commitlog_format),
                     segment_bytes,
                     commitlog_format,
                 )?
@@ -849,13 +849,13 @@ impl BrokerStore {
             for i in 0..shards {
                 let mut log = if lazy_requested() {
                     CommitLog::open_dir_unrecovered_with_format(
-                        root.join(format!("commitlog-{i}")),
+                        Self::commitlog_dir(&root, i, shards, commitlog_format),
                         segment_bytes,
                         commitlog_format,
                     )?
                 } else {
                     CommitLog::open_dir_with_format(
-                        root.join(format!("commitlog-{i}")),
+                        Self::commitlog_dir(&root, i, shards, commitlog_format),
                         segment_bytes,
                         commitlog_format,
                     )?
@@ -1658,6 +1658,25 @@ impl BrokerStore {
         }
         std::fs::write(path, out)?;
         Ok(())
+    }
+
+    /// Directory that holds this shard's commit log segments.
+    ///
+    /// 4.9.8 keeps a single `<root>/commitlog/` directory whose segment names are
+    /// physical offsets; mq-rust shards into `commitlog-<i>`.
+    fn commitlog_dir(
+        root: &std::path::Path,
+        shard: usize,
+        shards: usize,
+        format: mq_store::RecordFormat,
+    ) -> std::path::PathBuf {
+        if shards == 1 && format == mq_store::RecordFormat::RocketMq {
+            let legacy = root.join("commitlog");
+            if legacy.is_dir() {
+                return legacy;
+            }
+        }
+        root.join(format!("commitlog-{shard}"))
     }
 
     /// Count valid 20-byte CQ entries, stopping at the first zero-filled slot.
