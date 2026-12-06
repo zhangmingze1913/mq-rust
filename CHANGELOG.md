@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 回归确认（R835）：quick 一次通过（331 项，无重试）。
 - 回复落盘开关配置化（R834）：`--store-reply-message` / `storeReplyMessageEnable`。
 - 回复消息等价化（R833）：同步等待 326 响应 + 可选落盘；mq-tc 测试去抖。
 - 回复消息（R832）：324/325 → 326 clientId 定向推送；331 项测试。
