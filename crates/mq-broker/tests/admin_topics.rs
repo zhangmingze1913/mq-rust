@@ -1620,3 +1620,33 @@ fn query_consume_time_span_reports_queue_times() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn delay_offset_table_lists_levels() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-delay45-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let response = call(&mut stream, RemotingCommand::request(45, 1));
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    let body: serde_json::Value = serde_json::from_slice(&response.body).expect("delay json");
+    let table = body["offsetTable"].as_object().expect("offsetTable");
+    assert_eq!(table.len(), 18, "levels: {}", table.len());
+    assert!(table.contains_key("1"));
+    assert!(table.contains_key("18"));
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

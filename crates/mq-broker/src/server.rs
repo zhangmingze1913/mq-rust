@@ -2308,6 +2308,22 @@ async fn handle_command(
                     .with_body(bytes::Bytes::from(body.to_string())),
             ))
         }
+        request_code::GET_ALL_DELAY_OFFSET => {
+            // 4.9.8 ScheduleMessageService.encode(): offset per delay level.
+            // Our scheduled messages live in SCHEDULE_TOPIC_XXXX with
+            // queueId = level - 1 for the 18 default levels.
+            let mut table = serde_json::Map::new();
+            let schedule = crate::store::SCHEDULE_TOPIC;
+            for level in 1..=18i32 {
+                let offset = config.store.max_offset(schedule, level - 1);
+                table.insert(level.to_string(), serde_json::json!(offset));
+            }
+            let body = serde_json::json!({ "offsetTable": table });
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_body(bytes::Bytes::from(body.to_string())),
+            ))
+        }
         request_code::QUERY_CONSUME_TIME_SPAN => {
             let topic = request_field(ext, &cmd.body, "topic");
             let group = request_field(ext, &cmd.body, "group");

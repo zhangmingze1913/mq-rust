@@ -362,6 +362,7 @@ pub mod request_code {
     pub const LOCK_BATCH_MQ: i32 = 41;
     pub const UNLOCK_BATCH_MQ: i32 = 42;
     pub const CHECK_CLIENT_CONFIG: i32 = 46;
+    pub const GET_ALL_DELAY_OFFSET: i32 = 45;
     pub const UPDATE_BROKER_CONFIG: i32 = 25;
     pub const WIPE_WRITE_PERM_OF_BROKER: i32 = 205;
     pub const SUSPEND_CONSUMER: i32 = 209;
