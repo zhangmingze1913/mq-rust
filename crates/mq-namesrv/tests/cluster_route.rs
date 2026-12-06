@@ -209,3 +209,48 @@ fn namesrv_config_get_and_update_round_trip() {
     let _ = namesrv.child.wait();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn namesrv_config_overrides_survive_restart() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-nsconfig-persist-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let route_file = dir.join("route.json");
+
+    let port = free_port();
+    {
+        let mut namesrv = start(&dir, port, &route_file);
+        let mut stream = wait_ready(port);
+        let mut update = RemotingCommand::request(request_code::UPDATE_NAMESRV_CONFIG, 10);
+        update.body = bytes::Bytes::from(
+            serde_json::json!({ "config": { "persistedFlag": "kept" } }).to_string(),
+        );
+        assert_eq!(call(&mut stream, update).code, 0);
+        let _ = namesrv.child.kill();
+        let _ = namesrv.child.wait();
+    }
+
+    let port = free_port();
+    let mut namesrv = start(&dir, port, &route_file);
+    let mut stream = wait_ready(port);
+    let response = call(
+        &mut stream,
+        RemotingCommand::request(request_code::GET_NAMESRV_CONFIG, 11),
+    );
+    assert_eq!(response.code, 0);
+    let body: serde_json::Value = serde_json::from_slice(&response.body).expect("config json");
+    assert_eq!(
+        body["config"]["persistedFlag"], "kept",
+        "override should be restored from disk"
+    );
+    let _ = namesrv.child.kill();
+    let _ = namesrv.child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}

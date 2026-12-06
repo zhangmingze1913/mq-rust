@@ -46,9 +46,30 @@ pub struct NameServerConfig {
     pub overrides: Arc<RwLock<BTreeMap<String, String>>>,
 }
 
+/// Where 318/319 overrides are persisted: next to the route/controller file.
+fn overrides_path(config: &NameServerConfig) -> Option<std::path::PathBuf> {
+    config
+        .route_file
+        .as_ref()
+        .and_then(|path| path.parent().map(|dir| dir.join("namesrv-overrides.json")))
+        .or_else(|| {
+            config
+                .controller_file
+                .parent()
+                .map(|dir| dir.join("namesrv-overrides.json"))
+        })
+}
+
 pub async fn run(config: NameServerConfig) -> std::io::Result<()> {
     let listener = TcpListener::bind(config.listen).await?;
     let tls_acceptor = build_tls_acceptor(&config)?;
+    if let Some(path) = overrides_path(&config) {
+        if let Ok(bytes) = std::fs::read(&path) {
+            if let Ok(loaded) = serde_json::from_slice::<BTreeMap<String, String>>(&bytes) {
+                config.overrides.write().unwrap().extend(loaded);
+            }
+        }
+    }
     let state = Arc::new(config);
     if let Some(addr) = state.admin_listen {
         let admin_state = Arc::clone(&state);
@@ -730,6 +751,11 @@ fn handle_command(
                     other => other.to_string(),
                 };
                 overrides.insert(key, text);
+            }
+            if let Some(path) = overrides_path(state) {
+                if let Ok(bytes) = serde_json::to_vec(&*overrides) {
+                    let _ = std::fs::write(path, bytes);
+                }
             }
             resp = resp.with_remark(format!(
                 "updated {} namesrv config entries",
