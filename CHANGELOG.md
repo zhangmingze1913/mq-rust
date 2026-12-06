@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 回归确认（R830）：quick 一次通过（329 项，无重试）。
 - 功能对标与实施规划（R829）：docs/40 功能现状/F1–F5、docs/36 §9 性能一览。
 - 性能汇总（R828）：docs/39 §0 结论摘要 + docs/38 §7 压测器用法。
 - 消费对照（R827）：同组多消费者，mq-rust 983 vs RocketMQ 975 TPS。
