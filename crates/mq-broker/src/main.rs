@@ -200,6 +200,9 @@ struct Args {
     tc_reconcile_ms: u64,
     #[arg(long, default_value = "./data/tc-outbox.log")]
     tc_outbox_path: String,
+    /// 4.9.8 `storeReplyMessageEnable`: keep a copy of 324/325 replies.
+    #[arg(long, default_value_t = false)]
+    store_reply_message: bool,
 }
 
 #[derive(Debug, Default)]
@@ -209,6 +212,7 @@ struct BrokerProperties {
     which_broker_when_consume_slowly: Option<i64>,
     fifo_groups: Option<String>,
     flush_disk_type: Option<String>,
+    store_reply_message: Option<bool>,
     listen_port: Option<u16>,
     store_root: Option<String>,
     namesrv: Option<String>,
@@ -253,6 +257,10 @@ impl BrokerProperties {
                         })?);
                 }
                 "flushDiskType" => properties.flush_disk_type = Some(value),
+                "storeReplyMessageEnable" => {
+                    properties.store_reply_message =
+                        Some(value.eq_ignore_ascii_case("true") || value == "1");
+                }
                 "listenPort" => {
                     properties.listen_port = Some(
                         value
@@ -298,6 +306,9 @@ fn apply_config_file(args: &mut Args) -> Result<(), String> {
     }
     if args.flush_disk_type.is_none() {
         args.flush_disk_type = properties.flush_disk_type;
+    }
+    if !args.store_reply_message {
+        args.store_reply_message = properties.store_reply_message.unwrap_or(false);
     }
     if args.listen.is_none() {
         if let Some(port) = properties.listen_port {
@@ -1071,6 +1082,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         rebalance_locks: mq_broker::server::new_rebalance_locks(),
         consumers,
         delivery_notify: Arc::clone(&delivery_notify),
+        store_reply_message: args.store_reply_message,
     };
     // R752: restore broker KV entries persisted by PUT_KV_CONFIG.
     mq_broker::server::load_broker_kv(config.store.root());

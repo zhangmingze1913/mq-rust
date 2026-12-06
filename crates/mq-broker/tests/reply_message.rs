@@ -52,7 +52,7 @@ fn start(dir: &std::path::Path) -> (Broker, u16) {
             .arg(dir.join("audit.log"))
             .arg("--inbox-path")
             .arg(dir.join("inbox.log"))
-            .env("MQ_STORE_REPLY_MESSAGE", "1")
+            .arg("--store-reply-message")
             .stdout(Stdio::from(log))
             .stderr(Stdio::from(err));
         let mut broker = Broker {

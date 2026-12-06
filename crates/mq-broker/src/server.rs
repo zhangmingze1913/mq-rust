@@ -134,6 +134,8 @@ pub struct BrokerConfig {
     pub consumers: Arc<crate::connections::ConsumerConnections>,
     /// Wakes parked gRPC long-poll receives when a message is appended.
     pub delivery_notify: Arc<tokio::sync::Notify>,
+    /// 4.9.8 `storeReplyMessageEnable`: keep a copy of 324/325 replies.
+    pub store_reply_message: bool,
 }
 
 /// Broker→client requests waiting for the matching response (307 proxy).
@@ -3379,7 +3381,7 @@ async fn handle_command(
                     if response.code == response_code::SUCCESS {
                         // 4.9.8 storeReplyMessageEnable (default false): keep a
                         // copy of the reply in its topic when enabled.
-                        if std::env::var("MQ_STORE_REPLY_MESSAGE").as_deref() == Ok("1") {
+                        if config.store_reply_message {
                             let topic = request_field(ext, &cmd.body, "topic");
                             if !topic.is_empty() {
                                 let now = mq_common::now_ms();
