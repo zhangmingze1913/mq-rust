@@ -1454,6 +1454,11 @@ fn runtime_info_reports_real_counters() {
         .expect("ratio number");
     #[cfg(unix)]
     assert!(ratio > 0.0, "disk ratio: {ratio}");
+    let capacity = table["commitLogDirCapacity"]
+        .as_str()
+        .expect("commitLogDirCapacity");
+    assert!(capacity.contains("Total :"), "capacity: {capacity}");
+    assert!(capacity.contains("Free :"), "capacity: {capacity}");
 
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);

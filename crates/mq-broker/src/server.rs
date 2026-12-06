@@ -144,17 +144,28 @@ static PENDING_CLIENT_REQUESTS: std::sync::OnceLock<
 static BROKER_KV: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), String>>> =
     std::sync::OnceLock::new();
 
-/// Used ratio (0.0-1.0) of the filesystem that holds the store root.
+/// (total, free) bytes of the filesystem that holds the store root.
 #[cfg(unix)]
-fn disk_used_ratio(path: &std::path::Path) -> Option<f64> {
+fn disk_space(path: &std::path::Path) -> Option<(u64, u64)> {
     use std::ffi::CString;
     let path = CString::new(path.to_string_lossy().as_bytes()).ok()?;
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
         return None;
     }
-    let total = stat.f_blocks as u64 * stat.f_frsize as u64;
-    let free = stat.f_bfree as u64 * stat.f_frsize as u64;
+    Some((
+        stat.f_blocks as u64 * stat.f_frsize as u64,
+        stat.f_bfree as u64 * stat.f_frsize as u64,
+    ))
+}
+
+#[cfg(not(unix))]
+fn disk_space(_path: &std::path::Path) -> Option<(u64, u64)> {
+    None
+}
+
+fn disk_used_ratio(path: &std::path::Path) -> Option<f64> {
+    let (total, free) = disk_space(path)?;
     if total == 0 {
         None
     } else {
@@ -162,9 +173,15 @@ fn disk_used_ratio(path: &std::path::Path) -> Option<f64> {
     }
 }
 
-#[cfg(not(unix))]
-fn disk_used_ratio(_path: &std::path::Path) -> Option<f64> {
-    None
+fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1}{}", UNITS[unit])
 }
 
 /// Runtime broker-config overrides accepted by UPDATE_BROKER_CONFIG (25).
@@ -2752,6 +2769,14 @@ async fn handle_command(
                     "{:.4}",
                     disk_used_ratio(config.store.root()).unwrap_or(0.0)
                 ),
+                "commitLogDirCapacity": match disk_space(config.store.root()) {
+                    Some((total, free)) => format!(
+                        "Total : {}, Free : {}.",
+                        human_bytes(total),
+                        human_bytes(free)
+                    ),
+                    None => "Total : 0.0B, Free : 0.0B.".to_string(),
+                },
                     "brokerVersionDesc": "MQ_RUST_R2",
                     "brokerVersion": "MQ_RUST_R2"
                 }
