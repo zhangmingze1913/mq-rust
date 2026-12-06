@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 回归确认（R801）：quick 一次通过（325 项，无重试）。
 - perm 持久化到 topic_perms.json；suggest_broker 追上判定去抖。
 - 主题 perm（4/6）与 327 ADD_WRITE_PERM_OF_BROKER；只读主题拒绝写入。
 - 容器回归（R798）：docker 全绿（323 项 + 故障切换，新 leader=2）。
