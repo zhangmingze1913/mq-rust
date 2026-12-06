@@ -99,6 +99,7 @@ fn spawn_broker_with_env(
     grpc: u16,
     extra_env: &[(&str, &str)],
 ) -> Option<Child> {
+    std::fs::create_dir_all(dir).expect("recreate store dir");
     let log = std::fs::File::create(dir.join(format!("broker-{grpc}.log"))).ok()?;
     let err = log.try_clone().ok()?;
     let mut command = Command::new(env!("CARGO_BIN_EXE_mq-broker"));

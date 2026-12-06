@@ -2042,10 +2042,19 @@ async fn handle_command(
                 .as_ref()
                 .map(|policy| policy.read().unwrap().describe())
                 .unwrap_or_else(|| serde_json::json!({ "accounts": [] }));
-            Ok(Some(
-                RemotingCommand::response(response_code::SUCCESS, opaque)
-                    .with_body(bytes::Bytes::from(body.to_string())),
-            ))
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque)
+                .with_body(bytes::Bytes::from(body.to_string()));
+            // 4.9.8 answers through GetBrokerAclConfigResponseHeader; expose the
+            // same fields as ext values so admin tooling can read them.
+            resp.put_ext(
+                "brokerAddr",
+                format!("{}:{}", config.listen.ip(), config.store_port),
+            );
+            resp.put_ext("brokerName", config.broker_name.clone());
+            resp.put_ext("clusterName", config.cluster.clone());
+            resp.put_ext("version", "1");
+            resp.put_ext("allAclFileVersion", "{}");
+            Ok(Some(resp))
         }
         request_code::UPDATE_AND_CREATE_ACL_CONFIG => {
             let access_key = request_field(ext, &cmd.body, "accessKey");

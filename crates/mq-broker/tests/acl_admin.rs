@@ -29,6 +29,7 @@ fn start(dir: &std::path::Path, acl: &std::path::Path) -> (Broker, u16) {
         let port = free_port();
         let metrics = free_port();
         let admin = free_port();
+        std::fs::create_dir_all(dir).expect("recreate store dir");
         let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
         let err = log.try_clone().unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_mq-broker"));
@@ -222,6 +223,13 @@ fn acl_info_lists_accounts() {
 
     let info = call(&mut stream, signed(52, 1, "admin-key", "admin-secret"));
     assert_eq!(info.code, response_code::SUCCESS, "{info:?}");
+    assert_eq!(
+        info.ext_fields
+            .as_ref()
+            .and_then(|fields| fields.get("brokerName"))
+            .map(String::as_str),
+        Some("broker-a")
+    );
     let body: serde_json::Value = serde_json::from_slice(&info.body).expect("acl json");
     let accounts = body["accounts"].as_array().expect("accounts");
     let keys: Vec<&str> = accounts

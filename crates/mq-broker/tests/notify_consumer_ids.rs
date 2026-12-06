@@ -30,6 +30,7 @@ fn start(dir: &std::path::Path) -> (Broker, u16) {
         let port = free_port();
         let metrics = free_port();
         let admin = free_port();
+        std::fs::create_dir_all(dir).expect("recreate store dir");
         let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
         let err = log.try_clone().unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_mq-broker"));
