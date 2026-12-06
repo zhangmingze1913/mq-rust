@@ -24,6 +24,21 @@ fn free_port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 
+/// Confirm the broker on `port` answers a Remoting request (any response counts,
+/// ACL will reject an unsigned 46 with NO_PERMISSION).
+fn probe(port: u16) -> bool {
+    let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let request = RemotingCommand::request(46, 0);
+    if stream.write_all(&request.encode().unwrap()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 1024];
+    matches!(stream.read(&mut buf), Ok(n) if n > 0)
+}
+
 fn start(dir: &std::path::Path, acl: &std::path::Path) -> (Broker, u16) {
     for _ in 0..5 {
         let port = free_port();
@@ -66,9 +81,10 @@ fn start(dir: &std::path::Path, acl: &std::path::Path) -> (Broker, u16) {
             if TcpStream::connect(("127.0.0.1", port)).is_ok() {
                 // A port free_port() handed out can still be taken by another
                 // test between the probe and the bind; the child then exits and
-                // the connection resets. Give it a moment to prove it stays up.
+                // the connection resets. Require a real Remoting answer before
+                // handing the broker to the test.
                 std::thread::sleep(Duration::from_millis(50));
-                if broker.child.try_wait().ok().flatten().is_none() {
+                if broker.child.try_wait().ok().flatten().is_none() && probe(port) {
                     return (broker, port);
                 }
                 break;

@@ -64,7 +64,11 @@ fn start(dir: &std::path::Path) -> (Broker, u16, u16) {
             if TcpStream::connect(("127.0.0.1", port)).is_ok()
                 && TcpStream::connect(("127.0.0.1", admin)).is_ok()
             {
-                return (broker, port, admin);
+                std::thread::sleep(Duration::from_millis(50));
+                if broker.child.try_wait().ok().flatten().is_none() {
+                    return (broker, port, admin);
+                }
+                break;
             }
             std::thread::sleep(Duration::from_millis(50));
         }

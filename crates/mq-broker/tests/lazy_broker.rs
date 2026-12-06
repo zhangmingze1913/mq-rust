@@ -109,7 +109,13 @@ fn start(dir: &std::path::Path) -> (Broker, u16) {
                 break;
             }
             if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-                return (broker, port);
+                // Guard against a port that another test grabbed between the
+                // probe and the bind: the child exits and the socket resets.
+                std::thread::sleep(Duration::from_millis(50));
+                if broker.child.try_wait().ok().flatten().is_none() {
+                    return (broker, port);
+                }
+                break;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
