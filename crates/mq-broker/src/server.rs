@@ -3305,6 +3305,27 @@ async fn handle_command(
             resp.put_ext("addTopicCount", added.to_string());
             Ok(Some(resp))
         }
+        211 => {
+            // 4.9.8 RESET_CONSUMER_OFFSET_IN_CONSUMER: proxy the reset to the
+            // consumer client (the client owns the rebalance/offset logic).
+            let group = request_field(ext, &cmd.body, "consumerGroup");
+            let client_id = request_field(ext, &cmd.body, "clientId");
+            if group.is_empty() {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("consumerGroup is required"),
+                ));
+            }
+            forward_to_consumer(
+                config,
+                &group,
+                &client_id,
+                request_code::RESET_CONSUMER_OFFSET_IN_CONSUMER,
+                opaque,
+                &cmd,
+            )
+            .await
+        }
         213 => {
             // 4.9.8 ADJUST_CONSUMER_THREAD_POOL: broker proxies the request to
             // the consumer client and returns its response.

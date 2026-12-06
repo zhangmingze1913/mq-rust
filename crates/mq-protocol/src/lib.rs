@@ -343,6 +343,7 @@ pub mod request_code {
     pub const PULL_MESSAGE: i32 = 11;
     pub const QUERY_MESSAGE: i32 = 12;
     pub const QUERY_BROKER_OFFSET: i32 = 13;
+    pub const RESET_CONSUMER_OFFSET_IN_CONSUMER: i32 = 211;
     pub const ADJUST_CONSUMER_THREAD_POOL: i32 = 213;
     pub const ADD_WRITE_PERM_OF_BROKER: i32 = 327;
     pub const QUERY_CONSUMER_OFFSET: i32 = 14;

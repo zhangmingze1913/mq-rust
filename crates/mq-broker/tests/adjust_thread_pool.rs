@@ -173,3 +173,67 @@ fn adjust_thread_pool_is_proxied_to_the_consumer() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn reset_offset_in_consumer_is_proxied_to_the_consumer() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-reset211-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir);
+
+    let mut consumer = TcpStream::connect(("127.0.0.1", port)).expect("consumer connect");
+    consumer
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    call(&mut consumer, heartbeat("reset211-group", "cid-211", 1));
+
+    let mut service = consumer.try_clone().expect("clone consumer");
+    let responder = std::thread::spawn(move || {
+        let mut buf = BytesMut::new();
+        let request = read_command(&mut service, &mut buf);
+        assert_eq!(
+            request.code,
+            request_code::RESET_CONSUMER_OFFSET_IN_CONSUMER
+        );
+        assert_eq!(request.ext("topic"), Some("reset211-topic"));
+        let mut response = RemotingCommand::response(response_code::SUCCESS, request.opaque);
+        response.put_ext("resetOk", "true");
+        service.write_all(&response.encode().unwrap()).unwrap();
+    });
+
+    let mut requester = TcpStream::connect(("127.0.0.1", port)).expect("requester connect");
+    requester
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut reset = RemotingCommand::request(211, 2);
+    reset.put_ext("consumerGroup", "reset211-group");
+    reset.put_ext("clientId", "cid-211");
+    reset.put_ext("topic", "reset211-topic");
+    reset.put_ext("timestamp", "0");
+    let response = call(&mut requester, reset);
+    responder.join().expect("consumer responder");
+    assert_eq!(response.opaque, 2);
+    assert_eq!(
+        response.code,
+        response_code::SUCCESS,
+        "response: {response:?}"
+    );
+    assert_eq!(
+        response
+            .ext_fields
+            .as_ref()
+            .and_then(|fields| fields.get("resetOk"))
+            .map(String::as_str),
+        Some("true")
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
