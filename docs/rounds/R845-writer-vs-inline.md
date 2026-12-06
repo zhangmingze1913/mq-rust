@@ -2,7 +2,7 @@
 
 > 日期：2026-12-06
 > 计划来源：R844 的 append 阶段（169.7µs/条）
-> 结果：`--group-commit` 反而慢 36%（7,782 vs 12,085 TPS）；异步瓶颈是内联 append 的共享锁竞争。
+> 结果：`--group-commit` 中位 9,255 vs 内联 12,085 TPS（慢约 23%）；异步瓶颈是内联 append 的共享锁竞争。
 
 ---
 
@@ -11,11 +11,11 @@
 | 配置 | TPS（异步 1 KiB、4 线程、20k） |
 |---|---|
 | 默认（无 CommitWriter，内联 append） | 12,085–12,484 |
-| `--group-commit`（CommitWriter 批处理） | **7,782** |
+| `--group-commit`（CommitWriter 批处理） | 7,782 / 9,611 / 9,255（中位 **9,255**） |
 
 ## 2. 发现
 
-- 单写线程批处理**不是解药**：写线程串行化 + 调度开销大于收益；
+- 单写线程批处理**不是解药**：中位 9,255 vs 内联 12,085，慢约 23%；
 - 默认路径 append 在请求所在 worker 内联执行，169.7µs 含编码、日志写、注册（topic/queue 锁、CQ、去重、索引）；
 - `/raft/state` 的 apply/writer 计数器在非 Raft 路径为 0（未埋点）；本轮新增的 `send_{parse,append,post}` 指标覆盖了该路径；
 - 因此剩余差距指向**共享锁竞争**（topic RwLock、per-queue 写锁、CQ mutex），而非批处理缺失。
