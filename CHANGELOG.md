@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 52 补响应头字段（brokerAddr/brokerName/clusterName/version/allAclFileVersion）；10 个测试辅助函数加固。
 - 管理码 27：TRIGGER_DELETE_FILES 触发保留清理（需 admin）。
 - 第 200 轮 full 回归（R769）：`acceptance.sh full` 全绿（313 项 + 迁移基准）。
 - 阶段归档（R768）：313 项与 namesrv/管理码覆盖表，docs/37 数字校正。
