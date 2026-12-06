@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- S1 稳定结果（R821）：预热后 5 次，mq-rust 中位 6,627 TPS vs RocketMQ 4,168。
 - 性能重复与方差（R820）：3 次重复数据、预热参数加入两侧脚本。
 - 性能对比（R819）：bench-rocketmq.sh + 同参数初版对比（发送 3.9k/3.5k TPS，消费 975/978）。
 - 性能对标（R818）：docs/38 规划 + tools/mq-bench 压测器 + mq-rust 首次基线。
