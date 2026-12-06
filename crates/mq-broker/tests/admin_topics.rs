@@ -1497,3 +1497,66 @@ fn broker_config_update_is_visible_in_get() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn pull_commit_offset_updates_consumer_offset() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-pull-commit-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, seq);
+        send.put_ext("producerGroup", "commit-producer");
+        send.put_ext("topic", "commit-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from_static(b"commit-body");
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
+
+    // Pull with a piggybacked commit offset (the clustered-consumer fast path).
+    let mut pull = RemotingCommand::request(request_code::PULL_MESSAGE, 10);
+    pull.put_ext("consumerGroup", "commit-group");
+    pull.put_ext("topic", "commit-topic");
+    pull.put_ext("queueId", "0");
+    pull.put_ext("queueOffset", "0");
+    pull.put_ext("maxMsgNums", "1");
+    pull.put_ext("sysFlag", "0");
+    pull.put_ext("commitOffset", "2");
+    pull.put_ext("suspendTimeoutMillis", "0");
+    pull.put_ext("subscription", "*");
+    pull.put_ext("subVersion", "1");
+    pull.put_ext("expressionType", "TAG");
+    assert_eq!(call(&mut stream, pull).code, response_code::SUCCESS);
+
+    let mut query = RemotingCommand::request(request_code::QUERY_CONSUMER_OFFSET, 11);
+    query.put_ext("consumerGroup", "commit-group");
+    query.put_ext("topic", "commit-topic");
+    query.put_ext("queueId", "0");
+    let response = call(&mut stream, query);
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    let offset = response
+        .ext_fields
+        .as_ref()
+        .and_then(|fields| fields.get("offset"))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(offset, "2", "offset: {offset:?}");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

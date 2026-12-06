@@ -1634,6 +1634,20 @@ async fn handle_command(
         }
         request_code::PULL_MESSAGE => {
             let req = PullMessageRequest::from_ext(ext)?;
+            // 4.9.8 piggybacks an async offset commit on pull requests: commit
+            // the header value for clustered consumers (broadcast consumers keep
+            // offsets locally).
+            if req.commit_offset > 0
+                && !req.consumer_group.is_empty()
+                && !config.store.is_broadcast_consumer(&req.consumer_group)
+            {
+                config.store.update_offset(
+                    &req.consumer_group,
+                    &req.topic,
+                    req.queue_id,
+                    req.commit_offset,
+                );
+            }
             if config.broker_is_slave && !config.slave_read_enable {
                 let min_offset = config.store.min_offset(&req.topic, req.queue_id);
                 let max_offset = config.store.max_offset(&req.topic, req.queue_id);
