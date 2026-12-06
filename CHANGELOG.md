@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- Grafana 仪表盘新增 KV Entries / ACL Accounts / ACL Denied 三个面板。
 - /metrics 新增 mq_broker_acl_denied_total（签名/admin/topic/group 拒绝计数）。
 - /metrics 新增 mq_broker_kv_entries 与 mq_broker_acl_accounts。
 - 阶段收口（R780）：315 项与已知缺口汇总，docs/37 数字校正。
