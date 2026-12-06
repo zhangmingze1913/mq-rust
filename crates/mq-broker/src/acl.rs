@@ -190,6 +190,11 @@ impl AclPolicy {
     }
 
     /// 4.9.8 `admin: true` accounts may run broker-management commands.
+    /// Number of configured accounts (for the metrics gauge).
+    pub fn account_count(&self) -> usize {
+        self.accounts.len()
+    }
+
     /// All accounts, for persisting runtime updates.
     pub fn runtime_snapshot(&self) -> Vec<AclAccount> {
         self.accounts.values().cloned().collect()

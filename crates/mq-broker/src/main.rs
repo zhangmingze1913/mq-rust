@@ -808,6 +808,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     {
         let stats_store = Arc::clone(&store);
         let stats_metrics = Arc::clone(&metrics);
+        let stats_acl = acl_policy.clone();
         tokio::spawn(async move {
             loop {
                 let (topics, queues, messages, body_bytes) = stats_store.stats();
@@ -822,6 +823,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 stats_metrics
                     .commitlog_bytes
                     .store(stats_store.commitlog_bytes(), Relaxed);
+                stats_metrics
+                    .kv_entries
+                    .store(mq_broker::server::broker_kv_count(), Relaxed);
+                let accounts = stats_acl
+                    .as_ref()
+                    .map(|policy| policy.read().unwrap().account_count() as u64)
+                    .unwrap_or(0);
+                stats_metrics.acl_accounts.store(accounts, Relaxed);
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             }
         });

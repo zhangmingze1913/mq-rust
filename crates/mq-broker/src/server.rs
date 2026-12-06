@@ -247,6 +247,11 @@ fn save_broker_kv(root: &std::path::Path) {
     }
 }
 
+/// Number of broker KV entries (for the metrics gauge).
+pub fn broker_kv_count() -> u64 {
+    broker_kv().lock().unwrap().len() as u64
+}
+
 fn broker_kv() -> &'static std::sync::Mutex<HashMap<(String, String), String>> {
     BROKER_KV.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
