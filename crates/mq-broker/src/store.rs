@@ -1660,13 +1660,56 @@ impl BrokerStore {
         Ok(())
     }
 
+    /// Count valid 20-byte CQ entries, stopping at the first zero-filled slot.
+    ///
+    /// RocketMQ preallocates each CQ segment to 300,000 entries (6 MB), so the file
+    /// size is not the message count; mq-rust's own segments are exact-sized and
+    /// simply run to EOF.
+    fn cq_valid_entries(queue_dir: &std::path::Path) -> i64 {
+        let Ok(entries) = std::fs::read_dir(queue_dir) else {
+            return 0;
+        };
+        let mut files: Vec<std::path::PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file())
+            .collect();
+        files.sort();
+        let mut total = 0i64;
+        for file in files {
+            let Ok(data) = std::fs::read(&file) else {
+                continue;
+            };
+            let slots = data.len() / 20;
+            let mut count = 0usize;
+            for chunk in data.chunks_exact(20) {
+                let offset = i64::from_be_bytes(chunk[0..8].try_into().unwrap());
+                let size = i32::from_be_bytes(chunk[8..12].try_into().unwrap());
+                if offset == 0 && size == 0 {
+                    break;
+                }
+                count += 1;
+            }
+            total += count as i64;
+            if count < slots {
+                break;
+            }
+        }
+        total
+    }
+
     /// Build the topic/queue table from the ConsumeQueue directory tree without
     /// decoding any commitlog message.
     fn load_lazy_queues(&self) -> Result<bool> {
         let Some(root) = &self.cq_root else {
             return Ok(false);
         };
-        let cq_root = root.join("cq");
+        // 4.9.8 stores CQ under `consumequeue/`; mq-rust uses `cq/`.
+        let cq_root = if root.join("cq").is_dir() {
+            root.join("cq")
+        } else {
+            root.join("consumequeue")
+        };
         let Ok(entries) = std::fs::read_dir(&cq_root) else {
             // No CQ directory means an empty store; still a successful lazy open.
             return Ok(true);
@@ -1683,16 +1726,7 @@ impl BrokerStore {
                 // A CQ entry is 20 bytes (i64 offset + i32 size + i64 tag hash);
                 // deriving the length from file sizes avoids opening and
                 // scanning every segment during a lazy start.
-                let mut len = 0i64;
-                if let Ok(entries) = std::fs::read_dir(&queue_dir) {
-                    for entry in entries.flatten() {
-                        if let Ok(meta) = entry.metadata() {
-                            if meta.is_file() {
-                                len += (meta.len() / 20) as i64;
-                            }
-                        }
-                    }
-                }
+                let len = Self::cq_valid_entries(&queue_dir);
                 let base = self.lazy_base_offset(&topic, queue_id);
                 queues.push(RwLock::new(QueueState {
                     messages: Vec::new(),
@@ -2695,12 +2729,22 @@ impl BrokerStore {
     fn cq_path(&self, topic: &str, queue_id: i32) -> Option<PathBuf> {
         let root = self.cq_root.as_ref()?;
         let topic_dir = topic.replace(['/', '\\', ':'], "_");
-        Some(
-            root.join("cq")
-                .join(topic_dir)
-                .join(queue_id.to_string())
-                .join("00000000000000000000"),
-        )
+        let queue = queue_id.to_string();
+        let segment = "00000000000000000000";
+        let modern = root.join("cq").join(&topic_dir).join(&queue).join(segment);
+        if modern.exists() {
+            return Some(modern);
+        }
+        // 4.9.8 stores consume queues under `consumequeue/`.
+        let legacy = root
+            .join("consumequeue")
+            .join(&topic_dir)
+            .join(&queue)
+            .join(segment);
+        if legacy.exists() {
+            return Some(legacy);
+        }
+        Some(modern)
     }
 
     pub fn set_replica_writer(&self, tx: Sender<ReplicaCmd>) {
@@ -3630,9 +3674,27 @@ impl BrokerStore {
                     .map(|q| q.read().unwrap().base_offset)
             })
             .unwrap_or(0);
-        let len = base + cq.len() as i64;
+        // A preallocated RocketMQ segment reports 300k entries from its size;
+        // the lazy seed holds the real count. Zero-filled slots end the run.
+        let seeded = self
+            .topics
+            .read()
+            .unwrap()
+            .get(topic)
+            .cloned()
+            .and_then(|t| {
+                t.read()
+                    .unwrap()
+                    .queues
+                    .get(queue_id as usize)
+                    .map(|q| q.read().unwrap().len)
+            })
+            .unwrap_or(cq.len() as i64);
+        let len = base + seeded;
         let start = offset.max(base).min(len);
-        let entries = cq.read((start - base) as u64, max).ok()?;
+        let mut entries = cq.read((start - base) as u64, max).ok()?;
+        entries.retain(|entry| entry.commitlog_offset != 0 || entry.msg_size != 0);
+        entries.truncate((len - start).max(0) as usize);
         let mut out = Vec::with_capacity(entries.len());
         // A queue is always appended to the same CommitLog shard.
         let shard = queue_id.rem_euclid(self.shards as i32) as usize;
@@ -5509,6 +5571,49 @@ mod lite_subscription_tests {
         );
         assert!(store.lite_subscriptions("g", "bind").is_empty());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod lazy_rocketmq_cq_tests {
+    use super::*;
+
+    #[test]
+    fn lazy_seeds_preallocated_rocketmq_consumequeue() {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-cq-lazy-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let queue_dir = dir.join("consumequeue").join("RealTopic").join("0");
+        std::fs::create_dir_all(&queue_dir).unwrap();
+        let mut data = vec![0u8; 6_000_000];
+        for index in 0..2usize {
+            let base = index * 20;
+            data[base..base + 8].copy_from_slice(&((index as i64 + 1) * 392).to_be_bytes());
+            data[base + 8..base + 12].copy_from_slice(&196i32.to_be_bytes());
+        }
+        std::fs::write(queue_dir.join("00000000000000000000"), &data).unwrap();
+
+        let store = BrokerStore::open_lazy_with_options(
+            &dir,
+            1,
+            1,
+            false,
+            256 * 1024 * 1024,
+            false,
+            false,
+            false,
+            mq_store::RecordFormat::RocketMq,
+        )
+        .expect("lazy open");
+        assert_eq!(store.topic_names(), vec!["RealTopic".to_string()]);
+        assert_eq!(store.max_offset("RealTopic", 0), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
