@@ -29,6 +29,12 @@ pub struct Metrics {
     pub send_latency_buckets: [AtomicU64; 11],
     pub send_latency_sum_us: AtomicU64,
     pub send_latency_count: AtomicU64,
+    pub send_parse_us_sum: AtomicU64,
+    pub send_parse_count: AtomicU64,
+    pub send_append_us_sum: AtomicU64,
+    pub send_append_count: AtomicU64,
+    pub send_post_us_sum: AtomicU64,
+    pub send_post_count: AtomicU64,
     pub store_queues: AtomicU64,
     pub store_messages: AtomicU64,
     pub store_body_bytes: AtomicU64,
@@ -52,6 +58,17 @@ impl Metrics {
         self.send_latency_sum_us
             .fetch_add(micros, Ordering::Relaxed);
         self.send_latency_count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Record the SEND phase breakdown (microseconds).
+    pub fn observe_send_phase(&self, phase: &str, micros: u64) {
+        let (sum, count) = match phase {
+            "parse" => (&self.send_parse_us_sum, &self.send_parse_count),
+            "append" => (&self.send_append_us_sum, &self.send_append_count),
+            _ => (&self.send_post_us_sum, &self.send_post_count),
+        };
+        sum.fetch_add(micros, Ordering::Relaxed);
+        count.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn render(&self) -> String {
@@ -101,6 +118,37 @@ impl Metrics {
         const SEND_BUCKETS: [u64; 10] = [
             100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000,
         ];
+        for (name, sum, count, help) in [
+            (
+                "parse",
+                &self.send_parse_us_sum,
+                &self.send_parse_count,
+                "SEND_MESSAGE parse/extract phase",
+            ),
+            (
+                "append",
+                &self.send_append_us_sum,
+                &self.send_append_count,
+                "SEND_MESSAGE store append phase",
+            ),
+            (
+                "post",
+                &self.send_post_us_sum,
+                &self.send_post_count,
+                "SEND_MESSAGE post-append phase",
+            ),
+        ] {
+            out.push_str(&format!("# HELP mq_broker_send_{name}_us {help}\n"));
+            out.push_str(&format!("# TYPE mq_broker_send_{name}_us counter\n"));
+            out.push_str(&format!(
+                "mq_broker_send_{name}_us_sum {}\n",
+                sum.load(Ordering::Relaxed)
+            ));
+            out.push_str(&format!(
+                "mq_broker_send_{name}_us_count {}\n",
+                count.load(Ordering::Relaxed)
+            ));
+        }
         out.push_str("# HELP mq_broker_send_latency_us SEND_MESSAGE handling latency\n");
         out.push_str("# TYPE mq_broker_send_latency_us histogram\n");
         for (index, bound) in SEND_BUCKETS.iter().enumerate() {

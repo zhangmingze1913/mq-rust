@@ -1311,6 +1311,9 @@ async fn handle_command(
                 body: cmd.body,
                 properties: req.properties,
             };
+            config
+                .metrics
+                .observe_send_phase("parse", send_started.elapsed().as_micros() as u64);
             let append_started = std::time::Instant::now();
             let saved = if is_transaction {
                 config.store.prepare_half(msg)?
@@ -1385,6 +1388,10 @@ async fn handle_command(
                     }
                 }
             };
+            config
+                .metrics
+                .observe_send_phase("append", append_started.elapsed().as_micros() as u64);
+            let post_started = std::time::Instant::now();
             let append_elapsed_ms = append_started.elapsed().as_millis() as u64;
             if is_transaction {
                 if let Some(raft) = &config.raft {
@@ -1500,6 +1507,9 @@ async fn handle_command(
                 },
             }
             .apply(&mut resp);
+            config
+                .metrics
+                .observe_send_phase("post", post_started.elapsed().as_micros() as u64);
             config
                 .metrics
                 .observe_send_latency(send_started.elapsed().as_micros() as u64);
