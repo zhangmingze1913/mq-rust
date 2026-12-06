@@ -85,6 +85,7 @@ public final class Bench {
                     producer.start();
                     start.await();
                     long perThread = count / threads;
+                    CountDownLatch asyncDone = new CountDownLatch((int) perThread);
                     for (long i = 0; i < perThread; i++) {
                         Message message = new Message(topic, body);
                         long begin = System.nanoTime();
@@ -94,11 +95,13 @@ public final class Bench {
                                     @Override
                                     public void onSuccess(SendResult sendResult) {
                                         ok.incrementAndGet();
+                                        asyncDone.countDown();
                                     }
 
                                     @Override
                                     public void onException(Throwable e) {
                                         failed.incrementAndGet();
+                                        asyncDone.countDown();
                                     }
                                 });
                             } else {
@@ -110,6 +113,9 @@ public final class Bench {
                         } catch (Exception e) {
                             failed.incrementAndGet();
                         }
+                    }
+                    if (async) {
+                        asyncDone.await();
                     }
                 } catch (Exception e) {
                     failed.addAndGet(count / threads);

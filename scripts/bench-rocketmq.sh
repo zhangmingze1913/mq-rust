@@ -14,6 +14,10 @@ MODE=${2:-all}
 SIZE=${3:-1024}
 COUNT=${4:-20000}
 THREADS=${5:-4}
+ASYNC_FLAG=""
+for arg in "$@"; do
+    [ "$arg" = "--async" ] && ASYNC_FLAG="--async"
+done
 BROKER_PORT=$((PORT + 11))
 WORK=$(mktemp -d)
 HOME_DIR="$WORK/home"
@@ -101,7 +105,7 @@ if [ "$WARMUP" -gt 0 ] && [ "$MODE" = "send" ]; then
 fi
 if [ "$MODE" = "send" ] || [ "$MODE" = "all" ]; then
     timeout 180 java -cp "$CP_BENCH" dev.mqrust.Bench send \
-        --namesrv "$NS" --topic BenchTest --size "$SIZE" --count "$COUNT" --threads "$THREADS"
+        --namesrv "$NS" --topic BenchTest --size "$SIZE" --count "$COUNT" --threads "$THREADS" $ASYNC_FLAG
 fi
 if [ "$MODE" = "consume" ] || [ "$MODE" = "all" ]; then
     timeout 180 java -cp "$CP_BENCH" dev.mqrust.Bench consume \
