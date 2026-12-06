@@ -193,18 +193,6 @@ pub fn load_broker_kv(root: &std::path::Path) {
     }
 }
 
-/// Load runtime ACL changes persisted by UPDATE_AND_CREATE_ACL_CONFIG.
-pub fn load_runtime_acl(root: &std::path::Path, policy: &std::sync::RwLock<crate::acl::AclPolicy>) {
-    let path = root.join("acl-runtime.json");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return;
-    };
-    match serde_json::from_str::<Vec<crate::acl::AclAccount>>(&text) {
-        Ok(accounts) => policy.write().unwrap().merge_accounts(accounts),
-        Err(err) => tracing::warn!(path = %path.display(), %err, "cannot parse runtime acl"),
-    }
-}
-
 fn save_runtime_acl(root: &std::path::Path, policy: &std::sync::RwLock<crate::acl::AclPolicy>) {
     let accounts = policy.read().unwrap().runtime_snapshot();
     let path = root.join("acl-runtime.json");

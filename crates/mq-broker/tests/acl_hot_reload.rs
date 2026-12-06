@@ -61,6 +61,133 @@ fn signed(code: i32, opaque: i32, access_key: &str, secret: &str) -> RemotingCom
     cmd
 }
 
+fn signed_with(
+    code: i32,
+    opaque: i32,
+    access_key: &str,
+    secret: &str,
+    extra: &[(&str, &str)],
+) -> RemotingCommand {
+    let mut cmd = RemotingCommand::request(code, opaque);
+    cmd.put_ext("AccessKey", access_key);
+    for (key, value) in extra {
+        cmd.put_ext(*key, *value);
+    }
+    let mut fields: Vec<(&String, &String)> = cmd.ext_fields.as_ref().unwrap().iter().collect();
+    fields.sort_by(|a, b| a.0.cmp(b.0));
+    let values: String = fields
+        .into_iter()
+        .map(|(_, value)| value.as_str())
+        .collect();
+    let signature = mq_broker::hmac::rocketmq_signature(secret, &values, &cmd.body);
+    cmd.put_ext("Signature", &signature);
+    cmd
+}
+
+#[test]
+fn runtime_accounts_survive_acl_reload() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-acl-reload-runtime-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let acl = dir.join("plain_acl.yml");
+    std::fs::write(
+        &acl,
+        "accounts:\n  - accessKey: admin-key\n    secretKey: admin-secret\n    admin: true\n",
+    )
+    .unwrap();
+
+    let port = free_port();
+    let admin = free_port();
+    let metrics = free_port();
+    let log = std::fs::File::create(dir.join("broker.log")).unwrap();
+    let err = log.try_clone().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mq-broker"));
+    command
+        .arg("--listen")
+        .arg(format!("127.0.0.1:{port}"))
+        .arg("--advertise-addr")
+        .arg(format!("127.0.0.1:{port}"))
+        .arg("--store-root")
+        .arg(&dir)
+        .arg("--queues")
+        .arg("1")
+        .arg("--acl-file")
+        .arg(&acl)
+        .arg("--acl-reload-ms")
+        .arg("500")
+        .arg("--admin-listen")
+        .arg(format!("127.0.0.1:{admin}"))
+        .arg("--metrics-listen")
+        .arg(format!("127.0.0.1:{metrics}"))
+        .arg("--audit-path")
+        .arg(dir.join("audit.log"))
+        .arg("--inbox-path")
+        .arg(dir.join("inbox.log"))
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(err));
+    let broker = Broker {
+        child: command.spawn().expect("spawn mq-broker"),
+        dir: dir.clone(),
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    // Add a runtime admin account.
+    let created = call(
+        &mut stream,
+        signed_with(
+            50,
+            1,
+            "admin-key",
+            "admin-secret",
+            &[
+                ("accessKey", "runtime-key"),
+                ("secretKey", "runtime-secret"),
+                ("admin", "true"),
+            ],
+        ),
+    );
+    assert_eq!(created.code, response_code::SUCCESS, "{created:?}");
+    assert_eq!(
+        call(&mut stream, signed(52, 2, "runtime-key", "runtime-secret")).code,
+        response_code::SUCCESS
+    );
+
+    // Touch the acl file, wait for at least one reload, then check again.
+    std::fs::write(
+        &acl,
+        "accounts:\n  - accessKey: admin-key\n    secretKey: admin-secret\n    admin: true\n  - accessKey: user-key\n    secretKey: user-secret\n    defaultTopicPerm: ANY\n",
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    let after_reload = call(&mut stream, signed(52, 3, "runtime-key", "runtime-secret"));
+    assert_eq!(
+        after_reload.code,
+        response_code::SUCCESS,
+        "runtime account lost after acl reload: {after_reload:?}"
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn acl_file_is_hot_reloaded() {
     let dir = std::env::temp_dir().join(format!(

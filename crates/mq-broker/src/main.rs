@@ -539,9 +539,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             })
             .unwrap_or_default(),
     );
+    let acl_runtime_path = std::path::Path::new(&store_root).join("acl-runtime.json");
     let acl_policy = match &args.acl_file {
         Some(path) => Some(Arc::new(std::sync::RwLock::new(
-            mq_broker::acl::AclPolicy::load(path)
+            mq_broker::acl::AclPolicy::load_with_runtime(path, &acl_runtime_path)
                 .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?,
         ))),
         None => None,
@@ -549,10 +550,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let (Some(path), Some(policy)) = (&args.acl_file, &acl_policy) {
         let path = path.clone();
         let policy = Arc::clone(policy);
+        let runtime_path = acl_runtime_path.clone();
         let interval = args.acl_reload_ms.max(500);
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_millis(interval));
-            if let Ok(next) = mq_broker::acl::AclPolicy::load(&path) {
+            if let Ok(next) = mq_broker::acl::AclPolicy::load_with_runtime(&path, &runtime_path) {
                 *policy.write().unwrap() = next;
                 tracing::info!("acl policy reloaded");
             }
@@ -1061,10 +1063,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         consumers,
         delivery_notify: Arc::clone(&delivery_notify),
     };
-    // R758: merge ACL accounts added at runtime (50) over the acl file.
-    if let Some(policy) = &config.acl_policy {
-        mq_broker::server::load_runtime_acl(config.store.root(), policy);
-    }
     // R752: restore broker KV entries persisted by PUT_KV_CONFIG.
     mq_broker::server::load_broker_kv(config.store.root());
     tracing::info!(namesrv = %namesrv, "broker configured (static route in R1)");

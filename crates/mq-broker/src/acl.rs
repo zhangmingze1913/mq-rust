@@ -95,6 +95,20 @@ pub struct AclPolicy {
 }
 
 impl AclPolicy {
+    /// Load the acl file and merge accounts persisted by runtime updates.
+    pub fn load_with_runtime(path: &str, runtime: &std::path::Path) -> Result<Self, String> {
+        let mut policy = Self::load(path)?;
+        if let Ok(text) = std::fs::read_to_string(runtime) {
+            match serde_json::from_str::<Vec<AclAccount>>(&text) {
+                Ok(accounts) => policy.merge_accounts(accounts),
+                Err(err) => {
+                    tracing::warn!(path = %runtime.display(), %err, "cannot parse runtime acl")
+                }
+            }
+        }
+        Ok(policy)
+    }
+
     pub fn load(path: &str) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         if text.trim_start().starts_with('{') {
