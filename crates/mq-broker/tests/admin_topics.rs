@@ -1917,3 +1917,57 @@ fn reset_consumer_offset_in_broker_by_time() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn clean_unused_topic_removes_empty_topics() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-clean316-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let mut create = RemotingCommand::request(17, 1);
+    create.put_ext("topic", "unused-316");
+    create.put_ext("defaultTopicQueueNums", "1");
+    create.body = bytes::Bytes::from_static(
+        br#"{"topicName":"unused-316","readQueueNums":1,"writeQueueNums":1,"perm":6,"topicFilterType":"SINGLE_TAG","topicSysFlag":0,"order":false}"#,
+    );
+    assert_eq!(call(&mut stream, create).code, response_code::SUCCESS);
+
+    let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, 2);
+    send.put_ext("producerGroup", "clean316-producer");
+    send.put_ext("topic", "used-316");
+    send.put_ext("queueId", "0");
+    send.put_ext("sysFlag", "0");
+    send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+    send.put_ext("flag", "0");
+    send.body = bytes::Bytes::from_static(b"used-body");
+    assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+
+    let response = call(&mut stream, RemotingCommand::request(316, 3));
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    assert!(response
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("unused topic"));
+
+    let topics = call(&mut stream, RemotingCommand::request(21, 4));
+    let body: serde_json::Value = serde_json::from_slice(&topics.body).expect("topics json");
+    let table = body["topicConfigTable"].as_object().expect("table");
+    assert!(table.get("unused-316").is_none(), "unused topic remained");
+    assert!(table.get("used-316").is_some(), "used topic was removed");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

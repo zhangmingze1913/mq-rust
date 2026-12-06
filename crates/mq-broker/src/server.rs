@@ -2704,6 +2704,30 @@ async fn handle_command(
                     .with_body(bytes::Bytes::from(body.to_string())),
             ))
         }
+        316 => {
+            // 4.9.8 CLEAN_UNUSED_TOPIC: drop topics that hold no messages.
+            let mut removed = Vec::new();
+            for topic in config.store.topic_names() {
+                if topic.starts_with("RMQ_SYS_")
+                    || topic.starts_with("%RETRY%")
+                    || topic == "TBW102"
+                    || topic == crate::store::SCHEDULE_TOPIC
+                {
+                    continue;
+                }
+                let empty = (0..config.store.queue_nums()).all(|queue| {
+                    config.store.max_offset(&topic, queue) <= config.store.min_offset(&topic, queue)
+                });
+                if empty {
+                    config.store.delete_topic(&topic);
+                    removed.push(topic);
+                }
+            }
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_remark(format!("removed {} unused topic(s)", removed.len())),
+            ))
+        }
         request_code::DELETE_EXPIRED_COMMITLOG => {
             // Retention already drops messages/queues; deleting segments that
             // are fully below every queue's earliest retained message is the
