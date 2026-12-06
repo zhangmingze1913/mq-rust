@@ -46,7 +46,7 @@ NAMESRV_PID=$!
     --metrics-listen "127.0.0.1:$((BROKER_PORT + 1))" \
     --admin-listen "127.0.0.1:$((BROKER_PORT + 2))" \
     --audit-path "$DIR/audit.log" \
-    --inbox-path "$DIR/inbox.log" >"$BROKER_LOG" 2>&1 &
+    --inbox-path "$DIR/inbox.log" ${BROKER_ARGS:-} >"$BROKER_LOG" 2>&1 &
 BROKER_PID=$!
 
 for port in "$PORT" "$BROKER_PORT"; do
