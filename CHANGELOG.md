@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- K8s 可行性评估（R848）：多节点受限，新增 raft3-emptydir 测试覆盖。
 - group-commit 数据补全 + quick 回归（R847）：中位 9,255；quick 一次通过。
 - 性能限制归档（R846）：异步差 29% 根因锁竞争，列入已知限制。
 - 写线程对比（R845）：group-commit 更慢，异步瓶颈为锁竞争。
