@@ -1060,6 +1060,10 @@ async fn handle_command(
             _ => false,
         };
         if !valid {
+            config
+                .metrics
+                .acl_denied_total
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return Ok(Some(
                 RemotingCommand::response(response_code::NO_PERMISSION, opaque)
                     .with_remark("invalid AccessKey/Signature"),
@@ -1122,6 +1126,10 @@ async fn handle_command(
                 action,
                 &peer_ip,
             ) {
+                config
+                    .metrics
+                    .acl_denied_total
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return Ok(Some(
                     RemotingCommand::response(response_code::NO_PERMISSION, opaque)
                         .with_remark(format!("ACL permission denied for topic {topic}")),
@@ -1139,6 +1147,10 @@ async fn handle_command(
                     action,
                     &peer_ip,
                 ) {
+                    config
+                        .metrics
+                        .acl_denied_total
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     return Ok(Some(
                         RemotingCommand::response(response_code::NO_PERMISSION, opaque)
                             .with_remark(format!("ACL permission denied for group {group}")),
@@ -1171,6 +1183,10 @@ async fn handle_command(
             _ => false,
         };
         if !valid {
+            config
+                .metrics
+                .acl_denied_total
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return Ok(Some(
                 RemotingCommand::response(response_code::NO_PERMISSION, opaque)
                     .with_remark("invalid AccessKey/Signature"),

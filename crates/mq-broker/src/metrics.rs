@@ -25,6 +25,7 @@ pub struct Metrics {
     pub store_topics: AtomicU64,
     pub kv_entries: AtomicU64,
     pub acl_accounts: AtomicU64,
+    pub acl_denied_total: AtomicU64,
     pub store_queues: AtomicU64,
     pub store_messages: AtomicU64,
     pub store_body_bytes: AtomicU64,
@@ -80,6 +81,12 @@ impl Metrics {
         out.push_str(&format!(
             "mq_broker_kv_entries {}\n",
             self.kv_entries.load(Ordering::Relaxed)
+        ));
+        out.push_str("# HELP mq_broker_acl_denied_total Requests rejected by ACL\n");
+        out.push_str("# TYPE mq_broker_acl_denied_total counter\n");
+        out.push_str(&format!(
+            "mq_broker_acl_denied_total {}\n",
+            self.acl_denied_total.load(Ordering::Relaxed)
         ));
         out.push_str("# HELP mq_broker_acl_accounts Accounts in the ACL policy\n");
         out.push_str("# TYPE mq_broker_acl_accounts gauge\n");
