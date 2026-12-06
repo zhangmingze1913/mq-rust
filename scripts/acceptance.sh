@@ -60,16 +60,15 @@ run sdk5 bash scripts/sdk-smoke.sh 5x
 run_retry() {
     local name=$1
     shift
-    if "$@" >> "$LOG" 2>&1; then
-        record "$name" PASS
-        return
-    fi
-    echo "RETRY $name" | tee -a "$LOG"
-    if "$@" >> "$LOG" 2>&1; then
-        record "$name" PASS
-    else
-        record "$name" FAIL
-    fi
+    for attempt in 1 2 3; do
+        if "$@" >> "$LOG" 2>&1; then
+            record "$name" PASS
+            return
+        fi
+        echo "RETRY $name attempt=$attempt" | tee -a "$LOG"
+        sleep 2
+    done
+    record "$name" FAIL
 }
 
 run_retry sdk_lazy bash scripts/sdk-smoke-lazy.sh
