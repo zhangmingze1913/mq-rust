@@ -3330,6 +3330,42 @@ async fn handle_command(
             )
             .await
         }
+        324 | 325 => {
+            // SEND_REPLY_MESSAGE / SEND_REPLY_MESSAGE_V2: push the reply to the
+            // producer that asked for it (PUSH_REPLY_MESSAGE_TO_CLIENT 326).
+            // 4.9.8 also waits for the client's response and can store the reply
+            // when storeReplyMessageEnable is on; here the push is
+            // fire-and-forget and storing is left to the caller's reply topic.
+            let properties = request_field(ext, &cmd.body, "properties");
+            let sender_id = properties
+                .split('\u{1}')
+                .find_map(|entry| entry.strip_prefix("REPLY_TO_CLIENT\u{2}"))
+                .map(str::to_string)
+                .or_else(|| request_field(ext, &cmd.body, "REPLY_TO_CLIENT").into());
+            let sender_id = match sender_id {
+                Some(id) if !id.is_empty() => id,
+                _ => {
+                    return Ok(Some(
+                        RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                            .with_remark("reply message properties[REPLY_TO_CLIENT] is missing"),
+                    ));
+                }
+            };
+            let mut push = RemotingCommand::request(326, opaque);
+            push.ext_fields = cmd.ext_fields.clone();
+            push.body = cmd.body.clone();
+            if !config.producers.send_to_client(&sender_id, push) {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque).with_remark(
+                        format!("push reply message fail, channel of <{sender_id}> not found"),
+                    ),
+                ));
+            }
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_remark("reply message pushed to client"),
+            ))
+        }
         213 => {
             // 4.9.8 ADJUST_CONSUMER_THREAD_POOL: broker proxies the request to
             // the consumer client and returns its response.
@@ -3481,6 +3517,7 @@ async fn handle_command(
                             if let Some(group) = producer.get("groupName").and_then(|v| v.as_str())
                             {
                                 config.producers.register(group, sender.clone());
+                                config.producers.register_client(client_id, sender.clone());
                                 config
                                     .store
                                     .register_producer(group, client_id, &peer.to_string());
@@ -3497,6 +3534,9 @@ async fn handle_command(
             Ok(Some(resp))
         }
         request_code::UNREGISTER_CLIENT => {
+            if let Some(client_id) = ext.and_then(|m| m.get("clientID")) {
+                config.producers.remove_client(client_id);
+            }
             let client_id = if let Some(id) = ext.and_then(|m| m.get("clientID")) {
                 Some(id.to_string())
             } else {

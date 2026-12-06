@@ -12,6 +12,9 @@ use tokio::sync::mpsc::UnboundedSender;
 #[derive(Default)]
 pub struct ProducerConnections {
     inner: RwLock<HashMap<String, Vec<UnboundedSender<RemotingCommand>>>>,
+    /// clientId -> sender, used by SEND_REPLY_MESSAGE (324/325) to push the
+    /// reply to the producer that asked for it (PUSH_REPLY_MESSAGE_TO_CLIENT 326).
+    by_client: RwLock<HashMap<String, UnboundedSender<RemotingCommand>>>,
 }
 
 impl ProducerConnections {
@@ -21,6 +24,32 @@ impl ProducerConnections {
         if !list.iter().any(|s| s.same_channel(&sender)) {
             list.push(sender);
         }
+    }
+
+    /// Register the same connection under its clientId as well.
+    pub fn register_client(&self, client_id: &str, sender: UnboundedSender<RemotingCommand>) {
+        if client_id.is_empty() {
+            return;
+        }
+        self.by_client
+            .write()
+            .unwrap()
+            .insert(client_id.to_string(), sender);
+    }
+
+    /// Send to the producer connection registered for `client_id`.
+    pub fn send_to_client(&self, client_id: &str, cmd: RemotingCommand) -> bool {
+        self.by_client
+            .read()
+            .unwrap()
+            .get(client_id)
+            .map(|sender| sender.send(cmd).is_ok())
+            .unwrap_or(false)
+    }
+
+    /// Drop the clientId entry for a disconnecting client.
+    pub fn remove_client(&self, client_id: &str) {
+        self.by_client.write().unwrap().remove(client_id);
     }
 
     /// Send to any live connection of `group`; returns false if none accepted.
@@ -51,6 +80,18 @@ mod tests {
         assert!(reg.send("g", RemotingCommand::request(39, 1)));
         assert!(rx.try_recv().is_ok());
         assert!(!reg.send("missing", RemotingCommand::request(39, 2)));
+    }
+
+    #[test]
+    fn registers_and_sends_by_client_id() {
+        let reg = ProducerConnections::default();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        reg.register_client("cid-1", tx);
+        assert!(reg.send_to_client("cid-1", RemotingCommand::request(326, 3)));
+        assert!(rx.try_recv().is_ok());
+        assert!(!reg.send_to_client("missing", RemotingCommand::request(326, 4)));
+        reg.remove_client("cid-1");
+        assert!(!reg.send_to_client("cid-1", RemotingCommand::request(326, 5)));
     }
 }
 
