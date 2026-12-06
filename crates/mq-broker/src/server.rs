@@ -1232,6 +1232,7 @@ async fn handle_command(
     }
     match cmd.code {
         request_code::SEND_MESSAGE | request_code::SEND_MESSAGE_V2 => {
+            let send_started = std::time::Instant::now();
             let Some(_inflight) = InflightGuard::acquire() else {
                 return Ok(Some(RemotingCommand::response(
                     response_code::SYSTEM_BUSY,
@@ -1497,6 +1498,9 @@ async fn handle_command(
                 },
             }
             .apply(&mut resp);
+            config
+                .metrics
+                .observe_send_latency(send_started.elapsed().as_micros() as u64);
             Ok(Some(resp))
         }
         request_code::SEND_BATCH_MESSAGE => {

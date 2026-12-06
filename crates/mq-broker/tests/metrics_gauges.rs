@@ -135,3 +135,47 @@ fn metrics_expose_kv_and_acl_gauges() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn metrics_expose_send_latency_histogram() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-send-hist-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port, metrics) = start(&dir);
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut send = RemotingCommand::request(mq_protocol::request_code::SEND_MESSAGE, 1);
+    send.put_ext("producerGroup", "hist-producer");
+    send.put_ext("topic", "hist-topic");
+    send.put_ext("queueId", "0");
+    send.put_ext("sysFlag", "0");
+    send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+    send.put_ext("flag", "0");
+    send.body = bytes::Bytes::from_static(b"hist-body");
+    assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+
+    let text = scrape(metrics);
+    assert!(text.contains("200 OK"), "response: {text}");
+    assert!(
+        text.contains("mq_broker_send_latency_us_bucket{le=\"+Inf\"} 1"),
+        "metrics: {text}"
+    );
+    assert!(
+        text.contains("mq_broker_send_latency_us_count 1"),
+        "metrics: {text}"
+    );
+
+    drop(stream);
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

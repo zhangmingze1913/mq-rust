@@ -26,6 +26,9 @@ pub struct Metrics {
     pub kv_entries: AtomicU64,
     pub acl_accounts: AtomicU64,
     pub acl_denied_total: AtomicU64,
+    pub send_latency_buckets: [AtomicU64; 11],
+    pub send_latency_sum_us: AtomicU64,
+    pub send_latency_count: AtomicU64,
     pub store_queues: AtomicU64,
     pub store_messages: AtomicU64,
     pub store_body_bytes: AtomicU64,
@@ -36,6 +39,19 @@ pub struct Metrics {
 impl Metrics {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Record one SEND_MESSAGE latency sample (microseconds).
+    pub fn observe_send_latency(&self, micros: u64) {
+        const BOUNDS: [u64; 10] = [
+            100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000,
+        ];
+        if let Some(index) = BOUNDS.iter().position(|bound| micros <= *bound) {
+            self.send_latency_buckets[index].fetch_add(1, Ordering::Relaxed);
+        }
+        self.send_latency_sum_us
+            .fetch_add(micros, Ordering::Relaxed);
+        self.send_latency_count.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn render(&self) -> String {
@@ -81,6 +97,32 @@ impl Metrics {
         out.push_str(&format!(
             "mq_broker_kv_entries {}\n",
             self.kv_entries.load(Ordering::Relaxed)
+        ));
+        const SEND_BUCKETS: [u64; 10] = [
+            100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000,
+        ];
+        out.push_str("# HELP mq_broker_send_latency_us SEND_MESSAGE handling latency\n");
+        out.push_str("# TYPE mq_broker_send_latency_us histogram\n");
+        for (index, bound) in SEND_BUCKETS.iter().enumerate() {
+            let count: u64 = self.send_latency_buckets[..=index]
+                .iter()
+                .map(|bucket| bucket.load(Ordering::Relaxed))
+                .sum();
+            out.push_str(&format!(
+                "mq_broker_send_latency_us_bucket{{le=\"{bound}\"}} {count}\n"
+            ));
+        }
+        out.push_str(&format!(
+            "mq_broker_send_latency_us_bucket{{le=\"+Inf\"}} {}\n",
+            self.send_latency_count.load(Ordering::Relaxed)
+        ));
+        out.push_str(&format!(
+            "mq_broker_send_latency_us_sum {}\n",
+            self.send_latency_sum_us.load(Ordering::Relaxed)
+        ));
+        out.push_str(&format!(
+            "mq_broker_send_latency_us_count {}\n",
+            self.send_latency_count.load(Ordering::Relaxed)
         ));
         out.push_str("# HELP mq_broker_acl_denied_total Requests rejected by ACL\n");
         out.push_str("# TYPE mq_broker_acl_denied_total counter\n");
