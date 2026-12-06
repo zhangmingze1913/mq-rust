@@ -1828,3 +1828,42 @@ fn query_broker_offset_matches_max() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn get_all_subscription_groups_lists_created_group() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-group201-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let mut create = RemotingCommand::request(200, 1);
+    create.put_ext("groupName", "sg-201");
+    create.put_ext("consumeEnable", "true");
+    create.put_ext("consumeBroadcastEnable", "true");
+    create.put_ext("retryQueueNums", "1");
+    create.put_ext("brokerId", "0");
+    create.put_ext("whichBrokerWhenConsumeSlowly", "1");
+    assert_eq!(call(&mut stream, create).code, response_code::SUCCESS);
+
+    let response = call(&mut stream, RemotingCommand::request(201, 2));
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    let body: serde_json::Value = serde_json::from_slice(&response.body).expect("groups json");
+    assert!(
+        body["subscriptionGroupTable"].get("sg-201").is_some(),
+        "body: {body}"
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
