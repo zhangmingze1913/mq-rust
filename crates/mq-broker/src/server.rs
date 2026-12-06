@@ -2886,6 +2886,15 @@ async fn handle_command(
                     .with_body(bytes::Bytes::from(body)),
             ))
         }
+        request_code::QUERY_BROKER_OFFSET => {
+            // 4.9.8 QUERY_BROKER_OFFSET returns the queue's max offset (the
+            // same value as GET_MAX_OFFSET).
+            let req = GetMaxOffsetRequest::from_ext(ext)?;
+            let offset = config.store.max_offset(&req.topic, req.queue_id);
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.put_ext("offset", offset.to_string());
+            Ok(Some(resp))
+        }
         request_code::GET_MAX_OFFSET => {
             let req = GetMaxOffsetRequest::from_ext(ext)?;
             let offset = config.store.max_offset(&req.topic, req.queue_id);

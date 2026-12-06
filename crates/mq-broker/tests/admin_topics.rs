@@ -1781,3 +1781,50 @@ fn reset_offset_by_timestamp() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn query_broker_offset_matches_max() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-query13-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, seq);
+        send.put_ext("producerGroup", "q13-producer");
+        send.put_ext("topic", "q13-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from_static(b"q13-body");
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
+
+    let mut query = RemotingCommand::request(13, 9);
+    query.put_ext("topic", "q13-topic");
+    query.put_ext("queueId", "0");
+    let response = call(&mut stream, query);
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    let offset = response
+        .ext_fields
+        .as_ref()
+        .and_then(|fields| fields.get("offset"))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(offset, "2", "offset: {offset:?}");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
