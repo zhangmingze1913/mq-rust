@@ -672,6 +672,39 @@ fn handle_command(
             });
             resp = resp.with_body(body.to_string());
         }
+        request_code::GET_TOPICS_BY_CLUSTER => {
+            let cluster = ext
+                .and_then(|m| m.get("cluster"))
+                .map(String::as_str)
+                .unwrap_or("")
+                .to_string();
+            if cluster.is_empty() {
+                resp = RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                    .with_remark("cluster is required");
+            } else {
+                let topics: Vec<String> = if cluster == state.cluster {
+                    state.topics.read().unwrap().iter().cloned().collect()
+                } else {
+                    Vec::new()
+                };
+                resp = resp.with_body(
+                    serde_json::json!({ "topicList": topics, "cluster": cluster }).to_string(),
+                );
+            }
+        }
+        request_code::QUERY_DATA_VERSION => {
+            // The nameserver keeps a monotonic epoch that advances on every
+            // broker registration; expose it as the topic-config data version.
+            let counter = *state.broker_epoch.read().unwrap();
+            resp = resp.with_body(
+                serde_json::json!({
+                    "counter": counter,
+                    "timestamp": mq_common::now_ms(),
+                })
+                .to_string(),
+            );
+            resp.put_ext("changed", "true");
+        }
         request_code::GET_BROKER_CLUSTER_INFO => {
             resp = resp.with_body(cluster_info(state).to_string());
         }
@@ -822,6 +855,53 @@ mod tests {
         assert!(!resp.body.is_empty());
         let route: TopicRouteData = serde_json::from_slice(&resp.body).unwrap();
         assert_eq!(route.queue_datas[0].read_queue_nums, 8);
+    }
+
+    #[test]
+    fn topics_by_cluster_filters_by_cluster() {
+        let cfg = config();
+        cfg.topics.write().unwrap().insert("orders".into());
+        let mut cmd = RemotingCommand::request(request_code::GET_TOPICS_BY_CLUSTER, 1);
+        cmd.put_ext("cluster", "DefaultCluster");
+        let resp = handle_command(cmd, &cfg).unwrap().unwrap();
+        assert_eq!(resp.code, response_code::SUCCESS);
+        let body: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
+        let topics: Vec<String> = body["topicList"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert!(topics.contains(&"orders".to_string()), "topics: {topics:?}");
+
+        let mut other = RemotingCommand::request(request_code::GET_TOPICS_BY_CLUSTER, 2);
+        other.put_ext("cluster", "OtherCluster");
+        let resp = handle_command(other, &cfg).unwrap().unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
+        assert_eq!(body["topicList"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn query_data_version_reports_epoch() {
+        let cfg = config();
+        *cfg.broker_epoch.write().unwrap() = 7;
+        let resp = handle_command(
+            RemotingCommand::request(request_code::QUERY_DATA_VERSION, 1),
+            &cfg,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(resp.code, response_code::SUCCESS);
+        let body: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
+        assert_eq!(body["counter"].as_u64(), Some(7));
+        assert!(body["timestamp"].as_i64().unwrap_or(0) > 0);
+        assert_eq!(
+            resp.ext_fields
+                .as_ref()
+                .and_then(|f| f.get("changed"))
+                .map(String::as_str),
+            Some("true")
+        );
     }
 
     #[test]
