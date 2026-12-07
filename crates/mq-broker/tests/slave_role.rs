@@ -21,6 +21,11 @@ impl Drop for Broker {
     }
 }
 
+/// Tests in this file run in parallel and each reserves three ephemeral
+/// ports; serialising them avoids two tests claiming the same port between
+/// the probe and the broker bind.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn free_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
     listener.local_addr().unwrap().port()
@@ -133,6 +138,7 @@ fn pull(stream: &mut TcpStream) -> RemotingCommand {
 }
 
 fn scenario(extra_args: &[&str], expect_send: i32, expect_pull: i32, expect_suggest: &str) {
+    let _serial = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
     let dir = std::env::temp_dir().join(format!(
         "mq-rust-slave-{}-{}",
         std::process::id(),
