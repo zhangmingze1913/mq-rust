@@ -260,6 +260,19 @@ fn broker_kv() -> &'static std::sync::Mutex<HashMap<(String, String), String>> {
 
 static CLIENT_REQUEST_OPAQUE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
 
+/// Cached `MQ_SLOW_SEND_LOG_MS` (microseconds); read once per process so the
+/// default-off path costs no environment lookup per request.
+fn slow_send_threshold_us() -> u64 {
+    static THRESHOLD_US: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *THRESHOLD_US.get_or_init(|| {
+        std::env::var("MQ_SLOW_SEND_LOG_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .map(|millis| millis.saturating_mul(1000))
+            .unwrap_or(0)
+    })
+}
+
 /// Opt-in SEND tail logging: `MQ_SLOW_SEND_LOG_MS=<n>` logs a warning with the
 /// per-phase microseconds for requests slower than `n` milliseconds.
 fn log_slow_send(
@@ -270,11 +283,8 @@ fn log_slow_send(
     append_us: u64,
     post_us: u64,
 ) {
-    let threshold_ms = std::env::var("MQ_SLOW_SEND_LOG_MS")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(0);
-    if threshold_ms == 0 || total_us < threshold_ms * 1000 {
+    let threshold_us = slow_send_threshold_us();
+    if threshold_us == 0 || total_us < threshold_us {
         return;
     }
     tracing::warn!(

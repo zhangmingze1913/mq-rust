@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 热路径清理（R876）：`MQ_SLOW_SEND_LOG_MS` 阈值用 `OnceLock` 缓存。
 - 巡检 + quick 回归（R875）：843 份文档、0 断链；quick 无重试。
 - 容器回归（R874）：docker 全绿（第 15 次，new_leader=2）。
 - full 轮换回归（R873）：333 项一次通过（无重试）。
