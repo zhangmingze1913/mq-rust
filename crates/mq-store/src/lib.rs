@@ -964,6 +964,44 @@ impl CommitLog {
         Ok(out)
     }
 
+    /// Scan records sequentially, reusing one payload buffer instead of
+    /// allocating a `Vec` per record. Used by startup replay, which only needs
+    /// to decode each record once.
+    pub fn scan_each<F>(&mut self, mut visit: F) -> Result<()>
+    where
+        F: FnMut(&[u8]),
+    {
+        if self.format == RecordFormat::RocketMq {
+            for payload in self.scan_rocketmq()? {
+                visit(&payload);
+            }
+            return Ok(());
+        }
+        let mut payload = Vec::new();
+        for segment in &mut self.segments {
+            segment.file.seek(SeekFrom::Start(0))?;
+            let mut pos = 0u64;
+            while pos + RECORD_HEADER_LEN as u64 <= segment.len {
+                let mut header = [0u8; RECORD_HEADER_LEN];
+                if segment.file.read_exact(&mut header).is_err() {
+                    break;
+                }
+                let magic = u32::from_be_bytes(header[0..4].try_into().unwrap());
+                let len = u32::from_be_bytes(header[4..8].try_into().unwrap()) as usize;
+                if magic != RECORD_MAGIC || len == 0 || len > MAX_RECORD_LEN {
+                    break;
+                }
+                payload.resize(len, 0);
+                if segment.file.read_exact(&mut payload).is_err() {
+                    break;
+                }
+                visit(&payload);
+                pos += RECORD_HEADER_LEN as u64 + len as u64;
+            }
+        }
+        Ok(())
+    }
+
     /// Scan records and truncate an incomplete / corrupt tail, including
     /// deleting later segments.
     pub fn recover(&mut self) -> Result<RecoveryReport> {

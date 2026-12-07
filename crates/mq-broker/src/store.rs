@@ -836,7 +836,7 @@ impl BrokerStore {
                 eprintln!("[open] {label}: {}ms", open_started.elapsed().as_millis());
             }
         };
-        let mut records = Vec::new();
+        let mut records: Vec<StoredMessage> = Vec::new();
         let mut logs = Vec::with_capacity(shards);
         let mut writer = None;
         if shards == 1 && group_commit {
@@ -856,7 +856,20 @@ impl BrokerStore {
                 )?
             };
             if !lazy_requested() {
-                records.extend(log.scan()?);
+                {
+                    let records = &mut records;
+                    log.scan_each(|payload| {
+                        match StoredMessage::decode(payload)
+                            .map(|(msg, _)| msg)
+                            .or_else(|_| serde_json::from_slice::<StoredMessage>(payload))
+                        {
+                            Ok(msg) => records.push(msg),
+                            Err(err) => {
+                                tracing::warn!(error = %err, "skip corrupt broker store record");
+                            }
+                        }
+                    })?;
+                }
             }
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || run_commit_writer(log, rx));
@@ -877,7 +890,18 @@ impl BrokerStore {
                     )?
                 };
                 if !lazy_requested() {
-                    records.extend(log.scan()?);
+                    {
+                        let records = &mut records;
+                        log.scan_each(|payload| match StoredMessage::decode(payload)
+                    .map(|(msg, _)| msg)
+                    .or_else(|_| serde_json::from_slice::<StoredMessage>(payload))
+                {
+                    Ok(msg) => records.push(msg),
+                    Err(err) => {
+                        tracing::warn!(error = %err, "skip corrupt broker store record");
+                    }
+                })?;
+                    }
                 }
                 logs.push(Mutex::new(log));
             }
@@ -1096,18 +1120,8 @@ impl BrokerStore {
             records
         };
         mark(if lazy { "lazy-queues" } else { "replay" });
-        for payload in records {
-            let decoded = StoredMessage::decode(&payload)
-                .map(|(msg, _)| msg)
-                .or_else(|_| serde_json::from_slice::<StoredMessage>(&payload));
-            match decoded {
-                Ok(msg) => {
-                    store.append_restored(msg)?;
-                }
-                Err(err) => {
-                    tracing::warn!(error = %err, "skip corrupt broker store record");
-                }
-            }
+        for msg in records {
+            store.append_restored(msg)?;
         }
         store.load_retention();
         store.load_topic_perms();

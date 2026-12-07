@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 启动重放 scan_each（R899）：50k 启动 -8.8%。
 - CQ 句柄表 16 分片（R898，负结果）：-5.0%，已回退。
 - index log 借用+缓冲（R897，负结果）：慢 5.2%，已回退；记录 raft 测试抖动。
 - index file 键解析零分配（R896）：A/B 中位 +4.6%；quick 全绿。
