@@ -2376,11 +2376,14 @@ impl BrokerStore {
         }
         queue.messages.push(msg.clone());
         queue.len += 1;
+        drop(queue);
+        drop(topic);
+        // CQ append takes the CQ map + per-queue CQ locks; keep it outside the
+        // queue write lock so appends to different queues stop serialising
+        // behind it.
         if !defer_cq {
             self.append_cq(&msg, encoded_len);
         }
-        drop(queue);
-        drop(topic);
         if record_dedup {
             self.dedup[shard].lock().unwrap().insert(
                 (msg.topic.clone(), msg.msg_id.clone()),
