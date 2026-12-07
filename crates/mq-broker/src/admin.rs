@@ -614,6 +614,7 @@ async fn handle(
         let index_log_pending = crate::store::index_log_pending();
         let (writer_send_us, writer_recv_us) = crate::store::writer_wait_stats();
         let (rpc_connect_us, rpc_exchange_us) = mq_raft::rpc_stats();
+        let (read_calls, read_frames) = crate::server::read_batch_stats();
         (
             "200 OK",
             serde_json::json!({
@@ -624,6 +625,8 @@ async fn handle(
                 "last_applied": last_applied,
                 "last_log_index": last_log_index,
                 "total_messages": total_messages,
+                "read_calls": read_calls,
+                "read_frames": read_frames,
                 "apply_batches": apply_batches,
                 "apply_messages": apply_messages,
                 "apply_micros": apply_micros,

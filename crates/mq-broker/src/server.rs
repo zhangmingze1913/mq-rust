@@ -853,10 +853,12 @@ where
             writer.abort();
             return Ok(());
         }
+        READ_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         loop {
             let frame = decode_frame(&mut buf)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
             let Some(frame) = frame else { break };
+            READ_FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let serialize_type = frame.serialize_type;
             let cmd = RemotingCommand::decode(frame)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
@@ -906,6 +908,19 @@ where
             }
         }
     }
+}
+
+static READ_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static READ_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// (socket reads, frames decoded) — the ratio tells whether clients pipeline
+/// several requests per read, which decides if connection-level batching can
+/// ever pay off.
+pub fn read_batch_stats() -> (u64, u64) {
+    (
+        READ_CALLS.load(std::sync::atomic::Ordering::Relaxed),
+        READ_FRAMES.load(std::sync::atomic::Ordering::Relaxed),
+    )
 }
 
 /// Build a pull response with the four queue-offset ext fields RocketMQ
