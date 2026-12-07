@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 二次同批对标 RocketMQ（R902）：异步中位 -15.2%；同步中位 +6.9%、p99 更好、p999 更差。
 - 优化阶段总结（R901）：7 项保留 / 4 项负结果 / 7 组分项。
 - lazy 索引 scan_each + bench-store `--lookup-id`（R900）：200k 构建 -3.2%。
 - 启动重放 scan_each（R899）：50k 启动 -8.8%。
