@@ -35,9 +35,9 @@ trap cleanup EXIT
 
 cargo build -q -p mq-namesrv -p mq-broker || exit 1
 
-"$ROOT/target/debug/mq-namesrv" --listen "127.0.0.1:${PORT}" >"$NAMESRV_LOG" 2>&1 &
+"${BIN_DIR:-$ROOT/target/debug}/mq-namesrv" --listen "127.0.0.1:${PORT}" >"$NAMESRV_LOG" 2>&1 &
 NAMESRV_PID=$!
-"$ROOT/target/debug/mq-broker" \
+"${BIN_DIR:-$ROOT/target/debug}/mq-broker" \
     --listen "127.0.0.1:${BROKER_PORT}" \
     --namesrv "127.0.0.1:${PORT}" \
     --advertise-addr "127.0.0.1:${BROKER_PORT}" \
