@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- release 下复核 R892/R896（R909）：无收益，性能声明收敛到 R894。
 - release 口径固化与两项复核（R908）：R894 +3.6% 成立、R899 无差异。
 - release 指标与对标（R907）：release 异步 +42.4%、同步 +59.5% vs RocketMQ；修正 debug 口径结论。
 - append 模块拆分 + lazy 启动集成测试（R906）：测试 334→335。
