@@ -542,6 +542,14 @@ pub fn schedule_level_for_delay_ms(delay_ms: i64) -> i32 {
 /// (topic, queue) -> positions with their store timestamps (lazy startup).
 type TimeIndex = HashMap<(String, i32), Vec<(i64, i64, i64)>>;
 
+thread_local! {
+    /// Reused commitlog encode buffer: one allocation per worker thread instead
+    /// of one per appended message.
+    static ENCODE_BUF: std::cell::RefCell<Vec<u8>> = const {
+        std::cell::RefCell::new(Vec::new())
+    };
+}
+
 /// Message id and physical-offset lookups share one lock: every append has to
 /// update both, so a single acquisition halves the lock traffic on the hot path.
 #[derive(Default)]
@@ -2290,9 +2298,12 @@ impl BrokerStore {
                 if let Some(log) = self.logs.get(shard) {
                     let mut log = log.lock().unwrap();
                     msg.physical_offset = log.len() as i64;
-                    let payload = msg.encode();
-                    encoded_len = payload.len();
-                    let offset = log.append(&payload)?;
+                    let offset = ENCODE_BUF.with(|buffer| {
+                        let mut buffer = buffer.borrow_mut();
+                        msg.encode_into(&mut buffer);
+                        encoded_len = buffer.len();
+                        log.append(&buffer)
+                    })?;
                     if self.sync_flush() {
                         log.sync()?;
                     }

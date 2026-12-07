@@ -123,6 +123,14 @@ impl StoredMessage {
     }
 
     pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.encode_into(&mut out);
+        out
+    }
+
+    /// Encode into a reusable buffer (cleared first) to avoid one allocation per
+    /// append on the hot path.
+    pub fn encode_into(&self, out: &mut Vec<u8>) {
         let properties = ensure_uniq_key(&self.properties, &self.msg_id);
         let topic = self.topic.as_bytes();
         let props = properties.as_bytes();
@@ -148,7 +156,8 @@ impl StoredMessage {
             + 2  // properties length
             + props.len();
 
-        let mut out = Vec::with_capacity(total_size);
+        out.clear();
+        out.reserve(total_size);
         out.extend_from_slice(&(total_size as i32).to_be_bytes());
         out.extend_from_slice(&MESSAGE_MAGIC_CODE.to_be_bytes());
         out.extend_from_slice(&body_crc.to_be_bytes());
@@ -172,7 +181,6 @@ impl StoredMessage {
         out.extend_from_slice(&(props.len() as i16).to_be_bytes());
         out.extend_from_slice(props);
         debug_assert_eq!(out.len(), total_size);
-        out
     }
 
     /// Encode with `physical_offset` stamped in. Batch writers must know the
@@ -187,9 +195,9 @@ impl StoredMessage {
     }
 }
 
-pub fn ensure_uniq_key(properties: &str, msg_id: &str) -> String {
+pub fn ensure_uniq_key<'a>(properties: &'a str, msg_id: &str) -> std::borrow::Cow<'a, str> {
     if properties.contains("UNIQ_KEY\u{1}") {
-        return properties.to_string();
+        return std::borrow::Cow::Borrowed(properties);
     }
     let mut out = properties.to_string();
     if !out.is_empty() && !out.ends_with(PROPERTY_SEPARATOR) {
@@ -199,7 +207,7 @@ pub fn ensure_uniq_key(properties: &str, msg_id: &str) -> String {
     out.push(NAME_VALUE_SEPARATOR);
     out.push_str(msg_id);
     out.push(PROPERTY_SEPARATOR);
-    out
+    std::borrow::Cow::Owned(out)
 }
 
 pub fn property_value(properties: &str, key: &str) -> Option<String> {
