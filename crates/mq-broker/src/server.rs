@@ -1053,6 +1053,78 @@ async fn forward_to_consumer(
     }
 }
 
+/// Parsed pieces of a SEND request, before it is written to the store.
+struct ParsedSend {
+    msg: StoredMessage,
+    is_transaction: bool,
+    delay_level: i32,
+    start_deliver_at: Option<i64>,
+}
+
+/// Turn a SEND request into a `StoredMessage` plus the flags the write path
+/// needs. Kept separate so a future connection-level batch can reuse it.
+fn parse_send_message(req: SendMessageRequest, body: bytes::Bytes, store_port: u16) -> ParsedSend {
+    let queue_id = if req.queue_id < 0 { 0 } else { req.queue_id };
+    // The Java client may fall back to sending a normal message to
+    // %RETRY%group when CONSUMER_SEND_MSG_BACK fails. Enforce the
+    // retry limit here too, so DLQ still works.
+    let mut topic = req.topic.clone();
+    let mut reconsume_times = req.reconsume_times;
+    if let Some(v) = mq_protocol::message::property_value(&req.properties, "RECONSUME_TIME") {
+        if let Ok(n) = v.parse::<i32>() {
+            reconsume_times = n;
+        }
+    }
+    let max_reconsume = mq_protocol::message::property_value(&req.properties, "MAX_RECONSUME_TIME")
+        .and_then(|v| v.parse::<i32>().ok())
+        .unwrap_or(16);
+    if topic.starts_with("%RETRY%") && reconsume_times > max_reconsume {
+        let group = topic.trim_start_matches("%RETRY%").to_string();
+        topic = format!("%DLQ%{group}");
+        tracing::info!(
+            group,
+            reconsume_times,
+            max_reconsume,
+            "retry exhausted, routed to DLQ"
+        );
+    }
+    let is_transaction = mq_protocol::message::property_value(&req.properties, "TRAN_MSG")
+        .map(|v| v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let delay_level = mq_protocol::message::property_value(&req.properties, "DELAY")
+        .and_then(|v| v.parse::<i32>().ok())
+        .unwrap_or(0);
+    let start_deliver_at =
+        mq_protocol::message::property_value(&req.properties, "__STARTDELIVERTIME")
+            .and_then(|v| v.parse::<i64>().ok());
+    let msg = StoredMessage {
+        msg_id: mq_protocol::message::property_value(&req.properties, "UNIQ_KEY")
+            .unwrap_or_else(new_msg_id),
+        topic,
+        queue_id,
+        queue_offset: 0,
+        physical_offset: 0,
+        sys_flag: req.sys_flag,
+        flag: req.flag,
+        born_timestamp: req.born_timestamp,
+        born_host: [127, 0, 0, 1],
+        born_port: 0,
+        store_timestamp: mq_common::now_ms(),
+        store_host: [127, 0, 0, 1],
+        store_port,
+        reconsume_times,
+        prepared_transaction_offset: 0,
+        body,
+        properties: req.properties,
+    };
+    ParsedSend {
+        msg,
+        is_transaction,
+        delay_level,
+        start_deliver_at,
+    }
+}
+
 async fn handle_command(
     cmd: RemotingCommand,
     config: &BrokerConfig,
@@ -1295,60 +1367,12 @@ async fn handle_command(
                 ));
             }
             let body_len = cmd.body.len() as u64;
-            // The Java client may fall back to sending a normal message to
-            // %RETRY%group when CONSUMER_SEND_MSG_BACK fails. Enforce the
-            // retry limit here too, so DLQ still works.
-            let mut topic = req.topic.clone();
-            let mut reconsume_times = req.reconsume_times;
-            if let Some(v) = mq_protocol::message::property_value(&req.properties, "RECONSUME_TIME")
-            {
-                if let Ok(n) = v.parse::<i32>() {
-                    reconsume_times = n;
-                }
-            }
-            let max_reconsume =
-                mq_protocol::message::property_value(&req.properties, "MAX_RECONSUME_TIME")
-                    .and_then(|v| v.parse::<i32>().ok())
-                    .unwrap_or(16);
-            if topic.starts_with("%RETRY%") && reconsume_times > max_reconsume {
-                let group = topic.trim_start_matches("%RETRY%").to_string();
-                topic = format!("%DLQ%{group}");
-                tracing::info!(
-                    group,
-                    reconsume_times,
-                    max_reconsume,
-                    "retry exhausted, routed to DLQ"
-                );
-            }
-            let is_transaction = mq_protocol::message::property_value(&req.properties, "TRAN_MSG")
-                .map(|v| v.eq_ignore_ascii_case("true"))
-                .unwrap_or(false);
-            let delay_level = mq_protocol::message::property_value(&req.properties, "DELAY")
-                .and_then(|v| v.parse::<i32>().ok())
-                .unwrap_or(0);
-            let start_deliver_at =
-                mq_protocol::message::property_value(&req.properties, "__STARTDELIVERTIME")
-                    .and_then(|v| v.parse::<i64>().ok());
-            let msg = StoredMessage {
-                msg_id: mq_protocol::message::property_value(&req.properties, "UNIQ_KEY")
-                    .unwrap_or_else(new_msg_id),
-                topic,
-                queue_id,
-                queue_offset: 0,
-                physical_offset: 0,
-                sys_flag: req.sys_flag,
-                flag: req.flag,
-                born_timestamp: req.born_timestamp,
-                born_host: [127, 0, 0, 1],
-                born_port: 0,
-                store_timestamp: mq_common::now_ms(),
-                store_host: [127, 0, 0, 1],
-                store_port: config.store_port,
-                reconsume_times,
-                prepared_transaction_offset: 0,
-                body: cmd.body,
-                properties: req.properties,
-            };
+            let ParsedSend {
+                msg,
+                is_transaction,
+                delay_level,
+                start_deliver_at,
+            } = parse_send_message(req, cmd.body, config.store_port);
             let parse_us = send_started.elapsed().as_micros() as u64;
             config.metrics.observe_send_phase("parse", parse_us);
             let append_started = std::time::Instant::now();
