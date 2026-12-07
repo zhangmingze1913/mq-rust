@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 持久化分项剖析（R890）：encode 5.7µs + 写 6.6µs；余量在 store 外。
 - 消息索引单锁重构（R889）：双锁合并，少一次写锁/条。
 - append 剖析 + CQ 热路径优化（R888）：分项 51.2µs/条；A/B 中位 +11.7%。
 - 收尾验证（R887）：目标逐项证据归档；full 333 无重试。
