@@ -42,6 +42,6 @@ cargo fmt --check → 通过；clippy -D warnings → 0
 cargo test --workspace → 333 passed / 0 failed
 ```
 
-## 5. 下一步
+## 5. 回归验证（quick）\n\n```text\nQUICK_EXIT=0 / RETRY_COUNT=0 / TOTAL=333\nACCEPTANCE gate=PASS / sdk4=PASS / sdk5=PASS / sdk_lazy=PASS / admin_smoke=PASS\n```\n\n## 6. 下一步
 
 - R889：继续按剖析数据优化 dedup/索引热路径（17.5µs/条）或 index log（10.8µs/条），每步保持 A/B + 回归。
