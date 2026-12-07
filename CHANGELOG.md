@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 异步优化探索记录（R885）：负结果合集写入 docs/40；quick 无重试。
 - commitlog 分片对照（R884）：shards 2/4 约 +6%，可选调优。
 - 容器回归（R883）：docker 全绿（第 17 次，new_leader=3）。
 - full 轮换回归（R882）：333 项一次通过（无重试）。
