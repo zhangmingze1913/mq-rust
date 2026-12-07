@@ -2494,11 +2494,8 @@ impl BrokerStore {
             let Ok(mut log) = CommitLog::open_dir(path, 128 * 1024 * 1024) else {
                 continue;
             };
-            let Ok(payloads) = log.scan() else {
-                continue;
-            };
-            for payload in payloads {
-                if let Ok((msg, _)) = StoredMessage::decode(&payload) {
+            let _ = log.scan_each(|payload| {
+                if let Ok((msg, _)) = StoredMessage::decode(payload) {
                     by_physical.insert(
                         msg.physical_offset as u64,
                         (
@@ -2508,7 +2505,7 @@ impl BrokerStore {
                         ),
                     );
                 }
-            }
+            });
         }
         let mut indexes = self.message_indexes.write();
         let index = &mut indexes.by_id;

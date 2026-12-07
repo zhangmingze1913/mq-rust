@@ -47,6 +47,7 @@ fn main() {
     let mut checkpoint = false;
     let mut open_only = false;
     let mut lazy_open = false;
+    let mut lookup_id = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--store-root" => store_root = args.next(),
@@ -57,6 +58,7 @@ fn main() {
             "--checkpoint" => checkpoint = true,
             "--open-only" => open_only = true,
             "--lazy-open" => lazy_open = true,
+            "--lookup-id" => lookup_id = true,
             other => {
                 eprintln!("unknown argument: {other}");
                 std::process::exit(2);
@@ -84,6 +86,11 @@ fn main() {
             }
         };
         let open_ms = started.elapsed().as_millis();
+        if lookup_id {
+            let lookup_started = Instant::now();
+            let _ = store.message_by_id("bench-missing-id");
+            println!("lookup_id ms={}", lookup_started.elapsed().as_millis());
+        }
         let (count, bytes) = store
             .topic_stats()
             .into_iter()
