@@ -2413,16 +2413,21 @@ impl BrokerStore {
                     mq_common::now_ms()
                 };
                 let mut index = index.lock().unwrap();
-                for key in index_keys(&msg) {
-                    if let Err(err) = index.put(
-                        &format!("{}#{}", msg.topic, key),
-                        msg.physical_offset,
-                        timestamp,
-                    ) {
-                        tracing::warn!(error = %err, "append index file failed");
-                        break;
+                let mut key = String::with_capacity(msg.topic.len() + msg.msg_id.len() + 1);
+                let mut failed = false;
+                for_each_index_key(&msg, |suffix| {
+                    if failed {
+                        return;
                     }
-                }
+                    key.clear();
+                    key.push_str(&msg.topic);
+                    key.push('#');
+                    key.push_str(suffix);
+                    if let Err(err) = index.put(&key, msg.physical_offset, timestamp) {
+                        tracing::warn!(error = %err, "append index file failed");
+                        failed = true;
+                    }
+                });
             }
         }
         if record_indexes {
@@ -4309,6 +4314,20 @@ fn append_property(properties: &str, key: &str, value: &str) -> String {
     out.push_str(value);
     out.push(PROPERTY_SEPARATOR);
     out
+}
+
+/// Visit each index key (KEYS values plus the message id) without allocating.
+fn for_each_index_key(msg: &StoredMessage, mut visit: impl FnMut(&str)) {
+    let mut keys: Vec<&str> = Vec::with_capacity(4);
+    if let Some(value) = mq_protocol::message::property_value_ref(&msg.properties, "KEYS") {
+        keys.extend(value.split_whitespace());
+    }
+    keys.push(msg.msg_id.as_str());
+    keys.sort_unstable();
+    keys.dedup();
+    for key in keys {
+        visit(key);
+    }
 }
 
 fn index_keys(msg: &StoredMessage) -> Vec<String> {

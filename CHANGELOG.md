@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- index file 键解析零分配（R896）：A/B 中位 +4.6%；quick 全绿。
 - CQ 读锁快路径（R895，负结果）：分项 CQ 17.25µs；快路径 -2.5%，已回退。
 - CQ 追加移出队列锁（R894）：缩短临界区；A/B 中位 +4.5%。
 - 线程扩展曲线（R893）：4 线程 12.4k 为平台，8/16 线程下降。

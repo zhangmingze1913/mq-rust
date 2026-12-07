@@ -210,6 +210,19 @@ pub fn ensure_uniq_key<'a>(properties: &'a str, msg_id: &str) -> std::borrow::Co
     std::borrow::Cow::Owned(out)
 }
 
+/// Borrowed variant of [`property_value`], for hot paths that only need to read
+/// the value.
+pub fn property_value_ref<'a>(properties: &'a str, key: &str) -> Option<&'a str> {
+    properties.split(PROPERTY_SEPARATOR).find_map(|kv| {
+        let mut it = kv.splitn(2, NAME_VALUE_SEPARATOR);
+        if it.next() == Some(key) {
+            it.next()
+        } else {
+            None
+        }
+    })
+}
+
 pub fn property_value(properties: &str, key: &str) -> Option<String> {
     properties.split(PROPERTY_SEPARATOR).find_map(|kv| {
         let mut it = kv.splitn(2, NAME_VALUE_SEPARATOR);
