@@ -1140,6 +1140,150 @@ fn parse_send_message(req: SendMessageRequest, body: bytes::Bytes, store_port: u
     }
 }
 
+/// Finish a SEND: metrics, tracing, audit and the response envelope. Shared by
+/// the single-message path so a coalesced path can reuse it.
+#[allow(clippy::too_many_arguments)]
+async fn finish_send(
+    config: &BrokerConfig,
+    saved: StoredMessage,
+    opaque: i32,
+    body_len: u64,
+    is_transaction: bool,
+    append_elapsed_ms: u64,
+    send_started: std::time::Instant,
+    parse_us: u64,
+    append_us: u64,
+) -> mq_common::Result<RemotingCommand> {
+    let post_started = std::time::Instant::now();
+    if is_transaction {
+        if let Some(raft) = &config.raft {
+            let command = mq_raft::MessageCommand {
+                topic: saved.topic.clone(),
+                queue_id: saved.queue_id,
+                msg_id: saved.msg_id.clone(),
+                body: saved.body.to_vec(),
+                properties: saved.properties.clone(),
+                deliver_at_ms: None,
+                tx_id: Some(saved.msg_id.clone()),
+                tx_kind: Some("half".into()),
+            };
+            raft.write(command).await.map_err(MqError::Store)?;
+        }
+    }
+    config
+        .metrics
+        .send_total
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    config
+        .metrics
+        .message_bytes
+        .fetch_add(body_len, std::sync::atomic::Ordering::Relaxed);
+    if !is_transaction {
+        if saved.topic == crate::trace::TRACE_TOPIC
+            && config.trace.record_trace_payload(&saved.body)
+        {
+            // 4.9.8 clients write TraceContext JSON to the trace topic;
+            // its beans are indexed here instead of one generic event.
+        }
+        record_produced(&saved.topic);
+        record_produce_latency(&saved.topic, append_elapsed_ms);
+        config.trace.record(
+            "send",
+            &saved.topic,
+            saved.queue_id,
+            saved.queue_offset,
+            &saved.msg_id,
+            None,
+        );
+        if saved.topic.starts_with("%DLQ%") {
+            config.trace.record(
+                "dlq",
+                &saved.topic,
+                saved.queue_id,
+                saved.queue_offset,
+                &saved.msg_id,
+                None,
+            );
+        }
+    }
+    if is_transaction {
+        config
+            .metrics
+            .tx_prepare_total
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        config.trace.record(
+            "tx_prepare",
+            &saved.topic,
+            saved.queue_id,
+            saved.queue_offset,
+            &saved.msg_id,
+            None,
+        );
+        config
+            .metrics
+            .tx_pending
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        config.audit.write(
+            "tx.prepare",
+            serde_json::json!({
+            "tx_id": saved.msg_id.clone(),
+            "topic": saved.topic.clone(),
+            "queue_id": saved.queue_id,
+                }),
+        );
+        if let Some(tc) = &config.tc {
+            tc.enqueue(TcOp::Prepare, &saved.msg_id);
+        }
+    }
+    tracing::debug!(
+        topic = %saved.topic,
+        queue = saved.queue_id,
+        offset = saved.queue_offset,
+        transaction = is_transaction,
+        "message stored"
+    );
+    let mut resp = RemotingCommand::response(
+        if flush_timeout_exceeded(
+            config.store.sync_flush(),
+            append_elapsed_ms,
+            crate::store::BrokerStore::flush_timeout_ms(),
+        ) {
+            tracing::warn!(
+                elapsed_ms = append_elapsed_ms,
+                "sync flush exceeded timeout; reporting FLUSH_DISK_TIMEOUT"
+            );
+            response_code::FLUSH_DISK_TIMEOUT
+        } else {
+            response_code::SUCCESS
+        },
+        opaque,
+    );
+    SendMessageResponse {
+        msg_id: offset_msg_id(config.store_port, saved.physical_offset.max(0) as u64),
+        queue_id: saved.queue_id,
+        queue_offset: saved.queue_offset,
+        transaction_id: if is_transaction {
+            Some(saved.msg_id)
+        } else {
+            None
+        },
+    }
+    .apply(&mut resp);
+    let post_us = post_started.elapsed().as_micros() as u64;
+    config.metrics.observe_send_phase("post", post_us);
+    let total_us = send_started.elapsed().as_micros() as u64;
+    log_slow_send(
+        total_us,
+        &saved.topic,
+        saved.queue_id,
+        parse_us,
+        append_us,
+        post_us,
+    );
+    config.metrics.observe_send_latency(total_us);
+    Ok(resp)
+}
+
 async fn handle_command(
     cmd: RemotingCommand,
     config: &BrokerConfig,
@@ -1466,134 +1610,19 @@ async fn handle_command(
             };
             let append_us = append_started.elapsed().as_micros() as u64;
             config.metrics.observe_send_phase("append", append_us);
-            let post_started = std::time::Instant::now();
             let append_elapsed_ms = append_started.elapsed().as_millis() as u64;
-            if is_transaction {
-                if let Some(raft) = &config.raft {
-                    let command = mq_raft::MessageCommand {
-                        topic: saved.topic.clone(),
-                        queue_id: saved.queue_id,
-                        msg_id: saved.msg_id.clone(),
-                        body: saved.body.to_vec(),
-                        properties: saved.properties.clone(),
-                        deliver_at_ms: None,
-                        tx_id: Some(saved.msg_id.clone()),
-                        tx_kind: Some("half".into()),
-                    };
-                    raft.write(command).await.map_err(MqError::Store)?;
-                }
-            }
-            config
-                .metrics
-                .send_total
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            config
-                .metrics
-                .message_bytes
-                .fetch_add(body_len, std::sync::atomic::Ordering::Relaxed);
-            if !is_transaction {
-                if saved.topic == crate::trace::TRACE_TOPIC
-                    && config.trace.record_trace_payload(&saved.body)
-                {
-                    // 4.9.8 clients write TraceContext JSON to the trace topic;
-                    // its beans are indexed here instead of one generic event.
-                }
-                record_produced(&saved.topic);
-                record_produce_latency(&saved.topic, append_elapsed_ms);
-                config.trace.record(
-                    "send",
-                    &saved.topic,
-                    saved.queue_id,
-                    saved.queue_offset,
-                    &saved.msg_id,
-                    None,
-                );
-                if saved.topic.starts_with("%DLQ%") {
-                    config.trace.record(
-                        "dlq",
-                        &saved.topic,
-                        saved.queue_id,
-                        saved.queue_offset,
-                        &saved.msg_id,
-                        None,
-                    );
-                }
-            }
-            if is_transaction {
-                config
-                    .metrics
-                    .tx_prepare_total
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                config.trace.record(
-                    "tx_prepare",
-                    &saved.topic,
-                    saved.queue_id,
-                    saved.queue_offset,
-                    &saved.msg_id,
-                    None,
-                );
-                config
-                    .metrics
-                    .tx_pending
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                config.audit.write(
-                    "tx.prepare",
-                    serde_json::json!({
-                        "tx_id": saved.msg_id.clone(),
-                        "topic": saved.topic.clone(),
-                        "queue_id": saved.queue_id,
-                    }),
-                );
-                if let Some(tc) = &config.tc {
-                    tc.enqueue(TcOp::Prepare, &saved.msg_id);
-                }
-            }
-            tracing::debug!(
-                topic = %saved.topic,
-                queue = saved.queue_id,
-                offset = saved.queue_offset,
-                transaction = is_transaction,
-                "message stored"
-            );
-            let mut resp = RemotingCommand::response(
-                if flush_timeout_exceeded(
-                    config.store.sync_flush(),
-                    append_elapsed_ms,
-                    crate::store::BrokerStore::flush_timeout_ms(),
-                ) {
-                    tracing::warn!(
-                        elapsed_ms = append_elapsed_ms,
-                        "sync flush exceeded timeout; reporting FLUSH_DISK_TIMEOUT"
-                    );
-                    response_code::FLUSH_DISK_TIMEOUT
-                } else {
-                    response_code::SUCCESS
-                },
+            let resp = finish_send(
+                config,
+                saved,
                 opaque,
-            );
-            SendMessageResponse {
-                msg_id: offset_msg_id(config.store_port, saved.physical_offset.max(0) as u64),
-                queue_id: saved.queue_id,
-                queue_offset: saved.queue_offset,
-                transaction_id: if is_transaction {
-                    Some(saved.msg_id)
-                } else {
-                    None
-                },
-            }
-            .apply(&mut resp);
-            let post_us = post_started.elapsed().as_micros() as u64;
-            config.metrics.observe_send_phase("post", post_us);
-            let total_us = send_started.elapsed().as_micros() as u64;
-            log_slow_send(
-                total_us,
-                &saved.topic,
-                saved.queue_id,
+                body_len,
+                is_transaction,
+                append_elapsed_ms,
+                send_started,
                 parse_us,
                 append_us,
-                post_us,
-            );
-            config.metrics.observe_send_latency(total_us);
+            )
+            .await?;
             Ok(Some(resp))
         }
         request_code::SEND_BATCH_MESSAGE => {
