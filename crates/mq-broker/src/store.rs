@@ -1950,7 +1950,7 @@ impl BrokerStore {
                 }
                 let path = root
                     .join("cq")
-                    .join(&topic_dir)
+                    .join(&*topic_dir)
                     .join(queue_id.to_string())
                     .join("00000000000000000000");
                 let mut cq = ConsumeQueue::open_with_segment_naming(
@@ -2747,17 +2747,21 @@ impl BrokerStore {
 
     fn cq_path(&self, topic: &str, queue_id: i32) -> Option<PathBuf> {
         let root = self.cq_root.as_ref()?;
-        let topic_dir = topic.replace(['/', '\\', ':'], "_");
+        let topic_dir: std::borrow::Cow<'_, str> = if topic.contains(['/', '\\', ':']) {
+            std::borrow::Cow::Owned(topic.replace(['/', '\\', ':'], "_"))
+        } else {
+            std::borrow::Cow::Borrowed(topic)
+        };
         let queue = queue_id.to_string();
         let segment = "00000000000000000000";
-        let modern = root.join("cq").join(&topic_dir).join(&queue).join(segment);
+        let modern = root.join("cq").join(&*topic_dir).join(&queue).join(segment);
         if modern.exists() {
             return Some(modern);
         }
         // 4.9.8 stores consume queues under `consumequeue/`.
         let legacy = root
             .join("consumequeue")
-            .join(&topic_dir)
+            .join(&*topic_dir)
             .join(&queue)
             .join(segment);
         if legacy.exists() {
@@ -2955,20 +2959,21 @@ impl BrokerStore {
     }
 
     fn append_cq(&self, msg: &StoredMessage, encoded_len: usize) {
-        let Some(path) = self.cq_path(&msg.topic, msg.queue_id) else {
-            return;
-        };
+        // One key allocation per append; the CQ path (and its topic-dir
+        // escaping) is only needed when the handle is not cached yet.
+        let key = (msg.topic.clone(), msg.queue_id);
         let mut map = self.cq.write().unwrap();
-        if let std::collections::hash_map::Entry::Vacant(entry) =
-            map.entry((msg.topic.clone(), msg.queue_id))
-        {
+        if !map.contains_key(&key) {
+            let Some(path) = self.cq_path(&msg.topic, msg.queue_id) else {
+                return;
+            };
             match ConsumeQueue::open_with_segment_naming(
                 &path,
                 self.cq_segment_entries.load(Ordering::Relaxed),
                 self.cq_byte_offset_names,
             ) {
                 Ok(cq) => {
-                    entry.insert(Mutex::new(cq));
+                    map.insert(key.clone(), Mutex::new(cq));
                 }
                 Err(err) => {
                     tracing::warn!(error = %err, "open consume queue failed");
@@ -2976,7 +2981,7 @@ impl BrokerStore {
                 }
             }
         }
-        let Some(cq) = map.get(&(msg.topic.clone(), msg.queue_id)) else {
+        let Some(cq) = map.get(&key) else {
             return;
         };
         let mut cq = cq.lock().unwrap();
