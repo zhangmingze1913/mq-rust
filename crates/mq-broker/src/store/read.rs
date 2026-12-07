@@ -332,3 +332,253 @@ impl BrokerStore {
         Some(modern)
     }
 }
+
+impl BrokerStore {
+    fn read_from_cq(
+        &self,
+        topic: &str,
+        queue_id: i32,
+        offset: i64,
+        max: usize,
+    ) -> Option<Result<(Vec<StoredMessage>, i64, i64)>> {
+        if max == 0 {
+            return None;
+        }
+        let path = self.cq_path(topic, queue_id)?;
+        let mut cq = ConsumeQueue::open_with_segment_naming(
+            &path,
+            self.cq_segment_entries.load(Ordering::Relaxed),
+            self.cq_byte_offset_names,
+        )
+        .ok()?;
+        if cq.is_empty() {
+            return None;
+        }
+        let base = self
+            .topics
+            .read()
+            .unwrap()
+            .get(topic)
+            .cloned()
+            .and_then(|t| {
+                t.read()
+                    .unwrap()
+                    .queues
+                    .get(queue_id as usize)
+                    .map(|q| q.read().unwrap().base_offset)
+            })
+            .unwrap_or(0);
+        // A preallocated RocketMQ segment reports 300k entries from its size;
+        // the lazy seed holds the real count. Zero-filled slots end the run.
+        let seeded = self
+            .topics
+            .read()
+            .unwrap()
+            .get(topic)
+            .cloned()
+            .and_then(|t| {
+                t.read()
+                    .unwrap()
+                    .queues
+                    .get(queue_id as usize)
+                    .map(|q| q.read().unwrap().len)
+            })
+            .unwrap_or(cq.len() as i64);
+        let len = base + seeded;
+        let start = offset.max(base).min(len);
+        let mut entries = cq.read((start - base) as u64, max).ok()?;
+        entries.retain(|entry| entry.commitlog_offset != 0 || entry.msg_size != 0);
+        entries.truncate((len - start).max(0) as usize);
+        let mut out = Vec::with_capacity(entries.len());
+        // A queue is always appended to the same CommitLog shard.
+        let shard = queue_id.rem_euclid(self.shards as i32) as usize;
+        let log = self.logs.get(shard)?;
+        let mut log = log.lock().unwrap();
+        for (i, entry) in entries.into_iter().enumerate() {
+            let payload = match log.read_at(entry.commitlog_offset.max(0) as u64) {
+                Ok(payload) => payload,
+                Err(_) => return None,
+            };
+            match StoredMessage::decode(&payload) {
+                Ok((mut msg, _)) => {
+                    msg.queue_offset = start + i as i64;
+                    msg.queue_id = queue_id;
+                    msg.physical_offset = entry.commitlog_offset;
+                    out.push(msg);
+                }
+                Err(_) => return None,
+            }
+        }
+        Some(Ok((out, start, len)))
+    }
+
+    pub fn read(
+        &self,
+        topic: &str,
+        queue_id: i32,
+        offset: i64,
+        max: usize,
+    ) -> Result<(Vec<StoredMessage>, i64, i64)> {
+        let topic_lock = self.topics.read().unwrap().get(topic).cloned();
+        let Some(t) = topic_lock else {
+            return Ok((Vec::new(), 0, 0));
+        };
+        if let Some(result) = self.read_from_cq(topic, queue_id, offset, max) {
+            return result;
+        }
+        let t = t.read().unwrap();
+        if queue_id < 0 || queue_id >= t.queues.len() as i32 {
+            return Err(MqError::Invalid(format!(
+                "queue id {queue_id} out of range for topic {topic}"
+            )));
+        }
+        let queue = t.queues[queue_id as usize].read().unwrap();
+        let base = queue.base_offset;
+        let len = base + queue.messages.len() as i64;
+        let start = offset.max(base).min(len);
+        let start_rel = (start - base) as usize;
+        let end = (start_rel + max).min(queue.messages.len());
+        Ok((queue.messages[start_rel..end].to_vec(), start, len))
+    }
+
+    pub fn max_offset(&self, topic: &str, queue_id: i32) -> i64 {
+        let topic_lock = self.topics.read().unwrap().get(topic).cloned();
+        topic_lock
+            .and_then(|t| {
+                t.read().unwrap().queues.get(queue_id as usize).map(|q| {
+                    let q = q.read().unwrap();
+                    q.base_offset + q.len
+                })
+            })
+            .unwrap_or(0)
+    }
+
+    pub fn find_by_msg_id(&self, msg_id: &str) -> Option<StoredMessage> {
+        if let Some((topic, queue_id, offset)) =
+            self.message_indexes.read().by_id.get(msg_id).cloned()
+        {
+            if let Some(topic) = self.topics.read().unwrap().get(&topic).cloned() {
+                let topic = topic.read().unwrap();
+                if let Some(queue) = topic.queues.get(queue_id as usize) {
+                    let queue = queue.read().unwrap();
+                    let rel = offset - queue.base_offset;
+                    if rel >= 0 {
+                        if let Some(msg) = queue.messages.get(rel as usize) {
+                            return Some(msg.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let topics: Vec<_> = self.topics.read().unwrap().values().cloned().collect();
+        for topic in topics {
+            for queue in &topic.read().unwrap().queues {
+                let queue = queue.read().unwrap();
+                if let Some(msg) = queue.messages.iter().find(|m| m.msg_id == msg_id) {
+                    return Some(msg.clone());
+                }
+            }
+        }
+        None
+    }
+
+    /// Monotonic retry counter per original message. The Java client always
+    /// sends `originMsgId` of the *original* message, so incrementing the
+    /// origin's stored `reconsume_times` would loop at 1 forever.
+    pub fn next_retry_times(&self, origin_msg_id: &str, base: i32) -> i32 {
+        let mut counts = self.retry_counts.write().unwrap();
+        let current = counts.get(origin_msg_id).copied().unwrap_or(base);
+        let next = current.saturating_add(1);
+        counts.insert(origin_msg_id.to_string(), next);
+        if let Some(log) = &self.retry_log {
+            if let Ok(payload) = serde_json::to_vec(&(origin_msg_id.to_string(), next)) {
+                let mut log = log.lock().unwrap();
+                let _ = log.append(&payload);
+            }
+        }
+        next
+    }
+
+    pub fn min_offset(&self, topic: &str, queue_id: i32) -> i64 {
+        self.topics
+            .read()
+            .unwrap()
+            .get(topic)
+            .cloned()
+            .and_then(|t| {
+                t.read()
+                    .unwrap()
+                    .queues
+                    .get(queue_id as usize)
+                    .map(|q| q.read().unwrap().base_offset)
+            })
+            .unwrap_or(0)
+    }
+
+    /// `MessageStore#getOffsetInQueueByTime`: queue offset of the first message
+    /// whose store timestamp is >= `timestamp_ms`. A negative timestamp means
+    /// "current max offset"; an empty/unknown queue yields the queue's min
+    /// offset; a timestamp past the last message yields the max offset.
+    pub fn offset_by_timestamp(&self, topic: &str, queue_id: i32, timestamp_ms: i64) -> i64 {
+        if timestamp_ms < 0 {
+            return self.max_offset(topic, queue_id);
+        }
+        let topic_key = topic.to_string();
+        let topic_lock = self.topics.read().unwrap().get(topic).cloned();
+        let Some(topic_lock) = topic_lock else {
+            return 0;
+        };
+        let topic = topic_lock.read().unwrap();
+        let Some(queue_lock) = topic.queues.get(queue_id as usize) else {
+            return 0;
+        };
+        let queue = queue_lock.read().unwrap();
+        if self.lazy {
+            self.ensure_lazy_id_index();
+            let max = queue.base_offset + queue.len;
+            if let Some(entries) = self.time_index.read().get(&(topic_key, queue_id)) {
+                let index = entries.partition_point(|(_, stored_at, _)| *stored_at < timestamp_ms);
+                if let Some((position, _, _)) = entries.get(index) {
+                    return *position;
+                }
+            }
+            return max;
+        }
+        let Some(first) = queue.messages.first() else {
+            return queue.base_offset;
+        };
+        if timestamp_ms <= first.store_timestamp {
+            return first.queue_offset;
+        }
+        for msg in &queue.messages {
+            if msg.store_timestamp >= timestamp_ms {
+                return msg.queue_offset;
+            }
+        }
+        queue.base_offset + queue.len
+    }
+
+    /// `MessageStore#getEarliestMessageTime`: `-1` when the queue has no data.
+    pub fn earliest_store_time(&self, topic: &str, queue_id: i32) -> i64 {
+        let topic_lock = self.topics.read().unwrap().get(topic).cloned();
+        let Some(topic_lock) = topic_lock else {
+            return -1;
+        };
+        let topic = topic_lock.read().unwrap();
+        let Some(queue_lock) = topic.queues.get(queue_id as usize) else {
+            return -1;
+        };
+        let queue = queue_lock.read().unwrap();
+        queue
+            .messages
+            .first()
+            .map(|msg| msg.store_timestamp)
+            .unwrap_or(-1)
+    }
+
+    /// `VIEW_MESSAGE_BY_ID` (33): the message stored at a commitlog physical
+    /// offset. RocketMQ's admin tool decodes an offset msgId into this offset.
+    pub fn find_by_physical(&self, physical_offset: i64) -> Option<StoredMessage> {
+        self.message_by_physical(physical_offset)
+    }
+}
