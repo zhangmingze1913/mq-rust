@@ -605,6 +605,9 @@ pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
     tracing::info!(listen = %config.listen, "mq-broker listening");
     loop {
         let (stream, peer) = listener.accept().await?;
+        // Pipelined request/response traffic suffers badly from Nagle: a small
+        // response can wait for an ACK before the next one is flushed.
+        let _ = stream.set_nodelay(true);
         let config = Arc::clone(&config);
         let tls = tls_state.read().ok().and_then(|guard| guard.clone());
         tokio::spawn(async move {
