@@ -33,7 +33,7 @@ GET /health           → ok
 docs consistency      → OK (tests=341, round=R942)
 ```
 
-代码回归（mq-tc 改动）：fmt/clippy/341 项测试见提交说明。
+代码回归（mq-tc 改动）：fmt/clippy/341 项测试通过；`acceptance.sh quick` gate/sdk4/sdk5/sdk_lazy/admin_smoke 全 PASS（QUICK_EXIT=0，TOTAL=341）。
 
 ## 3. 文档
 
