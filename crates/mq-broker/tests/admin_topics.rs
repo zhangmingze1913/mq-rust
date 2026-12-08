@@ -1194,11 +1194,13 @@ fn invoke_broker_to_reset_offset() {
     reset.put_ext("timestamp", "0");
     let response = call(&mut stream, reset);
     assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
-    assert!(response
-        .remark
-        .as_deref()
-        .unwrap_or_default()
-        .contains("reset to timestamp 0"));
+
+    // 4.9.8 admin decodes ResetOffsetBody from the response; a missing body makes
+    // the client throw even on SUCCESS.
+    let body = String::from_utf8(response.body.to_vec()).expect("utf8 reset body");
+    assert!(body.starts_with("{\"offsetTable\":{{"), "body: {body}");
+    assert!(body.contains("\"topic\":\"reset-topic\""), "body: {body}");
+    assert!(body.contains("\"queueId\":0"), "body: {body}");
 
     let offsets = call(&mut stream, RemotingCommand::request(43, 2));
     let body: serde_json::Value = serde_json::from_slice(&offsets.body).expect("offsets");

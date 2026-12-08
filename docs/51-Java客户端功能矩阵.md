@@ -3,7 +3,7 @@
 > 日期：2026-12-08
 > 目标：用 Apache RocketMQ 官方 Java 客户端完整测试 mq-rust，实现缺陷，制定规划
 > 工具：`tools/java-matrix`（官方 4.9.8 `rocketmq-client` + `rocketmq-tools`）
-> 结果：17 个场景 **16 通过 / 1 已知差异**；修复 6 个真实缺陷；测试 343 → **345**。
+> 结果：22 个场景 **全部通过（22/22）**；R947 修复 6 个缺陷，R948 修复 222 响应契约并扩展场景；测试 **345**。
 
 ---
 
@@ -42,33 +42,54 @@ passed=8 failed=9
 | 5 | `resetOffsetByTime` 报 "queueId and commitOffset are required" | 222 的 4.9.8 头部是 `ResetOffsetRequestHeader`（topic/group/timestamp/force），实现按旧字段解析 | 改为按 timestamp 重置该 topic 全部队列位点 |
 | 6 | `deleteTopicInBroker` 连接 "MatrixTopic" 失败 | 4.9.8 API 参数顺序是 `(brokerAddrSet, topic)`，场景传反 | 工具侧修正（非 broker 缺陷） |
 
-## 4. 修复后结果
+## 4. R948：resetOffsetByTime 收尾 + 场景扩展
+
+### 4.1 222 响应契约（javap 证据）
+
+`MQClientAPIImpl.invokeBrokerToResetOffset` 的字节码显示：
 
 ```text
-MATRIX_SUMMARY passed=16 failed=1
-唯一失败：reset_offset_by_time_29
-  MQClientException: CODE: 0  DESC: offset of matrix-consume-group/MatrixTopic reset to timestamp ... (4 queues)
+code == 0 && body != null  → ResetOffsetBody.decode(body).getOffsetTable()
+否则                       → throw MQClientException(code, remark)
 ```
 
-### 剩余差异分析（resetOffsetByTime）
+原先 broker 返回 `SUCCESS + remark` 但 **body 为空**，因此客户端走 else 分支抛异常。
+修复：222 成功时返回 `ResetOffsetBody`（`offsetTable` 的 fastjson MessageQueue 键 + 偏移），
+与 202 的键格式一致；Rust 测试断言 body 以 `{"offsetTable":{{` 开头。
 
-- broker 已按 4.9.8 语义重置 4 个队列并返回 `SUCCESS(0)` + remark；
-- 客户端仍抛异常，说明 `DefaultMQAdminExtImpl.resetOffsetByTimestamp(..., force=true)`
-  对响应的期望不是"SUCCESS + remark"（可能要求特定 body/空 remark，或先走 220 通知消费者）；
-- 下一步：`javap -c MQClientAPIImpl.invokeBrokerToResetOffset` 精确定位期望，再补测试；
-- 属于**同一功能链的收尾差异**，不影响发送/消费/管理其它命令。
+### 4.2 新增场景（R948）
 
-## 5. 实施规划与步骤
+| 场景 | 结果 | 说明 |
+|---|---|---|
+| send_batch | PASS | 官方 `producer.send(List<Message>)` |
+| delay_message | PASS | `setDelayTimeLevel(1)`，约 1.1s 后投递 |
+| tag_filter | PASS | 订阅 `tagA` 只收到 tagA |
+| order_message | PASS | `MessageQueueSelector` 固定队列 |
+| transaction_message | PASS | `TransactionMQProducer` + COMMIT 监听器 |
+
+另将 `send_and_consume` 改为先启动消费者再发送，消除首次 rebalance 竞态（原偶发 consumed=9）。
+
+## 5. 最终结果
+
+```text
+MATRIX_SUMMARY passed=22 failed=0
+```
+
+- 已有场景：topic/group CRUD、runtime/config、206/202/203/204/208/300/328、223→221、
+  发送+消费、222 重置、306、215；
+- 新增：批量、延时、Tag 过滤、顺序、事务。
+
+## 6. 实施规划与步骤
 
 | 轮次 | 内容 | 验收 |
 |---|---|---|
-| R948 | 修正 resetOffsetByTime 响应契约（按 javap 证据），矩阵 17/17 | `MATRIX_SUMMARY failed=0` |
-| R949 | 扩展矩阵：事务、延时、顺序、批量、Tag/SQL92、广播、DLQ/重试、request-reply（324/325/326） | 每个场景一行 PASS/FAIL |
+| R948 | 222 响应契约 + 批量/延时/Tag/顺序/事务场景 → 22/22 | `MATRIX_SUMMARY failed=0` ✅ |
+| R949 | 继续扩展：SQL92、广播、DLQ/重试、request-reply（324/325/326）、offset 提交语义 | 每个场景一行 PASS/FAIL |
 | R950 | 扩展矩阵：5.x gRPC（Simple/Push/Admin）与 ACL/TLS 路径；失败项进入缺陷清单 | SDK5 场景全绿 |
 | R951 | 性能复核：release 下矩阵场景 + 发送/消费基准，写入 docs/42/39 | 与 R943 区间一致 |
 | R952 | 文档收尾：矩阵结果、缺陷清单、已知差异与结论 | docs/20/33/36/51 同步 |
 
-## 6. 验证
+## 7. 验证
 
 ```text
 cargo fmt --check → 通过

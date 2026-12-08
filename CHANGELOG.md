@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 222 ResetOffsetBody + Java 矩阵 22 场景（R948）：全绿；345 项。
 - Java 客户端功能矩阵 + 6 缺陷修复（R947）：16/17；345 项。
 - 223→221 消费者状态聚合（R946）：修正代理方向，多消费者聚合；343 项。
 - 4.9.8 功能差异复核 + 204（R945）：GET_PRODUCER_CONNECTION_LIST；93/95 可处理；342 项。

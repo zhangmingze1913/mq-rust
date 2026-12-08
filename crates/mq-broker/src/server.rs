@@ -2114,7 +2114,10 @@ async fn handle_command(
                         .with_remark("group and topic are required"),
                 ));
             }
+            let broker = serde_json::to_string(&config.broker_name).unwrap_or_default();
+            let topic_json = serde_json::to_string(&topic).unwrap_or_default();
             let queues = config.store.queue_nums();
+            let mut entries = Vec::new();
             for queue_id in 0..queues {
                 let offset = if timestamp <= 0 {
                     0
@@ -2124,11 +2127,15 @@ async fn handle_command(
                         .offset_by_timestamp(&topic, queue_id, timestamp)
                 };
                 config.store.update_offset(&group, &topic, queue_id, offset);
+                entries.push(format!(
+                    "{{\"brokerName\":{broker},\"queueId\":{queue_id},\"topic\":{topic_json}}}:{offset}"
+                ));
             }
+            // 4.9.8 `ResetOffsetBody`: the admin client decodes the body and throws
+            // when it is absent, so return the per-queue offset table.
+            let body = format!("{{\"offsetTable\":{{{}}}}}", entries.join(","));
             Ok(Some(
-                RemotingCommand::response(response_code::SUCCESS, opaque).with_remark(format!(
-                    "offset of {group}/{topic} reset to timestamp {timestamp} ({queues} queues)"
-                )),
+                RemotingCommand::response(response_code::SUCCESS, opaque).with_body(body),
             ))
         }
         request_code::INVOKE_BROKER_TO_GET_CONSUMER_STATUS => {

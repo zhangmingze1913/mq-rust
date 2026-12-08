@@ -11,6 +11,13 @@ import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
 import org.apache.rocketmq.client.consumer.listener.MessageListenerConcurrently;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
 import org.apache.rocketmq.client.producer.SendResult;
+import org.apache.rocketmq.client.producer.LocalTransactionState;
+import org.apache.rocketmq.client.producer.MessageQueueSelector;
+import org.apache.rocketmq.client.producer.TransactionListener;
+import org.apache.rocketmq.client.producer.TransactionMQProducer;
+import org.apache.rocketmq.client.producer.TransactionSendResult;
+import org.apache.rocketmq.common.message.MessageExt;
+
 import org.apache.rocketmq.common.TopicConfig;
 import org.apache.rocketmq.common.admin.ConsumeStats;
 import org.apache.rocketmq.common.consumer.ConsumeFromWhere;
@@ -34,6 +41,7 @@ public final class Matrix {
     private static String namesrv;
     private static String broker;
     private static final List<String> failures = new ArrayList<>();
+    private static int total;
 
     public static void main(String[] args) throws Exception {
         namesrv = args[0];
@@ -158,19 +166,6 @@ public final class Matrix {
             });
 
             run("send_and_consume", () -> {
-                DefaultMQProducer producer = new DefaultMQProducer("matrix-send-group");
-                producer.setNamesrvAddr(namesrv);
-                producer.start();
-                try {
-                    for (int i = 0; i < 10; i++) {
-                        SendResult result = producer.send(new Message("MatrixTopic", ("m-" + i).getBytes()));
-                        if (result.getSendStatus() == null) {
-                            throw new IllegalStateException("no send status for " + i);
-                        }
-                    }
-                } finally {
-                    producer.shutdown();
-                }
                 DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("matrix-consume-group");
                 consumer.setNamesrvAddr(namesrv);
                 consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
@@ -181,12 +176,25 @@ public final class Matrix {
                     return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
                 });
                 consumer.start();
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-send-group");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
                 try {
+                    // Let the first rebalance finish so this scenario measures
+                    // delivery rather than assignment ownership.
+                    Thread.sleep(1000);
+                    for (int i = 0; i < 10; i++) {
+                        SendResult result = producer.send(new Message("MatrixTopic", ("m-" + i).getBytes()));
+                        if (result.getSendStatus() == null) {
+                            throw new IllegalStateException("no send status for " + i);
+                        }
+                    }
                     long deadline = System.currentTimeMillis() + 20000;
                     while (seen[0] < 10 && System.currentTimeMillis() < deadline) {
                         Thread.sleep(200);
                     }
                 } finally {
+                    producer.shutdown();
                     consumer.shutdown();
                 }
                 if (seen[0] < 10) {
@@ -233,6 +241,148 @@ public final class Matrix {
                 return "clean=" + ok;
             });
 
+            run("send_batch", () -> {
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-batch-group");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                try {
+                    List<Message> batch = new ArrayList<>();
+                    for (int i = 0; i < 3; i++) {
+                        batch.add(new Message("MatrixBatchTopic", ("batch-" + i).getBytes()));
+                    }
+                    SendResult result = producer.send(batch);
+                    if (result.getSendStatus() == null) {
+                        throw new IllegalStateException("batch send status missing");
+                    }
+                    return "status=" + result.getSendStatus();
+                } finally {
+                    producer.shutdown();
+                }
+            });
+
+            run("delay_message", () -> {
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-delay-group");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                try {
+                    Message msg = new Message("MatrixDelayTopic", "delay-body".getBytes());
+                    msg.setDelayTimeLevel(1);
+                    producer.send(msg);
+                } finally {
+                    producer.shutdown();
+                }
+                DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("matrix-delay-consume");
+                consumer.setNamesrvAddr(namesrv);
+                consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                consumer.subscribe("MatrixDelayTopic", "*");
+                final int[] seen = {0};
+                consumer.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    seen[0] += msgs.size();
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                long started = System.currentTimeMillis();
+                consumer.start();
+                try {
+                    long deadline = System.currentTimeMillis() + 8000;
+                    while (seen[0] == 0 && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(100);
+                    }
+                } finally {
+                    consumer.shutdown();
+                }
+                if (seen[0] == 0) {
+                    throw new IllegalStateException("delayed message not delivered");
+                }
+                return "received_after_ms=" + (System.currentTimeMillis() - started);
+            });
+
+            run("tag_filter", () -> {
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-tag-group");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                try {
+                    Message a = new Message("MatrixTagTopic", "tagA", "a".getBytes());
+                    Message b = new Message("MatrixTagTopic", "tagB", "b".getBytes());
+                    producer.send(a);
+                    producer.send(b);
+                } finally {
+                    producer.shutdown();
+                }
+                DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("matrix-tag-consume");
+                consumer.setNamesrvAddr(namesrv);
+                consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                consumer.subscribe("MatrixTagTopic", "tagA");
+                final List<String> tags = new ArrayList<>();
+                consumer.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    for (var msg : msgs) {
+                        tags.add(msg.getTags());
+                    }
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                consumer.start();
+                try {
+                    long deadline = System.currentTimeMillis() + 8000;
+                    while (tags.isEmpty() && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(100);
+                    }
+                } finally {
+                    consumer.shutdown();
+                }
+                if (!tags.contains("tagA") || tags.contains("tagB")) {
+                    throw new IllegalStateException("tags=" + tags);
+                }
+                return "tags=" + tags;
+            });
+
+            run("order_message", () -> {
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-order-group");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                try {
+                    MessageQueueSelector selector = (queues, msg, arg) -> queues.get(0);
+                    Integer first = null;
+                    for (int i = 0; i < 3; i++) {
+                        Message msg = new Message("MatrixOrderTopic", ("order-" + i).getBytes());
+                        SendResult result = producer.send(msg, selector, i);
+                        if (first == null) {
+                            first = result.getMessageQueue().getQueueId();
+                        } else if (first != result.getMessageQueue().getQueueId()) {
+                            throw new IllegalStateException("queue changed: " + result.getMessageQueue());
+                        }
+                    }
+                    return "queueId=" + first;
+                } finally {
+                    producer.shutdown();
+                }
+            });
+
+            run("transaction_message", () -> {
+                TransactionMQProducer producer = new TransactionMQProducer("matrix-tx-group");
+                producer.setNamesrvAddr(namesrv);
+                producer.setTransactionListener(new TransactionListener() {
+                    @Override
+                    public LocalTransactionState executeLocalTransaction(Message msg, Object arg) {
+                        return LocalTransactionState.COMMIT_MESSAGE;
+                    }
+
+                    @Override
+                    public LocalTransactionState checkLocalTransaction(MessageExt msg) {
+                        return LocalTransactionState.COMMIT_MESSAGE;
+                    }
+                });
+                producer.start();
+                try {
+                    TransactionSendResult result = producer.sendMessageInTransaction(
+                            new Message("MatrixTxTopic", "tx-body".getBytes()), null);
+                    if (result.getLocalTransactionState() != LocalTransactionState.COMMIT_MESSAGE) {
+                        throw new IllegalStateException("tx state=" + result.getLocalTransactionState());
+                    }
+                    return "state=" + result.getLocalTransactionState();
+                } finally {
+                    producer.shutdown();
+                }
+            });
+
             run("delete_group_207", () -> {
                 admin.deleteSubscriptionGroup(broker, "matrix-group");
                 return "deleted=matrix-group";
@@ -250,7 +400,7 @@ public final class Matrix {
             admin.shutdown();
         }
 
-        System.out.println("MATRIX_SUMMARY passed=" + (17 - failures.size()) + " failed=" + failures.size());
+        System.out.println("MATRIX_SUMMARY passed=" + (total - failures.size()) + " failed=" + failures.size());
         if (!failures.isEmpty()) {
             System.out.println("MATRIX_FAILURES " + failures);
             System.exit(1);
@@ -262,6 +412,7 @@ public final class Matrix {
     }
 
     private static void run(String name, Scenario scenario) {
+        total++;
         long started = System.currentTimeMillis();
         try {
             String detail = scenario.run();
