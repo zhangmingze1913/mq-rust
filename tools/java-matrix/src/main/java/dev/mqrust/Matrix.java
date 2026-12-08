@@ -22,6 +22,8 @@ import org.apache.rocketmq.common.TopicConfig;
 import org.apache.rocketmq.common.admin.ConsumeStats;
 import org.apache.rocketmq.common.consumer.ConsumeFromWhere;
 import org.apache.rocketmq.common.message.Message;
+import org.apache.rocketmq.client.consumer.MessageSelector;
+import org.apache.rocketmq.common.protocol.heartbeat.MessageModel;
 import org.apache.rocketmq.common.message.MessageQueue;
 import org.apache.rocketmq.common.protocol.body.KVTable;
 import org.apache.rocketmq.common.protocol.body.ProducerConnection;
@@ -381,6 +383,188 @@ public final class Matrix {
                 } finally {
                     producer.shutdown();
                 }
+            });
+
+            run("sql92_filter", () -> {
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-sql92-group");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                try {
+                    for (int i = 0; i < 2; i++) {
+                        Message msg = new Message("MatrixSql92Topic", ("sql92-" + i).getBytes());
+                        msg.putUserProperty("region", i == 0 ? "east" : "west");
+                        producer.send(msg);
+                    }
+                } finally {
+                    producer.shutdown();
+                }
+                DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("matrix-sql92-consume");
+                consumer.setNamesrvAddr(namesrv);
+                consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                consumer.subscribe("MatrixSql92Topic", MessageSelector.bySql("region = 'east'"));
+                final List<String> bodies = new ArrayList<>();
+                consumer.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    for (var msg : msgs) {
+                        bodies.add(msg.getUserProperty("region"));
+                    }
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                consumer.start();
+                try {
+                    long deadline = System.currentTimeMillis() + 10000;
+                    while (bodies.isEmpty() && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(100);
+                    }
+                    Thread.sleep(800);
+                } finally {
+                    consumer.shutdown();
+                }
+                if (!bodies.contains("east") || bodies.contains("west")) {
+                    throw new IllegalStateException("regions=" + bodies);
+                }
+                return "regions=" + bodies;
+            });
+
+            run("broadcast_consume", () -> {
+                final int[] seenA = {0};
+                final int[] seenB = {0};
+                DefaultMQPushConsumer a = new DefaultMQPushConsumer("matrix-broadcast-group");
+                a.setNamesrvAddr(namesrv);
+                a.setMessageModel(MessageModel.BROADCASTING);
+                a.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                a.setInstanceName("broadcast-a");
+                a.subscribe("MatrixBroadcastTopic", "*");
+                a.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    seenA[0] += msgs.size();
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                a.start();
+                DefaultMQPushConsumer b = new DefaultMQPushConsumer("matrix-broadcast-group");
+                b.setNamesrvAddr(namesrv);
+                b.setMessageModel(MessageModel.BROADCASTING);
+                b.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                b.setInstanceName("broadcast-b");
+                b.subscribe("MatrixBroadcastTopic", "*");
+                b.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    seenB[0] += msgs.size();
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                b.start();
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-broadcast-producer");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                try {
+                    Thread.sleep(1000);
+                    producer.send(new Message("MatrixBroadcastTopic", "broadcast".getBytes()));
+                    long deadline = System.currentTimeMillis() + 15000;
+                    while ((seenA[0] == 0 || seenB[0] == 0) && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(100);
+                    }
+                } finally {
+                    producer.shutdown();
+                    a.shutdown();
+                    b.shutdown();
+                }
+                if (seenA[0] == 0 || seenB[0] == 0) {
+                    throw new IllegalStateException("a=" + seenA[0] + " b=" + seenB[0]);
+                }
+                return "a=" + seenA[0] + " b=" + seenB[0];
+            });
+
+            run("dlq_after_max_reconsume", () -> {
+                DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("matrix-dlq-group");
+                consumer.setNamesrvAddr(namesrv);
+                consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                consumer.setMaxReconsumeTimes(0);
+                consumer.subscribe("MatrixDlqTopic", "*");
+                consumer.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> ConsumeConcurrentlyStatus.RECONSUME_LATER);
+                consumer.start();
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-dlq-producer");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                try {
+                    Thread.sleep(1000);
+                    producer.send(new Message("MatrixDlqTopic", "dlq-body".getBytes()));
+                    Thread.sleep(8000);
+                } finally {
+                    producer.shutdown();
+                    consumer.shutdown();
+                }
+                DefaultMQPushConsumer dlq = new DefaultMQPushConsumer("matrix-dlq-reader");
+                dlq.setNamesrvAddr(namesrv);
+                dlq.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                dlq.subscribe("%DLQ%matrix-dlq-group", "*");
+                final int[] dead = {0};
+                dlq.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    dead[0] += msgs.size();
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                dlq.start();
+                try {
+                    long deadline = System.currentTimeMillis() + 15000;
+                    while (dead[0] == 0 && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(200);
+                    }
+                } finally {
+                    dlq.shutdown();
+                }
+                if (dead[0] == 0) {
+                    throw new IllegalStateException("no message in %DLQ%matrix-dlq-group");
+                }
+                return "dead=" + dead[0];
+            });
+
+            run("offset_resume", () -> {
+                DefaultMQPushConsumer first = new DefaultMQPushConsumer("matrix-offset-group");
+                first.setNamesrvAddr(namesrv);
+                first.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                first.subscribe("MatrixOffsetTopic", "*");
+                final int[] firstSeen = {0};
+                first.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    firstSeen[0] += msgs.size();
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                first.start();
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-offset-producer");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                try {
+                    Thread.sleep(1000);
+                    for (int i = 0; i < 3; i++) {
+                        producer.send(new Message("MatrixOffsetTopic", ("offset-" + i).getBytes()));
+                    }
+                    long deadline = System.currentTimeMillis() + 15000;
+                    while (firstSeen[0] < 3 && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(100);
+                    }
+                } finally {
+                    producer.shutdown();
+                    first.shutdown();
+                }
+                if (firstSeen[0] < 3) {
+                    throw new IllegalStateException("first consumed=" + firstSeen[0]);
+                }
+                // The second consumer must resume from the committed offset, so it
+                // should not see the three old messages again.
+                DefaultMQPushConsumer second = new DefaultMQPushConsumer("matrix-offset-group");
+                second.setNamesrvAddr(namesrv);
+                second.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                second.subscribe("MatrixOffsetTopic", "*");
+                final int[] secondSeen = {0};
+                second.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    secondSeen[0] += msgs.size();
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                second.start();
+                try {
+                    Thread.sleep(3000);
+                } finally {
+                    second.shutdown();
+                }
+                if (secondSeen[0] != 0) {
+                    throw new IllegalStateException("re-consumed=" + secondSeen[0]);
+                }
+                return "resumed_without_replay";
             });
 
             run("delete_group_207", () -> {
