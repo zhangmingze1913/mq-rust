@@ -3,7 +3,7 @@
 > Rust 实现的分布式事务消息中间件，兼容 Apache RocketMQ 4.9.x Remoting 协议与 Java SDK。
 > 面向电商/金融等对“低延迟、高可靠、可审计、最终一致”有要求的场景。
 
-- **当前阶段**：R1–R933；R571 完成对标复评、R572–R576 补齐 4.9.8 语义、R577–R579 NameServer 动态路由、R580–R584 磁盘布局对齐、R585–R588 HA、R589–R593 mq-client、R594–R614 5.x gRPC、R615–R628 读扩散/SLAVE/性能/配置化/重试/锁/通知、R629–R630 5.x SDK 装置与诊断、R631 官方 4.9.8 SDK 收发冒烟、R632–R633 错误响应与连接保活、R634 一键 SDK 冒烟脚本、R635 官方 5.x SDK 收发通过、R636 Settings/CRC32、R637–R638 长轮询/Notify、R639–R640 PushConsumer 与失败重投、R641 DLQ 与 harness 修复、R642–R644 FIFO 订阅/DLQ/配置化/队头串行、R645–R646 Docker/k3s 容器验证、R647 5.x RPC 覆盖矩阵、R648 4.9.8 topic 管理码、R649 303/321 管理码、R650 4.9.8 CommitLog 导入、R651 Broker 统计码 315、R652 SCHEDULE_TOPIC 镜像、R653 延时恢复、R654 取消墓碑、R655 plain_acl.yml 兼容、R656 管理命令 ACL、R657 生产者表码、R658 就绪探针接 Raft、R659 Raft 分叉截断验证、R660 迁移目录/反向导出、R661 CommitLog 清理码、R662 消费统计码、R663 307 降级实现、R664 abort/checkpoint、R665 管理面 abort、R666 真实 4.9.8 数据验证、R667 迁移闭环、R668 快照快速启动、R669 Trace 4.9.8 模型、R670 三节点 Raft 集群、R671 leader 故障切换、R672 失联节点演练、R673 分区脚本、R674 阶段复核、R675 百万级基准、R676 trace topic 接收、R677 回放优化、R678–R681 lazy 启动、profile、达标与开关（见 [33-对标复评与实施计划](docs/33-对标复评与实施计划.md)）
+- **当前阶段**：R1–R934；R571 完成对标复评、R572–R576 补齐 4.9.8 语义、R577–R579 NameServer 动态路由、R580–R584 磁盘布局对齐、R585–R588 HA、R589–R593 mq-client、R594–R614 5.x gRPC、R615–R628 读扩散/SLAVE/性能/配置化/重试/锁/通知、R629–R630 5.x SDK 装置与诊断、R631 官方 4.9.8 SDK 收发冒烟、R632–R633 错误响应与连接保活、R634 一键 SDK 冒烟脚本、R635 官方 5.x SDK 收发通过、R636 Settings/CRC32、R637–R638 长轮询/Notify、R639–R640 PushConsumer 与失败重投、R641 DLQ 与 harness 修复、R642–R644 FIFO 订阅/DLQ/配置化/队头串行、R645–R646 Docker/k3s 容器验证、R647 5.x RPC 覆盖矩阵、R648 4.9.8 topic 管理码、R649 303/321 管理码、R650 4.9.8 CommitLog 导入、R651 Broker 统计码 315、R652 SCHEDULE_TOPIC 镜像、R653 延时恢复、R654 取消墓碑、R655 plain_acl.yml 兼容、R656 管理命令 ACL、R657 生产者表码、R658 就绪探针接 Raft、R659 Raft 分叉截断验证、R660 迁移目录/反向导出、R661 CommitLog 清理码、R662 消费统计码、R663 307 降级实现、R664 abort/checkpoint、R665 管理面 abort、R666 真实 4.9.8 数据验证、R667 迁移闭环、R668 快照快速启动、R669 Trace 4.9.8 模型、R670 三节点 Raft 集群、R671 leader 故障切换、R672 失联节点演练、R673 分区脚本、R674 阶段复核、R675 百万级基准、R676 trace topic 接收、R677 回放优化、R678–R681 lazy 启动、profile、达标与开关（见 [33-对标复评与实施计划](docs/33-对标复评与实施计划.md)）
 - **测试**：335 项 Rust 测试通过（2026-12，WSL Ubuntu 24.04）；RocketMQ 4.9.8 Java SDK 回归为历史结果（当前宿主无 JDK）
 - **性能口径**：对外以 **release** 为准（异步 15,408 TPS vs RocketMQ 10,823；同步 8,065 vs 5,056，p99 约 1/3），见 [docs/42](docs/42-整体性能指标.md) §8–§9 与 [docs/43](docs/43-优化结论表.md)
 - **性能**：单条 100k 长跑 **9,347 TPS**；1M 长跑 **8,438 TPS/0 失败**；批量 64 条 **24,982 msg/s**；消费 20 线程 **11,130 TPS**；三副本 Raft 批量 256：600s **1.0–1.14M**、1200s **1.43M**，无 Raft 600s **4.92M**
@@ -986,6 +986,7 @@ Producer/Consumer (RocketMQ Java SDK)
 | [R931-系统调优基线](docs/rounds/R931-system-baseline-listener.md) | WSL/OS 现状；listener backlog 4096（持平保留） |
 | [R932-tokio worker/OS sysctl](docs/rounds/R932-tokio-workers-os-sysctl.md) | worker 默认 4（+8.5%）；sysctl 无效果；清单见 [docs/46](docs/46-系统调优清单.md) |
 | [R933-socket 缓冲（负）](docs/rounds/R933-socket-buffers-negative.md) | 256KB 缓冲 -11.9%，默认内核更优 |
+| [R934-SO_REUSEPORT（负）](docs/rounds/R934-reuseport-negative.md) | accept 分片 -1.5%，已回退 |
 | [图表索引](docs/图表索引.md) | PNG/PlantUML |
 | [33-对标复评与实施计划](docs/33-对标复评与实施计划.md) | 1:1 差距、里程碑、验收 |
 | [34-5.x RPC 覆盖矩阵](docs/34-5x-RPC覆盖矩阵.md) | 17 Messaging + 16 Admin 的语义/测试/SDK 覆盖与 G1–G20 收官状态 |
