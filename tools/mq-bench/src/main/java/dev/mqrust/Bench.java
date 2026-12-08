@@ -66,6 +66,7 @@ public final class Bench {
         int threads = Integer.parseInt(opt(args, "--threads", "8"));
         int callbackThreads = Integer.parseInt(opt(args, "--callback-threads", "0"));
         int retryTimes = Integer.parseInt(opt(args, "--retry-times", "-1"));
+        boolean instancePerThread = flag(args, "--instance-per-thread");
         boolean async = flag(args, "--async");
 
         byte[] body = new byte[size];
@@ -85,6 +86,9 @@ public final class Bench {
                 producer.setSendMsgTimeout(10_000);
                 if (callbackThreads > 0) {
                     producer.setClientCallbackExecutorThreads(callbackThreads);
+                }
+                if (instancePerThread) {
+                    producer.setInstanceName("bench-" + index);
                 }
                 if (retryTimes >= 0) {
                     producer.setRetryTimesWhenSendFailed(retryTimes);
