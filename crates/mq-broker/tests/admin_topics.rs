@@ -1475,6 +1475,8 @@ fn runtime_info_reports_real_counters() {
         .expect("ratio number");
     #[cfg(unix)]
     assert!(ratio > 0.0, "disk ratio: {ratio}");
+    #[cfg(windows)]
+    let _ = ratio;
     let capacity = table["commitLogDirCapacity"]
         .as_str()
         .expect("commitLogDirCapacity");
