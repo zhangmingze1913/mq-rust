@@ -826,6 +826,18 @@ impl MessagingService for MessagingSvc {
         for entry in request.entries {
             match decode_receipt(&entry.receipt_handle) {
                 Some((group, topic, queue_id, offset)) => {
+                    // Commit the queue position before clearing the invisible
+                    // entry: a receive that interleaves between the two steps
+                    // would otherwise hand the same offset out twice.
+                    let committed = self.store.query_offset(&group, &topic, queue_id);
+                    if offset >= committed {
+                        self.store.update_offset(
+                            &group,
+                            &topic,
+                            queue_id,
+                            offset.saturating_add(1),
+                        );
+                    }
                     self.invisible.lock().unwrap().retain(|item| {
                         !(item.group == group
                             && item.topic == topic
@@ -838,15 +850,6 @@ impl MessagingService for MessagingSvc {
                         queue_id,
                         offset,
                     ));
-                    let committed = self.store.query_offset(&group, &topic, queue_id);
-                    if offset >= committed {
-                        self.store.update_offset(
-                            &group,
-                            &topic,
-                            queue_id,
-                            offset.saturating_add(1),
-                        );
-                    }
                     entries.push(messaging::AckMessageResultEntry {
                         message_id: entry.message_id,
                         receipt_handle: entry.receipt_handle,
