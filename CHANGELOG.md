@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 绑核/io_uring/DPDK/TFO 抓包验证（R937）：绑核 -5.9%；TFO 客户端不发；新增 tools/netprobe。
 - 可行性探测 + 系统调优收尾（R936）：TFO/BBR/busy-poll 均不可用；清单完成。
 - 整体调优效果复核 + 端口守卫（R935）：前后对比噪声内；脚本校验端口范围。
 - SO_REUSEPORT 多 listener（R934，负结果）：-1.5%，已回退。
