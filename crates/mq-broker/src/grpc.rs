@@ -170,6 +170,25 @@ fn duration_ms(value: &Option<prost_types::Duration>, default: u64) -> u64 {
     }
 }
 
+/// Match 5.x receive filter expressions against a stored message.
+fn matches_grpc_filter(filter: Option<&messaging::FilterExpression>, properties: &str) -> bool {
+    let Some(filter) = filter else {
+        return true;
+    };
+    let expression = filter.expression.trim();
+    if expression.is_empty() || expression == "*" {
+        return true;
+    }
+    if filter.r#type == messaging::FilterType::Sql as i32 {
+        return crate::filter::matches_sql92(properties, expression);
+    }
+    let tag = mq_protocol::message::property_value(properties, "TAGS").unwrap_or_default();
+    expression
+        .split("||")
+        .map(str::trim)
+        .any(|candidate| candidate == tag)
+}
+
 fn grpc_status(code: messaging::Code, message: impl Into<String>) -> messaging::Status {
     messaging::Status {
         code: code as i32,
@@ -658,6 +677,7 @@ impl MessagingService for MessagingSvc {
         }
         let deadline_budget = client_deadline_budget(request.metadata());
         let request = request.into_inner();
+        let filter = request.filter_expression.clone();
         let group = request
             .group
             .as_ref()
@@ -690,7 +710,11 @@ impl MessagingService for MessagingSvc {
                 .max(std::time::Duration::from_millis(50))
                 .min(long_poll),
             None => long_poll,
-        };
+        }
+        // The 5.x client asks one queue per ReceiveMessage call and only moves
+        // to the next assignment after the call returns, so a long hold on an
+        // empty queue starves the others. Keep empty holds short.
+        .min(std::time::Duration::from_millis(500));
         let deadline = std::time::Instant::now() + wait;
         let mut delivered = Vec::new();
         loop {
@@ -714,6 +738,9 @@ impl MessagingService for MessagingSvc {
                     if delivered.len() >= batch {
                         break;
                     }
+                    if !matches_grpc_filter(filter.as_ref(), &message.properties) {
+                        continue;
+                    }
                     if blocked.contains(&message.queue_offset) {
                         if fifo_consumer {
                             // FIFO consumes the queue in offset order: never
@@ -736,10 +763,13 @@ impl MessagingService for MessagingSvc {
             if !delivered.is_empty() || std::time::Instant::now() >= deadline {
                 break;
             }
-            // Wake as soon as an append happens; the timeout keeps the window.
+            // Wake as soon as an append happens, but also re-check at a short
+            // interval: delayed messages are appended by a background task that
+            // does not notify this stream.
             let notified = self.delivery_notify.notified();
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-            let _ = tokio::time::timeout(remaining, notified).await;
+            let slice = remaining.min(std::time::Duration::from_millis(100));
+            let _ = tokio::time::timeout(slice, notified).await;
         }
         let mut attempts = self.delivery_attempts.lock().unwrap();
         let mut frames: Vec<messaging::ReceiveMessageResponse> = delivered
@@ -2532,6 +2562,37 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grpc_filter_matches_tags_and_sql() {
+        let tagged = "TAGS\u{1}tagA\u{2}region\u{1}east\u{2}";
+        let star = messaging::FilterExpression {
+            r#type: messaging::FilterType::Tag as i32,
+            expression: "*".into(),
+        };
+        assert!(matches_grpc_filter(Some(&star), tagged));
+        let tag = messaging::FilterExpression {
+            r#type: messaging::FilterType::Tag as i32,
+            expression: "tagA".into(),
+        };
+        assert!(matches_grpc_filter(Some(&tag), tagged));
+        let tags = messaging::FilterExpression {
+            r#type: messaging::FilterType::Tag as i32,
+            expression: "tagB || tagA".into(),
+        };
+        assert!(matches_grpc_filter(Some(&tags), tagged));
+        let miss = messaging::FilterExpression {
+            r#type: messaging::FilterType::Tag as i32,
+            expression: "tagB".into(),
+        };
+        assert!(!matches_grpc_filter(Some(&miss), tagged));
+        let sql = messaging::FilterExpression {
+            r#type: messaging::FilterType::Sql as i32,
+            expression: "region = 'east'".into(),
+        };
+        assert!(matches_grpc_filter(Some(&sql), tagged));
+        assert!(matches_grpc_filter(None, tagged));
+    }
 
     #[test]
     fn client_deadline_budget_parses_grpc_timeout() {

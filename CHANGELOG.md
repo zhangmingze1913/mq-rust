@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 5.x gRPC 过滤/延时/invisible 修复（R953）：矩阵 6/7；349 项。
 - 5.x Java 客户端矩阵（R952）：7 场景基线 4 通过；修复 gRPC 超时；348 项。
 - release 性能复核（R951）：无回归，异步对 RocketMQ +18.2%。
 - request-reply 324/325/326 打通（R950）：27/27；347 项。
