@@ -31,7 +31,20 @@ migrate_100k  PASS
 ACCEPTANCE_OK mode=full   FULL_EXIT=0
 ```
 
-## 3. 性能校验（release，WSL，4 线程 20k）
+## 3. Docker 验收（`scripts/acceptance.sh docker`）
+
+```text
+gate          PASS
+sdk4          PASS
+sdk5          PASS
+sdk_lazy      PASS
+admin_smoke   PASS
+migrate_100k  PASS
+docker_raft   PASS
+ACCEPTANCE_OK mode=docker   DOCKER_EXIT=0
+```
+
+## 4. 性能校验（release，WSL，4 线程 20k）
 
 | 场景 | 本次 | 历史基线 | 说明 |
 |---|---|---|---|
@@ -50,12 +63,12 @@ ACCEPTANCE_OK mode=full   FULL_EXIT=0
 
 **+32.9%，2/2 对占优**：与 R929（+13.8%）、R907（+42.4%）方向一致；绝对值随宿主波动，但相对优势稳定。
 
-## 4. 推送
+## 5. 推送
 
 - 文档与记录提交后推送到 `main`（`push-via-api.mjs`，API 镜像提交）；
 - 远端/本地 SHA 一致性在收尾时校验。
 
-## 5. 边界
+## 6. 边界
 
 - 性能数字为单机 WSL 回环、4 连接、release；宿主负载显著影响绝对值，只能同批比较；
-- 本次未重跑 `docker` 验收模式（R911 曾全绿），如需容器回归可在有 Docker 的环境执行 `scripts/acceptance.sh docker`。
+- Docker 模式本轮已重跑并通过（docker_raft PASS），无需再补。

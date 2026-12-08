@@ -995,7 +995,7 @@ Producer/Consumer (RocketMQ Java SDK)
 | [R940-表格与基线复核](docs/rounds/R940-table-and-baseline-fixes.md) | 修复压平表格；docs/43 补 R926–R939；docs/35 加时点标注 |
 | [R941-文档地图补全](docs/rounds/R941-doc-map-and-status.md) | README §3 补 19 行；docs/44 状态改为已证否 |
 | [R942-版本一致性](docs/rounds/R942-version-consistency.md) | mq-tc `--version`、/version、Dockerfile label 统一为 0.9.0-rc.1 |
-| [R943-合并核查+full+性能](docs/rounds/R943-merge-check-full-and-perf.md) | 仅 main 无分支可合；full 全绿；异步对 RocketMQ +32.9% |
+| [R943-合并核查+full+docker+性能](docs/rounds/R943-merge-check-full-and-perf.md) | 仅 main 无分支可合；full/docker 全绿；异步对 RocketMQ +32.9% |
 | [图表索引](docs/图表索引.md) | PNG/PlantUML |
 | [33-对标复评与实施计划](docs/33-对标复评与实施计划.md) | 1:1 差距、里程碑、验收 |
 | [34-5.x RPC 覆盖矩阵](docs/34-5x-RPC覆盖矩阵.md) | 17 Messaging + 16 Admin 的语义/测试/SDK 覆盖与 G1–G20 收官状态 |
