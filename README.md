@@ -3,7 +3,7 @@
 > Rust 实现的分布式事务消息中间件，兼容 Apache RocketMQ 4.9.x Remoting 协议与 Java SDK。
 > 面向电商/金融等对“低延迟、高可靠、可审计、最终一致”有要求的场景。
 
-- **当前阶段**：R1–R940；R571 完成对标复评、R572–R576 补齐 4.9.8 语义、R577–R579 NameServer 动态路由、R580–R584 磁盘布局对齐、R585–R588 HA、R589–R593 mq-client、R594–R614 5.x gRPC、R615–R628 读扩散/SLAVE/性能/配置化/重试/锁/通知、R629–R630 5.x SDK 装置与诊断、R631 官方 4.9.8 SDK 收发冒烟、R632–R633 错误响应与连接保活、R634 一键 SDK 冒烟脚本、R635 官方 5.x SDK 收发通过、R636 Settings/CRC32、R637–R638 长轮询/Notify、R639–R640 PushConsumer 与失败重投、R641 DLQ 与 harness 修复、R642–R644 FIFO 订阅/DLQ/配置化/队头串行、R645–R646 Docker/k3s 容器验证、R647 5.x RPC 覆盖矩阵、R648 4.9.8 topic 管理码、R649 303/321 管理码、R650 4.9.8 CommitLog 导入、R651 Broker 统计码 315、R652 SCHEDULE_TOPIC 镜像、R653 延时恢复、R654 取消墓碑、R655 plain_acl.yml 兼容、R656 管理命令 ACL、R657 生产者表码、R658 就绪探针接 Raft、R659 Raft 分叉截断验证、R660 迁移目录/反向导出、R661 CommitLog 清理码、R662 消费统计码、R663 307 降级实现、R664 abort/checkpoint、R665 管理面 abort、R666 真实 4.9.8 数据验证、R667 迁移闭环、R668 快照快速启动、R669 Trace 4.9.8 模型、R670 三节点 Raft 集群、R671 leader 故障切换、R672 失联节点演练、R673 分区脚本、R674 阶段复核、R675 百万级基准、R676 trace topic 接收、R677 回放优化、R678–R681 lazy 启动、profile、达标与开关；R682–R938 的异步优化、系统调优与验证见 [docs/33](docs/33-对标复评与实施计划.md)、[docs/39](docs/39-性能对标结果.md)–[docs/47](docs/47-monoio评估.md) 与 `docs/rounds/R682`–`R938`
+- **当前阶段**：R1–R941；R571 完成对标复评、R572–R576 补齐 4.9.8 语义、R577–R579 NameServer 动态路由、R580–R584 磁盘布局对齐、R585–R588 HA、R589–R593 mq-client、R594–R614 5.x gRPC、R615–R628 读扩散/SLAVE/性能/配置化/重试/锁/通知、R629–R630 5.x SDK 装置与诊断、R631 官方 4.9.8 SDK 收发冒烟、R632–R633 错误响应与连接保活、R634 一键 SDK 冒烟脚本、R635 官方 5.x SDK 收发通过、R636 Settings/CRC32、R637–R638 长轮询/Notify、R639–R640 PushConsumer 与失败重投、R641 DLQ 与 harness 修复、R642–R644 FIFO 订阅/DLQ/配置化/队头串行、R645–R646 Docker/k3s 容器验证、R647 5.x RPC 覆盖矩阵、R648 4.9.8 topic 管理码、R649 303/321 管理码、R650 4.9.8 CommitLog 导入、R651 Broker 统计码 315、R652 SCHEDULE_TOPIC 镜像、R653 延时恢复、R654 取消墓碑、R655 plain_acl.yml 兼容、R656 管理命令 ACL、R657 生产者表码、R658 就绪探针接 Raft、R659 Raft 分叉截断验证、R660 迁移目录/反向导出、R661 CommitLog 清理码、R662 消费统计码、R663 307 降级实现、R664 abort/checkpoint、R665 管理面 abort、R666 真实 4.9.8 数据验证、R667 迁移闭环、R668 快照快速启动、R669 Trace 4.9.8 模型、R670 三节点 Raft 集群、R671 leader 故障切换、R672 失联节点演练、R673 分区脚本、R674 阶段复核、R675 百万级基准、R676 trace topic 接收、R677 回放优化、R678–R681 lazy 启动、profile、达标与开关；R682–R938 的异步优化、系统调优与验证见 [docs/33](docs/33-对标复评与实施计划.md)、[docs/39](docs/39-性能对标结果.md)–[docs/47](docs/47-monoio评估.md) 与 `docs/rounds/R682`–`R938`
 - **测试**：341 项 Rust 测试通过（R938，2026-12-08，WSL Ubuntu 24.04）；RocketMQ 4.9.8 Java SDK 回归为历史结果（当前宿主无 JDK）
 - **性能口径**：对外以 **release** 为准。同批中位：异步 17,123 vs 15,049 TPS、同步 8,065 vs 5,056（p99 约 1/3），见 [docs/39](docs/39-性能对标结果.md) §45/§54、[docs/42](docs/42-整体性能指标.md) §8–§9 与 [docs/43](docs/43-优化结论表.md)
 - **性能**：单条 100k 长跑 **9,347 TPS**；1M 长跑 **8,438 TPS/0 失败**；批量 64 条 **24,982 msg/s**；消费 20 线程 **11,130 TPS**；三副本 Raft 批量 256：600s **1.0–1.14M**、1200s **1.43M**，无 Raft 600s **4.92M**
@@ -993,12 +993,32 @@ Producer/Consumer (RocketMQ Java SDK)
 | [R938-tokio→monoio 评估](docs/47-monoio评估.md) | 吞吐收益≈0、CPU 节省上限 0.02–0.05 核；不建议替换 |
 | [R939-文档一致性核对](docs/rounds/R939-docs-consistency.md) | 测试数/版本/坏转义修正；1,303 链接有效 |
 | [R940-表格与基线复核](docs/rounds/R940-table-and-baseline-fixes.md) | 修复压平表格；docs/43 补 R926–R939；docs/35 加时点标注 |
+| [R941-文档地图补全](docs/rounds/R941-doc-map-and-status.md) | README §3 补 19 行；docs/44 状态改为已证否 |
 | [图表索引](docs/图表索引.md) | PNG/PlantUML |
 | [33-对标复评与实施计划](docs/33-对标复评与实施计划.md) | 1:1 差距、里程碑、验收 |
 | [34-5.x RPC 覆盖矩阵](docs/34-5x-RPC覆盖矩阵.md) | 17 Messaging + 16 Admin 的语义/测试/SDK 覆盖与 G1–G20 收官状态 |
 | [35-阶段复核与 1.0 路线](docs/35-阶段复核-G清单与1.0路线.md) | R694：G1–G23 最终状态、证据入口、1.0 验收门槛 |
-| [36-最终验收审计](docs/36-最终验收审计.md) | R716：291 项测试、SDK/容器/集群证据与 1.0 门槛对照 |
+| [36-最终验收审计](docs/36-最终验收审计.md) | R940：341 项测试、SDK/容器/集群证据与 1.0 门槛对照 |
 | [37-1.0 预览发行说明](docs/37-1.0预览发行说明.md) | 能力范围、快速开始、使用注意与已知缺口 |
+| [38-性能对标规划](docs/38-性能对标规划.md) | release 延迟调优目标与方案 |
+| [39-性能对标结果](docs/39-性能对标结果.md) | §44–§54 结果、负结果与结论 |
+| [40-功能对标与实施规划](docs/40-功能对标与实施规划.md) | 功能/性能对照与实施状态 |
+| [42-整体性能指标](docs/42-整体性能指标.md) | §8–§13 release 基线与瓶颈归因 |
+| [43-优化结论表](docs/43-优化结论表.md) | 保留/回退优化与测试数一览 |
+| [44-连接级批量可行性](docs/44-连接级批量可行性.md) | R923 已证否（-7.4%），已回退 |
+| [45-客户端并发与吞吐](docs/45-客户端并发与吞吐.md) | retry0/callback16、实例与消费 CPU |
+| [46-系统调优清单](docs/46-系统调优清单.md) | socket/tokio/TCP/OS 结论与可行性 |
+| [47-monoio 评估](docs/47-monoio评估.md) | 替换 tokio 的预期收益分析 |
+| [48-文档一致性核对](docs/48-文档一致性核对.md) | 本轮核对方法与修正清单 |
+| [17-运维手册](docs/17-运维手册.md) | 启动、配置与排障 |
+| [18-容器化差距](docs/18-容器化差距.md) | Docker/k8s 边界 |
+| [19-1.0差距清单](docs/19-1.0差距清单.md) | 早期差距记录 |
+| [25-Raft日志复制设计](docs/25-Raft日志复制设计.md) | Raft 日志复制设计 |
+| [26-1.0-Raft与硬件阻塞](docs/26-1.0-Raft与硬件阻塞.md) | 硬件/环境边界 |
+| [27-动态加节点设计](docs/27-动态加节点设计.md) | 动态扩容设计 |
+| [30-收尾规划](docs/30-收尾规划.md) | 收尾事项清单 |
+| [31-raft-state-fields](docs/31-raft-state-fields.md) | `/raft/state` 字段说明 |
+| [32-1.0-checklist](docs/32-1.0-checklist.md) | 1.0 检查表 |
 | [审计-存储](docs/research/audit-2026-12-store.md) | CommitLog/CQ/IndexFile/刷盘 |
 | [审计-协议](docs/research/audit-2026-12-protocol.md) | RequestCode 37/95、gRPC、mq-client |
 | [审计-语义](docs/research/audit-2026-12-features.md) | 事务/延时/消费/轨迹/ACL |

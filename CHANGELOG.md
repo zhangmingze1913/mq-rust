@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 文档地图补全与状态更新（R941）：README §3 补 19 行；docs/44 标注已证否。
 - 文档表格/基线复核（R940）：修复压平表格；补 R926–R939 优化行；历史基线加时点标注。
 - 文档一致性核对（R939）：测试数/版本/坏转义修正；链接 1,303 全有效。
 - tokio→monoio 预期收益分析（R938）：吞吐≈0、CPU 节省上限 0.02–0.05 核；不建议替换。
