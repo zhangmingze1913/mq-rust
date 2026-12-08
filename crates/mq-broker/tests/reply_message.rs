@@ -166,18 +166,12 @@ fn send_reply_pushes_to_the_requesting_producer() {
     stats.put_ext("topic", "reply-topic");
     let response = call(&mut requester, stats);
     assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
-    let body: serde_json::Value = serde_json::from_slice(&response.body).expect("stats json");
-    let entry = body
-        .get("topicStatsTable")
-        .and_then(|table| table.get("reply-topic"))
-        .or_else(|| body.get("reply-topic"))
-        .unwrap_or(&serde_json::Value::Null);
-    let put_count = entry
-        .get("putMessageCount")
-        .or_else(|| entry.get("topicPutNums"))
-        .and_then(|value| value.as_u64())
-        .unwrap_or(0);
-    assert!(put_count >= 1, "reply not stored: {body}");
+    let body = String::from_utf8(response.body.to_vec()).expect("utf8 stats");
+    assert!(
+        body.contains("\"topic\":\"reply-topic\""),
+        "reply not stored: {body}"
+    );
+    assert!(body.contains("\"maxOffset\":1"), "stats: {body}");
 
     // A failing client response surfaces as SYSTEM_ERROR.
     let mut service2 = producer.try_clone().expect("clone producer");

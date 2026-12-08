@@ -396,7 +396,7 @@ fn invoke_broker_to_get_consumer_status_is_proxied() {
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
     let mut status = RemotingCommand::request(223, 2);
-    status.put_ext("consumerGroup", "status-group");
+    status.put_ext("group", "status-group");
     status.put_ext("clientId", "status-cid");
     status.body = Bytes::from_static(b"{}");
     requester.write_all(&status.encode().unwrap()).unwrap();
@@ -494,7 +494,7 @@ fn consumer_status_aggregates_multiple_consumers() {
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
     let mut status = RemotingCommand::request(223, 2);
-    status.put_ext("consumerGroup", "multi-status-group");
+    status.put_ext("group", "multi-status-group");
     status.put_ext("topic", "multi-topic");
     status.body = Bytes::from_static(b"{}");
     requester.write_all(&status.encode().unwrap()).unwrap();

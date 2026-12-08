@@ -135,6 +135,8 @@ pub struct BrokerConfig {
     pub delivery_notify: Arc<tokio::sync::Notify>,
     /// 4.9.8 `storeReplyMessageEnable`: keep a copy of 324/325 replies.
     pub store_reply_message: bool,
+    /// Wakes the namesrv registration loop after a topic create/delete.
+    pub register_kick: Arc<tokio::sync::Notify>,
 }
 
 /// Broker→client requests waiting for the matching response (307 proxy).
@@ -413,26 +415,6 @@ fn record_topic_get(topic: &str, count: usize, bytes: u64) {
     *nums.lock().unwrap().entry(topic.to_string()).or_insert(0) += count as u64;
     let sizes = GET_BYTES.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
     *sizes.lock().unwrap().entry(topic.to_string()).or_insert(0) += bytes;
-}
-
-fn topic_get_nums(topic: &str) -> u64 {
-    GET_NUMS
-        .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap()
-        .get(topic)
-        .copied()
-        .unwrap_or(0)
-}
-
-fn topic_get_bytes(topic: &str) -> u64 {
-    GET_BYTES
-        .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap()
-        .get(topic)
-        .copied()
-        .unwrap_or(0)
 }
 
 fn record_consumed(group: &str, topic: &str, count: usize) {
@@ -2118,24 +2100,34 @@ async fn handle_command(
             ))
         }
         request_code::INVOKE_BROKER_TO_RESET_OFFSET => {
-            let group = request_field(ext, &cmd.body, "consumerGroup");
+            // 4.9.8 `ResetOffsetRequestHeader`: topic/group/timestamp/force.
+            // `mqadmin resetOffsetByTime -f` reaches this branch; the broker moves
+            // every queue of the topic to the offset that matches the timestamp.
+            let group = request_field(ext, &cmd.body, "group");
             let topic = request_field(ext, &cmd.body, "topic");
-            let queue_id = request_field(ext, &cmd.body, "queueId")
-                .parse::<i32>()
-                .unwrap_or(-1);
-            let offset = request_field(ext, &cmd.body, "commitOffset")
+            let timestamp = request_field(ext, &cmd.body, "timestamp")
                 .parse::<i64>()
                 .unwrap_or(-1);
-            if group.is_empty() || topic.is_empty() || queue_id < 0 || offset < 0 {
+            if group.is_empty() || topic.is_empty() {
                 return Ok(Some(
                     RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
-                        .with_remark("consumerGroup, topic, queueId and commitOffset are required"),
+                        .with_remark("group and topic are required"),
                 ));
             }
-            config.store.update_offset(&group, &topic, queue_id, offset);
+            let queues = config.store.queue_nums();
+            for queue_id in 0..queues {
+                let offset = if timestamp <= 0 {
+                    0
+                } else {
+                    config
+                        .store
+                        .offset_by_timestamp(&topic, queue_id, timestamp)
+                };
+                config.store.update_offset(&group, &topic, queue_id, offset);
+            }
             Ok(Some(
                 RemotingCommand::response(response_code::SUCCESS, opaque).with_remark(format!(
-                    "offset of {group}/{topic}@{queue_id} reset to {offset}"
+                    "offset of {group}/{topic} reset to timestamp {timestamp} ({queues} queues)"
                 )),
             ))
         }
@@ -2143,12 +2135,15 @@ async fn handle_command(
             // 4.9.8 admin `consumerStatus`: the broker asks every consumer of the
             // group with GET_CONSUMER_STATUS_FROM_CLIENT (221) and aggregates the
             // per-queue offsets into GetConsumerStatusBody.
-            let group = request_field(ext, &cmd.body, "consumerGroup");
+            let mut group = request_field(ext, &cmd.body, "group");
+            if group.is_empty() {
+                group = request_field(ext, &cmd.body, "consumerGroup");
+            }
             let topic = request_field(ext, &cmd.body, "topic");
             if group.is_empty() {
                 return Ok(Some(
                     RemotingCommand::response(response_code::CONSUMER_NOT_ONLINE, opaque)
-                        .with_remark("consumerGroup is required"),
+                        .with_remark("group is required"),
                 ));
             }
             let clients = config.store.consumer_ids(&group);
@@ -2163,7 +2158,7 @@ async fn handle_command(
             for client_id in clients {
                 let mut forward =
                     RemotingCommand::request(request_code::GET_CONSUMER_STATUS_FROM_CLIENT, opaque);
-                forward.put_ext("consumerGroup", &group);
+                forward.put_ext("group", &group);
                 forward.put_ext("topic", &topic);
                 forward.put_ext("clientId", &client_id);
                 forward.put_ext("clientAddr", config.store.consumer_addr(&client_id));
@@ -2233,12 +2228,10 @@ async fn handle_command(
         request_code::QUERY_TOPIC_CONSUME_BY_WHO => {
             let topic = request_field(ext, &cmd.body, "topic");
             let groups = config.store.groups_subscribed_to(&topic);
+            let body = serde_json::json!({ "groupList": groups });
             Ok(Some(
-                RemotingCommand::response(response_code::SUCCESS, opaque).with_body(
-                    bytes::Bytes::from(
-                        serde_json::to_string(&groups).unwrap_or_else(|_| "[]".into()),
-                    ),
-                ),
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_body(body.to_string()),
             ))
         }
         request_code::REGISTER_MESSAGE_FILTER_CLASS => Ok(Some(
@@ -3336,6 +3329,7 @@ async fn handle_command(
                 .unwrap_or_default();
             if !topic.is_empty() {
                 config.store.delete_topic(topic);
+                config.register_kick.notify_one();
             }
             Ok(Some(RemotingCommand::response(
                 response_code::SUCCESS,
@@ -3360,6 +3354,7 @@ async fn handle_command(
             if !topic.is_empty() {
                 config.store.create_topic(topic);
                 config.store.set_topic_perm(topic, perm);
+                config.register_kick.notify_one();
             }
             Ok(Some(RemotingCommand::response(
                 response_code::SUCCESS,
@@ -3650,25 +3645,25 @@ async fn handle_command(
             .await
         }
         202 => {
-            // 4.9.8 TopicStatsTable: per-topic put/get counters and sizes.
-            let mut stats = serde_json::Map::new();
-            for (topic, count, bytes) in config.store.topic_stats() {
-                let get_nums = topic_get_nums(&topic);
-                let get_bytes = topic_get_bytes(&topic);
-                stats.insert(
-                    topic,
-                    serde_json::json!({
-                        "topicPutNums": count,
-                        "topicPutSize": bytes,
-                        "topicGetNums": get_nums,
-                        "topicGetSize": get_bytes,
-                    }),
-                );
+            // 4.9.8 TopicStatsTable: `offsetTable` keyed by the fastjson form of
+            // MessageQueue (an unquoted object key) with per-queue min/max
+            // offsets. Built as text because serde_json cannot emit that key form.
+            let broker = serde_json::to_string(&config.broker_name).unwrap_or_default();
+            let mut entries = Vec::new();
+            for topic in config.store.topic_names() {
+                let topic_json = serde_json::to_string(&topic).unwrap_or_default();
+                for queue_id in 0..config.store.queue_nums() {
+                    let min = config.store.min_offset(&topic, queue_id);
+                    let max = config.store.max_offset(&topic, queue_id);
+                    entries.push(format!(
+                        "{{\"brokerName\":{broker},\"queueId\":{queue_id},\"topic\":{topic_json}}}:{{\"lastUpdateTimestamp\":{},\"maxOffset\":{max},\"minOffset\":{min}}}",
+                        mq_common::now_ms()
+                    ));
+                }
             }
-            let body = serde_json::json!({ "topicStatsTable": stats });
+            let body = format!("{{\"offsetTable\":{{{}}}}}", entries.join(","));
             Ok(Some(
-                RemotingCommand::response(response_code::SUCCESS, opaque)
-                    .with_body(serde_json::to_vec(&body).unwrap_or_default()),
+                RemotingCommand::response(response_code::SUCCESS, opaque).with_body(body),
             ))
         }
         203 => {

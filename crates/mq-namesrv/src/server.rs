@@ -823,9 +823,17 @@ fn handle_command(
                             &cluster,
                             &broker_name,
                             broker_id,
-                            topics,
+                            topics.clone(),
                             queue_nums,
                         );
+                        // 4.9.8 keeps a global topic list for 206; a registration
+                        // carrying topicConfigTable must extend it immediately.
+                        {
+                            let mut known = state.topics.write().unwrap();
+                            for topic in &topics {
+                                known.insert(topic.clone());
+                            }
+                        }
                     }
                     // The static address backs the admin/fence endpoints. Let the
                     // first registered master (or this namesrv's configured
@@ -1030,6 +1038,37 @@ mod tests {
         cmd.put_ext("brokerId", id.to_string());
         cmd.put_ext("brokerAddr", addr);
         cmd
+    }
+
+    #[test]
+    fn register_broker_with_topics_updates_topic_list() {
+        let state = config();
+        let mut cmd = register_cmd("broker-a", 0, "127.0.0.1:10911");
+        cmd.body = bytes::Bytes::from(
+            serde_json::json!({
+                "topicConfigTable": {
+                    "MatrixTopic": {
+                        "topicName": "MatrixTopic",
+                        "readQueueNums": 4,
+                        "writeQueueNums": 4,
+                        "perm": 6
+                    }
+                },
+                "filterServerList": []
+            })
+            .to_string(),
+        );
+        let resp = handle_command(cmd, &state).unwrap().unwrap();
+        assert_eq!(resp.code, response_code::SUCCESS);
+
+        let list = RemotingCommand::request(request_code::GET_ALL_TOPIC_LIST_FROM_NAMESERVER, 2);
+        let resp = handle_command(list, &state).unwrap().unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
+        let topics = body["topicList"].as_array().unwrap();
+        assert!(
+            topics.iter().any(|topic| topic == "MatrixTopic"),
+            "topics: {topics:?}"
+        );
     }
 
     #[test]

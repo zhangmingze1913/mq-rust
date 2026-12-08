@@ -859,14 +859,13 @@ fn topic_stats_table_reports_put_counts() {
 
     let stats = call(&mut stream, RemotingCommand::request(202, 10));
     assert_eq!(stats.code, response_code::SUCCESS, "{stats:?}");
-    let body: serde_json::Value = serde_json::from_slice(&stats.body).expect("stats json");
-    let table = body["topicStatsTable"]
-        .as_object()
-        .expect("topicStatsTable");
-    let entry = table.get("stats202-topic").expect("topic entry");
-    assert_eq!(entry["topicPutNums"].as_u64(), Some(2));
-    assert!(entry["topicPutSize"].as_u64().unwrap_or(0) > 0);
-    assert_eq!(entry["topicGetNums"].as_u64(), Some(0));
+    let body = String::from_utf8(stats.body.to_vec()).expect("utf8 body");
+    assert!(
+        body.contains("\"queueId\":0,\"topic\":\"stats202-topic\""),
+        "body: {body}"
+    );
+    assert!(body.contains("\"maxOffset\":2"), "body: {body}");
+    assert!(body.contains("\"minOffset\":0"), "body: {body}");
 
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
@@ -919,10 +918,12 @@ fn topic_stats_table_reports_get_counts() {
 
     let stats = call(&mut stream, RemotingCommand::request(202, 20));
     assert_eq!(stats.code, response_code::SUCCESS);
-    let body: serde_json::Value = serde_json::from_slice(&stats.body).expect("stats json");
-    let entry = &body["topicStatsTable"]["stats202-get-topic"];
-    assert_eq!(entry["topicGetNums"].as_u64(), Some(2));
-    assert!(entry["topicGetSize"].as_u64().unwrap_or(0) > 0);
+    let body = String::from_utf8(stats.body.to_vec()).expect("utf8 body");
+    assert!(
+        body.contains("\"topic\":\"stats202-get-topic\""),
+        "body: {body}"
+    );
+    assert!(body.contains("\"maxOffset\":2"), "body: {body}");
 
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
@@ -1085,9 +1086,10 @@ fn query_topic_consume_by_who_lists_groups() {
     query.put_ext("topic", "who-topic");
     let response = call(&mut stream, query);
     assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
-    let groups: Vec<String> = serde_json::from_slice(&response.body).expect("who json");
+    let body: serde_json::Value = serde_json::from_slice(&response.body).expect("who json");
+    let groups = body["groupList"].as_array().expect("groupList");
     assert!(
-        groups.contains(&"who-group".to_string()),
+        groups.iter().any(|group| group == "who-group"),
         "groups: {groups:?}"
     );
 
@@ -1175,22 +1177,32 @@ fn invoke_broker_to_reset_offset() {
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
 
+    for seq in 0..2 {
+        let mut send = RemotingCommand::request(request_code::SEND_MESSAGE, seq);
+        send.put_ext("producerGroup", "reset-producer");
+        send.put_ext("topic", "reset-topic");
+        send.put_ext("queueId", "0");
+        send.put_ext("sysFlag", "0");
+        send.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+        send.put_ext("flag", "0");
+        send.body = bytes::Bytes::from_static(b"reset-body");
+        assert_eq!(call(&mut stream, send).code, response_code::SUCCESS);
+    }
     let mut reset = RemotingCommand::request(222, 1);
-    reset.put_ext("consumerGroup", "reset-group");
+    reset.put_ext("group", "reset-group");
     reset.put_ext("topic", "reset-topic");
-    reset.put_ext("queueId", "0");
-    reset.put_ext("commitOffset", "4");
+    reset.put_ext("timestamp", "0");
     let response = call(&mut stream, reset);
     assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
     assert!(response
         .remark
         .as_deref()
         .unwrap_or_default()
-        .contains("reset to 4"));
+        .contains("reset to timestamp 0"));
 
     let offsets = call(&mut stream, RemotingCommand::request(43, 2));
     let body: serde_json::Value = serde_json::from_slice(&offsets.body).expect("offsets");
-    assert_eq!(body["reset-group"]["reset-topic@0"].as_i64(), Some(4));
+    assert_eq!(body["reset-group"]["reset-topic@0"].as_i64(), Some(0));
 
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
@@ -1329,17 +1341,22 @@ fn reset_offset_parameter_validation() {
     assert_eq!(body["all-group"]["all-topic@0"].as_i64(), Some(3));
     assert_eq!(body["all-group"]["all-topic@1"].as_i64(), Some(3));
 
-    // 222 without queueId/offset is rejected.
-    let mut bad = RemotingCommand::request(222, 4);
-    bad.put_ext("consumerGroup", "bad-group");
-    bad.put_ext("topic", "bad-topic");
-    let response = call(&mut stream, bad);
+    // 222 without group/topic is rejected (4.9.8 ResetOffsetRequestHeader).
+    let response = call(&mut stream, RemotingCommand::request(222, 4));
     assert_eq!(response.code, response_code::SYSTEM_ERROR, "{response:?}");
     assert!(response
         .remark
         .as_deref()
         .unwrap_or_default()
-        .contains("queueId"));
+        .contains("required"));
+
+    // A valid 222 resets every queue to the timestamp position.
+    let mut reset = RemotingCommand::request(222, 5);
+    reset.put_ext("group", "bad-group");
+    reset.put_ext("topic", "bad-topic");
+    reset.put_ext("timestamp", "0");
+    let response = call(&mut stream, reset);
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
 
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
@@ -2021,6 +2038,58 @@ fn producer_connection_list_code() {
             .iter()
             .all(|entry| entry.get("language").and_then(|value| value.as_str()) == Some("JAVA")),
         "language: {connections:?}"
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn topic_stats_uses_rocketmq_offset_table_shape() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-admin-stats-wire-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 2);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let mut create = RemotingCommand::request(17, 1);
+    create.put_ext("topic", "stats-wire-topic");
+    create.put_ext("perm", "6");
+    assert_eq!(call(&mut stream, create).code, response_code::SUCCESS);
+
+    let mut stats = RemotingCommand::request(202, 2);
+    stats.put_ext("topic", "stats-wire-topic");
+    let response = call(&mut stream, stats);
+    assert_eq!(response.code, response_code::SUCCESS);
+    let body = String::from_utf8(response.body.to_vec()).expect("utf8 body");
+    assert!(
+        body.starts_with("{\"offsetTable\":{{\"brokerName\":"),
+        "body: {body}"
+    );
+    assert!(body.contains("\"maxOffset\":0"), "body: {body}");
+    assert!(body.contains("\"minOffset\":0"), "body: {body}");
+
+    // 300 QUERY_TOPIC_CONSUME_BY_WHO wraps the groups in GroupList.
+    let mut who = RemotingCommand::request(300, 3);
+    who.put_ext("topic", "stats-wire-topic");
+    let response = call(&mut stream, who);
+    assert_eq!(response.code, response_code::SUCCESS);
+    let json = body_json(&response);
+    assert!(
+        json.get("groupList")
+            .and_then(|value| value.as_array())
+            .is_some(),
+        "body: {json}"
     );
 
     drop(broker);

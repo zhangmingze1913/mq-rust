@@ -786,6 +786,9 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
     let consumers = Arc::new(ConsumerConnections::default());
     let metrics_addr: std::net::SocketAddr = args.metrics_listen.parse()?;
     tokio::spawn(serve(Arc::clone(&metrics), metrics_addr));
+    // Shared with the topic-create/delete handlers so the namesrv sees the new
+    // topic immediately instead of on the next 30s registration tick.
+    let register_kick = Arc::new(tokio::sync::Notify::new());
     if args.register_interval_ms > 0 {
         // RocketMQ brokers re-register every 30s; the same request acts as the
         // NameServer heartbeat (there is no separate heartbeat to namesrv).
@@ -806,6 +809,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         let broker_number = args.broker_number;
         let interval = args.register_interval_ms;
         let topic_store = Arc::clone(&store);
+        let register_kick = Arc::clone(&register_kick);
         tokio::spawn(async move {
             loop {
                 let topics = topic_store.topic_names();
@@ -832,7 +836,12 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                         }
                     }
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(interval)).await;
+                // Topic create/delete asks for an immediate re-registration so the
+                // namesrv topic list matches the broker without waiting 30s.
+                tokio::select! {
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(interval)) => {}
+                    _ = register_kick.notified() => {}
+                }
             }
         });
     }
@@ -1102,6 +1111,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         rebalance_locks: mq_broker::server::new_rebalance_locks(),
         consumers,
         delivery_notify: Arc::clone(&delivery_notify),
+        register_kick: Arc::clone(&register_kick),
         store_reply_message: args.store_reply_message,
     };
     // R752: restore broker KV entries persisted by PUT_KV_CONFIG.
