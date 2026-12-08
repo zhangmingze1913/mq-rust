@@ -64,6 +64,8 @@ public final class Bench {
         int size = Integer.parseInt(opt(args, "--size", "1024"));
         long count = Long.parseLong(opt(args, "--count", "200000"));
         int threads = Integer.parseInt(opt(args, "--threads", "8"));
+        int callbackThreads = Integer.parseInt(opt(args, "--callback-threads", "0"));
+        int retryTimes = Integer.parseInt(opt(args, "--retry-times", "-1"));
         boolean async = flag(args, "--async");
 
         byte[] body = new byte[size];
@@ -81,6 +83,13 @@ public final class Bench {
                 DefaultMQProducer producer = new DefaultMQProducer("bench-producer-" + index);
                 producer.setNamesrvAddr(namesrv);
                 producer.setSendMsgTimeout(10_000);
+                if (callbackThreads > 0) {
+                    producer.setClientCallbackExecutorThreads(callbackThreads);
+                }
+                if (retryTimes >= 0) {
+                    producer.setRetryTimesWhenSendFailed(retryTimes);
+                    producer.setRetryTimesWhenSendAsyncFailed(retryTimes);
+                }
                 try {
                     producer.start();
                     start.await();

@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 异步瓶颈定位与客户端并发（R927）：broker 0.14 核；retry0 +11.4%、callback16 +6.9%。
 - 网络层调优（R926）：TCP_NODELAY +1.0% 保留；响应批量写持平回退。
 - quick 回归 + 目标收尾（R925）：341 项全 PASS，六项子目标证据汇总。
 - 偏移/管理元数据持久化测试（R924）：测试 339→341。
