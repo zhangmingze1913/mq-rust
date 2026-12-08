@@ -3,7 +3,7 @@
 > 日期：2026-12-08
 > 目标：用 Apache RocketMQ 官方 Java 客户端完整测试 mq-rust，实现缺陷，制定规划
 > 工具：`tools/java-matrix`（官方 4.9.8 `rocketmq-client` + `rocketmq-tools`）
-> 结果：26 个场景 **全部通过（26/26）**；R947 修复 6 个缺陷，R948 修复 222 响应契约，R949 扩展 SQL92/广播/DLQ/位点恢复；测试 **345**。
+> 结果：27 个场景 **全部通过（27/27）**；R947 修复 6 个缺陷，R948 修复 222 响应契约，R949 扩展语义，R950 打通 request-reply；测试 **347**。
 
 ---
 
@@ -81,27 +81,41 @@ code == 0 && body != null  → ResetOffsetBody.decode(body).getOffsetTable()
 结论：SQL92 过滤、广播消费、重试进 DLQ、位点持久化在官方客户端下均符合预期，
 本轮未发现新的 mq-rust 缺陷。
 
-## 6. 最终结果
+## 6. R950：request-reply（324/325/326）
+
+`producer.request()` + `MessageUtil.createReplyMessage()` 场景从失败到通过，修复 4 个缺陷：
+
+| # | 缺陷 | 根因 | 修复 |
+|---|---|---|---|
+| 1 | `createReplyMessage` 报 `CLUSTER is null` | 4.9.8 broker 给带 `REPLY_TO_CLIENT` 的请求补 `CLUSTER` 属性，mq-rust 未补 | SEND 路径注入 `CLUSTER` |
+| 2 | 324 报 `REPLY_TO_CLIENT missing` | 属性分隔符用反（应为键值 `\u{1}`、属性间 `\u{2}`） | 按协议常量解析 |
+| 3 | 325（V2）属性仍缺失 | V1 ext 直接读 `properties` | 325 用 `SendMessageRequest::from_ext(ext, true)` |
+| 4 | 326 到达客户端后 `process reply message fail` | 326 继承 V2 头，客户端按 V1 `ReplyMessageRequestHeader` 解码 | 重建 V1 头字段 |
+
+回归测试：`reply_v2_header_is_decoded_and_pushed_as_v1`、`reply_requests_get_the_cluster_property`。
+
+## 7. 最终结果
 
 ```text
-MATRIX_SUMMARY passed=26 failed=0
+MATRIX_SUMMARY passed=27 failed=0
 ```
 
 - 管理/连接：topic/group CRUD、runtime/config、206/202/203/204/208/300/328、223→221、222、306、215；
 - 消息语义：发送+消费、批量、延时、Tag、SQL92、顺序、事务、广播、DLQ 重试、位点恢复。
 
-## 7. 实施规划与步骤
+## 8. 实施规划与步骤
 
 | 轮次 | 内容 | 验收 |
 |---|---|---|
 | R948 | 222 响应契约 + 批量/延时/Tag/顺序/事务场景 → 22/22 | `MATRIX_SUMMARY failed=0` ✅ |
 | R949 | SQL92、广播、DLQ 重试、位点恢复 → 26/26 | `MATRIX_SUMMARY failed=0` ✅ |
-| R950 | request-reply（324/325/326）与 5.x gRPC 场景 | 每个场景一行 PASS/FAIL |
+| R950 | request-reply（324/325/326）→ 27/27 ✅ | `MATRIX_SUMMARY failed=0` |
+| R951 | 5.x gRPC 场景与 release 性能复核 | 场景全绿 + 性能区间一致 |
 | R950 | 扩展矩阵：5.x gRPC（Simple/Push/Admin）与 ACL/TLS 路径；失败项进入缺陷清单 | SDK5 场景全绿 |
 | R951 | 性能复核：release 下矩阵场景 + 发送/消费基准，写入 docs/42/39 | 与 R943 区间一致 |
 | R952 | 文档收尾：矩阵结果、缺陷清单、已知差异与结论 | docs/20/33/36/51 同步 |
 
-## 8. 验证
+## 9. 验证
 
 ```text
 cargo fmt --check → 通过

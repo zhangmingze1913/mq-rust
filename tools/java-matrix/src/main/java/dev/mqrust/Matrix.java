@@ -16,6 +16,7 @@ import org.apache.rocketmq.client.producer.MessageQueueSelector;
 import org.apache.rocketmq.client.producer.TransactionListener;
 import org.apache.rocketmq.client.producer.TransactionMQProducer;
 import org.apache.rocketmq.client.producer.TransactionSendResult;
+import org.apache.rocketmq.client.utils.MessageUtil;
 import org.apache.rocketmq.common.message.MessageExt;
 
 import org.apache.rocketmq.common.TopicConfig;
@@ -57,9 +58,6 @@ public final class Matrix {
                 TopicConfig cfg = new TopicConfig("MatrixTopic", 4, 4, 6);
                 admin.createAndUpdateTopicConfig(broker, cfg);
                 TopicConfig got = admin.examineTopicConfig(broker, "MatrixTopic");
-                System.out.println("DEBUG topicConfig=" + (got == null ? "null"
-                        : got.getTopicName() + "/read=" + got.getReadQueueNums() + "/perm=" + got.getPerm()));
-                System.out.println("DEBUG brokerTopics=" + admin.fetchAllTopicList().getTopicList());
                 if (got == null || got.getReadQueueNums() != 4) {
                     throw new IllegalStateException("topic config=" + got);
                 }
@@ -565,6 +563,46 @@ public final class Matrix {
                     throw new IllegalStateException("re-consumed=" + secondSeen[0]);
                 }
                 return "resumed_without_replay";
+            });
+
+            run("request_reply", () -> {
+                DefaultMQPushConsumer responder = new DefaultMQPushConsumer("matrix-reply-consumer");
+                responder.setNamesrvAddr(namesrv);
+                responder.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                responder.subscribe("MatrixReqTopic", "*");
+                DefaultMQProducer replyProducer = new DefaultMQProducer("matrix-reply-producer");
+                replyProducer.setNamesrvAddr(namesrv);
+                replyProducer.start();
+                responder.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    try {
+                        for (var msg : msgs) {
+                            Message reply = MessageUtil.createReplyMessage(msg, "pong".getBytes());
+                            replyProducer.send(reply);
+                        }
+                        return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                    } catch (Exception error) {
+                        error.printStackTrace();
+                        return ConsumeConcurrentlyStatus.RECONSUME_LATER;
+                    }
+                });
+                responder.start();
+                DefaultMQProducer requester = new DefaultMQProducer("matrix-req-producer");
+                requester.setNamesrvAddr(namesrv);
+                requester.start();
+                try {
+                    Thread.sleep(1000);
+                    Message request = new Message("MatrixReqTopic", "ping".getBytes());
+                    Message reply = requester.request(request, 8000);
+                    String body = new String(reply.getBody());
+                    if (!"pong".equals(body)) {
+                        throw new IllegalStateException("reply body=" + body);
+                    }
+                    return "reply=" + body;
+                } finally {
+                    requester.shutdown();
+                    responder.shutdown();
+                    replyProducer.shutdown();
+                }
             });
 
             run("delete_group_207", () -> {

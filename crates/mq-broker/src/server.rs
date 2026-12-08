@@ -915,6 +915,23 @@ where
     }
 }
 
+/// Add the `CLUSTER` property to request-reply messages, matching 4.9.8.
+fn add_reply_cluster_property(msg: &mut mq_protocol::message::StoredMessage, cluster: &str) {
+    if mq_protocol::message::property_value(&msg.properties, "REPLY_TO_CLIENT").is_none()
+        || mq_protocol::message::property_value(&msg.properties, "CLUSTER").is_some()
+    {
+        return;
+    }
+    if !msg.properties.is_empty() {
+        msg.properties
+            .push(mq_protocol::message::PROPERTY_SEPARATOR);
+    }
+    msg.properties.push_str("CLUSTER");
+    msg.properties
+        .push(mq_protocol::message::NAME_VALUE_SEPARATOR);
+    msg.properties.push_str(cluster);
+}
+
 fn socket_buffer(name: &str) -> Option<u32> {
     std::env::var(name)
         .ok()
@@ -1539,11 +1556,15 @@ async fn handle_command(
             }
             let body_len = cmd.body.len() as u64;
             let ParsedSend {
-                msg,
+                mut msg,
                 is_transaction,
                 delay_level,
                 start_deliver_at,
             } = parse_send_message(req, cmd.body, config.store_port);
+            // 4.9.8 request-reply: the requester sets REPLY_TO_CLIENT; the broker
+            // then stamps CLUSTER on the message so the responder can build the
+            // %REPLY%<cluster> reply topic (MessageUtil.createReplyMessage).
+            add_reply_cluster_property(&mut msg, &config.cluster);
             let parse_us = send_started.elapsed().as_micros() as u64;
             config.metrics.observe_send_phase("parse", parse_us);
             let append_started = std::time::Instant::now();
@@ -3531,10 +3552,20 @@ async fn handle_command(
             // 4.9.8 also waits for the client's response and can store the reply
             // when storeReplyMessageEnable is on; here the push is
             // fire-and-forget and storing is left to the caller's reply topic.
-            let properties = request_field(ext, &cmd.body, "properties");
+            // 324 uses the V1 header (`properties`); 325 is the V2 header where
+            // fields are single letters, so decode through SendMessageRequest.
+            let properties = if cmd.code == 325 {
+                SendMessageRequest::from_ext(ext, true)
+                    .map(|req| req.properties)
+                    .unwrap_or_default()
+            } else {
+                request_field(ext, &cmd.body, "properties")
+            };
+            // Properties are `KEY\u{1}VALUE` pairs joined by `\u{2}`
+            // (mq_protocol::message::PROPERTY_SEPARATOR).
             let sender_id = properties
-                .split('\u{1}')
-                .find_map(|entry| entry.strip_prefix("REPLY_TO_CLIENT\u{2}"))
+                .split(mq_protocol::message::PROPERTY_SEPARATOR)
+                .find_map(|entry| entry.strip_prefix(concat!("REPLY_TO_CLIENT", "\u{1}")))
                 .map(str::to_string)
                 .or_else(|| request_field(ext, &cmd.body, "REPLY_TO_CLIENT").into());
             let sender_id = match sender_id {
@@ -3546,6 +3577,19 @@ async fn handle_command(
                     ));
                 }
             };
+            // 326 is decoded by the client with the V1 ReplyMessageRequestHeader,
+            // so rebuild the fields instead of forwarding the V2 request header.
+            let v2 = cmd.code == 325;
+            let head = |v1: &str, v2_key: &str| -> String {
+                if v2 {
+                    ext.and_then(|m| m.get(v2_key)).cloned().unwrap_or_default()
+                } else {
+                    request_field(ext, &cmd.body, v1)
+                }
+            };
+            let reply_topic = head("topic", "b");
+            let reply_queue = head("queueId", "d");
+            let reply_sys_flag = head("sysFlag", "e");
             let push_opaque =
                 CLIENT_REQUEST_OPAQUE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let (tx, rx) = tokio::sync::oneshot::channel();
@@ -3553,8 +3597,31 @@ async fn handle_command(
                 .lock()
                 .unwrap()
                 .insert(push_opaque, tx);
+            let now = mq_common::now_ms();
             let mut push = RemotingCommand::request(326, push_opaque);
-            push.ext_fields = cmd.ext_fields.clone();
+            push.put_ext("topic", &reply_topic);
+            push.put_ext(
+                "queueId",
+                if reply_queue.is_empty() {
+                    "0".to_string()
+                } else {
+                    reply_queue.clone()
+                },
+            );
+            push.put_ext(
+                "sysFlag",
+                if reply_sys_flag.is_empty() {
+                    "0".to_string()
+                } else {
+                    reply_sys_flag.clone()
+                },
+            );
+            push.put_ext("flag", "0");
+            push.put_ext("properties", &properties);
+            push.put_ext("bornTimestamp", now.to_string());
+            push.put_ext("storeTimestamp", now.to_string());
+            push.put_ext("bornHost", "127.0.0.1:0");
+            push.put_ext("storeHost", "127.0.0.1:0");
             push.body = cmd.body.clone();
             if !config.producers.send_to_client(&sender_id, push) {
                 pending_client_requests()
@@ -3575,7 +3642,7 @@ async fn handle_command(
                         // 4.9.8 storeReplyMessageEnable (default false): keep a
                         // copy of the reply in its topic when enabled.
                         if config.store_reply_message {
-                            let topic = request_field(ext, &cmd.body, "topic");
+                            let topic = reply_topic.clone();
                             if !topic.is_empty() {
                                 let now = mq_common::now_ms();
                                 let reply = mq_protocol::message::StoredMessage {
@@ -4319,5 +4386,47 @@ mod tests {
         assert_eq!(applied, 1);
         assert!(store.pending_half().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+#[cfg(test)]
+mod reply_cluster_tests {
+    use super::*;
+
+    #[test]
+    fn reply_requests_get_the_cluster_property() {
+        let mut msg = mq_protocol::message::StoredMessage {
+            msg_id: "id".into(),
+            topic: "t".into(),
+            queue_id: 0,
+            queue_offset: 0,
+            physical_offset: 0,
+            sys_flag: 0,
+            flag: 0,
+            born_timestamp: 0,
+            born_host: [127, 0, 0, 1],
+            born_port: 0,
+            store_timestamp: 0,
+            store_host: [127, 0, 0, 1],
+            store_port: 0,
+            reconsume_times: 0,
+            prepared_transaction_offset: -1,
+            body: bytes::Bytes::new(),
+            properties: "REPLY_TO_CLIENT\u{1}cid".into(),
+        };
+        add_reply_cluster_property(&mut msg, "DefaultCluster");
+        assert_eq!(
+            mq_protocol::message::property_value(&msg.properties, "CLUSTER").as_deref(),
+            Some("DefaultCluster")
+        );
+        assert_eq!(
+            mq_protocol::message::property_value(&msg.properties, "REPLY_TO_CLIENT").as_deref(),
+            Some("cid")
+        );
+        // Idempotent: a second call must not append another CLUSTER pair.
+        add_reply_cluster_property(&mut msg, "Other");
+        assert_eq!(
+            mq_protocol::message::property_value(&msg.properties, "CLUSTER").as_deref(),
+            Some("DefaultCluster")
+        );
     }
 }

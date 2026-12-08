@@ -155,7 +155,7 @@ fn send_reply_pushes_to_the_requesting_producer() {
     reply.put_ext("topic", "reply-topic");
     reply.put_ext("queueId", "0");
     reply.put_ext("flag", "0");
-    reply.put_ext("properties", "REPLY_TO_CLIENT\u{2}cid-324");
+    reply.put_ext("properties", "REPLY_TO_CLIENT\u{1}cid-324");
     reply.body = bytes::Bytes::from_static(b"reply-body");
     let response = call(&mut requester, reply);
     responder.join().expect("producer responder");
@@ -186,7 +186,7 @@ fn send_reply_pushes_to_the_requesting_producer() {
     let mut failing = RemotingCommand::request(324, 9);
     failing.put_ext("producerGroup", "reply-producer");
     failing.put_ext("topic", "reply-topic");
-    failing.put_ext("properties", "REPLY_TO_CLIENT\u{2}cid-324");
+    failing.put_ext("properties", "REPLY_TO_CLIENT\u{1}cid-324");
     failing.body = bytes::Bytes::from_static(b"reply-body-2");
     let response = call(&mut requester, failing);
     responder2.join().expect("producer responder 2");
@@ -196,7 +196,7 @@ fn send_reply_pushes_to_the_requesting_producer() {
     let mut missing = RemotingCommand::request(325, 3);
     missing.put_ext("producerGroup", "reply-producer");
     missing.put_ext("topic", "reply-topic");
-    missing.put_ext("properties", "OTHER\u{2}x");
+    missing.put_ext("properties", "OTHER\u{1}x");
     let response = call(&mut requester, missing);
     assert_eq!(response.code, response_code::SYSTEM_ERROR, "{response:?}");
 
@@ -204,9 +204,80 @@ fn send_reply_pushes_to_the_requesting_producer() {
     let mut unknown = RemotingCommand::request(324, 4);
     unknown.put_ext("producerGroup", "reply-producer");
     unknown.put_ext("topic", "reply-topic");
-    unknown.put_ext("properties", "REPLY_TO_CLIENT\u{2}missing-client");
+    unknown.put_ext("properties", "REPLY_TO_CLIENT\u{1}missing-client");
     let response = call(&mut requester, unknown);
     assert_eq!(response.code, response_code::SYSTEM_ERROR, "{response:?}");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reply_v2_header_is_decoded_and_pushed_as_v1() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-reply-v2-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir);
+    let mut producer = TcpStream::connect(("127.0.0.1", port)).expect("producer connect");
+    producer
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    call(
+        &mut producer,
+        producer_heartbeat("reply-v2-producer", "cid-325", 1),
+    );
+
+    let mut service = producer.try_clone().expect("clone producer");
+    let responder = std::thread::spawn(move || {
+        let mut buf = BytesMut::new();
+        let request = read_command(&mut service, &mut buf);
+        assert_eq!(request.code, 326);
+        let ext = request.ext_fields.as_ref().expect("326 ext");
+        assert_eq!(ext.get("topic").map(String::as_str), Some("reply-v2-topic"));
+        assert!(ext
+            .get("properties")
+            .map(|value| value.contains("REPLY_TO_CLIENT"))
+            .unwrap_or(false));
+        let response = RemotingCommand::response(response_code::SUCCESS, request.opaque);
+        service.write_all(&response.encode().unwrap()).unwrap();
+    });
+
+    let mut requester = TcpStream::connect(("127.0.0.1", port)).expect("requester connect");
+    requester
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    // 325 SEND_REPLY_MESSAGE_V2 with the 4.9.8 single-letter mapping:
+    // a=producerGroup b=topic c=defaultTopic d=defaultTopicQueueNums e=queueId
+    // f=sysFlag g=bornTimestamp h=flag i=properties j=reconsumeTimes.
+    let mut reply = RemotingCommand::request(325, 2);
+    reply.put_ext("a", "reply-v2-producer");
+    reply.put_ext("b", "reply-v2-topic");
+    reply.put_ext("c", "4");
+    reply.put_ext("d", "4");
+    reply.put_ext("e", "0");
+    reply.put_ext("f", "0");
+    reply.put_ext("g", mq_common::now_ms().to_string());
+    reply.put_ext("h", "0");
+    reply.put_ext(
+        "i",
+        "REPLY_TO_CLIENT\u{1}cid-325\u{2}CORRELATION_ID\u{1}corr-1",
+    );
+    reply.body = bytes::Bytes::from_static(b"reply-v2-body");
+    let response = call(&mut requester, reply);
+    responder.join().expect("responder");
+    assert_eq!(response.code, response_code::SUCCESS, "{response:?}");
+    assert!(response
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("reply message pushed"));
 
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
