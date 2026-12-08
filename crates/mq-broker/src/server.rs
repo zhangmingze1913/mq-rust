@@ -2140,29 +2140,70 @@ async fn handle_command(
             ))
         }
         request_code::INVOKE_BROKER_TO_GET_CONSUMER_STATUS => {
+            // 4.9.8 admin `consumerStatus`: the broker asks every consumer of the
+            // group with GET_CONSUMER_STATUS_FROM_CLIENT (221) and aggregates the
+            // per-queue offsets into GetConsumerStatusBody.
             let group = request_field(ext, &cmd.body, "consumerGroup");
-            let client_id = request_field(ext, &cmd.body, "clientId");
+            let topic = request_field(ext, &cmd.body, "topic");
             if group.is_empty() {
-                Ok(Some(
+                return Ok(Some(
                     RemotingCommand::response(response_code::CONSUMER_NOT_ONLINE, opaque)
                         .with_remark("consumerGroup is required"),
-                ))
-            } else if config.store.consumer_ids(&group).is_empty() {
-                Ok(Some(
+                ));
+            }
+            let clients = config.store.consumer_ids(&group);
+            if clients.is_empty() {
+                return Ok(Some(
                     RemotingCommand::response(response_code::CONSUMER_NOT_ONLINE, opaque)
                         .with_remark(format!("the consumer group[{group}] not online")),
-                ))
-            } else {
-                forward_to_consumer(
+                ));
+            }
+            let mut consumer_table = serde_json::Map::new();
+            let mut merged_table = serde_json::Map::new();
+            for client_id in clients {
+                let mut forward =
+                    RemotingCommand::request(request_code::GET_CONSUMER_STATUS_FROM_CLIENT, opaque);
+                forward.put_ext("consumerGroup", &group);
+                forward.put_ext("topic", &topic);
+                forward.put_ext("clientId", &client_id);
+                forward.put_ext("clientAddr", config.store.consumer_addr(&client_id));
+                let Some(response) = forward_to_consumer(
                     config,
                     &group,
                     &client_id,
-                    request_code::INVOKE_BROKER_TO_GET_CONSUMER_STATUS,
+                    request_code::GET_CONSUMER_STATUS_FROM_CLIENT,
                     opaque,
-                    &cmd,
+                    &forward,
                 )
-                .await
+                .await?
+                else {
+                    continue;
+                };
+                if response.code != response_code::SUCCESS {
+                    continue;
+                }
+                let Ok(value) = serde_json::from_slice::<serde_json::Value>(&response.body) else {
+                    continue;
+                };
+                if let Some(table) = value
+                    .get("messageQueueTable")
+                    .and_then(|value| value.as_object())
+                {
+                    consumer_table
+                        .insert(client_id.clone(), serde_json::Value::Object(table.clone()));
+                    for (queue, offset) in table {
+                        merged_table.insert(queue.clone(), offset.clone());
+                    }
+                }
             }
+            let body = serde_json::json!({
+                "consumerTable": consumer_table,
+                "messageQueueTable": merged_table
+            });
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_body(serde_json::to_vec(&body).unwrap_or_default()),
+            ))
         }
         request_code::CONSUME_MESSAGE_DIRECTLY => {
             let group = request_field(ext, &cmd.body, "consumerGroup");

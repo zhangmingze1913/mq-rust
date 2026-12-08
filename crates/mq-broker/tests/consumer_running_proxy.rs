@@ -381,12 +381,13 @@ fn invoke_broker_to_get_consumer_status_is_proxied() {
     let responder = std::thread::spawn(move || {
         let mut buf = BytesMut::new();
         let request = read_command(&mut service, &mut buf);
-        assert_eq!(
-            request.code,
-            request_code::INVOKE_BROKER_TO_GET_CONSUMER_STATUS
-        );
+        // 4.9.8 broker asks the consumer with 221, not 223.
+        assert_eq!(request.code, request_code::GET_CONSUMER_STATUS_FROM_CLIENT);
+        let body = serde_json::json!({
+            "messageQueueTable": { "status-topic@0": 7 }
+        });
         let mut response = RemotingCommand::response(response_code::SUCCESS, request.opaque);
-        response.body = Bytes::from_static(b"status-body");
+        response.body = Bytes::from(body.to_string());
         service.write_all(&response.encode().unwrap()).unwrap();
     });
 
@@ -407,8 +408,116 @@ fn invoke_broker_to_get_consumer_status_is_proxied() {
         response_code::SUCCESS,
         "response: {response:?}"
     );
-    assert_eq!(&response.body[..], b"status-body");
+    let json: serde_json::Value = serde_json::from_slice(&response.body).expect("status body");
+    assert_eq!(
+        json.get("consumerTable")
+            .and_then(|value| value.get("status-cid"))
+            .and_then(|value| value.get("status-topic@0"))
+            .and_then(|value| value.as_i64()),
+        Some(7),
+        "body: {json}"
+    );
     responder.join().expect("responder");
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn consumer_status_aggregates_multiple_consumers() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-proxy223-multi-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir);
+
+    let mut services = Vec::new();
+    for (index, client_id) in ["multi-cid-a", "multi-cid-b"].iter().enumerate() {
+        let mut consumer = TcpStream::connect(("127.0.0.1", port)).expect("consumer connect");
+        consumer
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let body = serde_json::json!({
+            "clientID": client_id,
+            "consumerDataSet": [{
+                "groupName": "multi-status-group",
+                "consumeType": "CONSUME_PASSIVELY",
+                "messageModel": "CLUSTERING",
+                "consumeFromWhere": "CONSUME_FROM_LAST_OFFSET",
+                "subscriptionDataSet": []
+            }]
+        });
+        let mut beat = RemotingCommand::request(request_code::HEART_BEAT, 1);
+        beat.put_ext("clientID", *client_id);
+        beat.body = Bytes::from(body.to_string());
+        consumer.write_all(&beat.encode().unwrap()).unwrap();
+        let mut consumer_buf = BytesMut::new();
+        assert_eq!(read_command(&mut consumer, &mut consumer_buf).opaque, 1);
+        services.push((consumer, client_id.to_string(), index));
+    }
+
+    let mut responders = Vec::new();
+    for (consumer, client_id, index) in services {
+        let mut service = consumer.try_clone().expect("clone consumer");
+        responders.push(std::thread::spawn(move || {
+            let mut buf = BytesMut::new();
+            // A second HEART_BEAT makes the broker notify other consumers (code
+            // 40) before we get the 221 status request; acknowledge notifications
+            // and wait for the status call.
+            let request = loop {
+                let request = read_command(&mut service, &mut buf);
+                if request.code == request_code::GET_CONSUMER_STATUS_FROM_CLIENT {
+                    break request;
+                }
+                let mut ack = RemotingCommand::response(response_code::SUCCESS, request.opaque);
+                ack.code = response_code::SUCCESS;
+                service.write_all(&ack.encode().unwrap()).unwrap();
+            };
+            let body = serde_json::json!({
+                "messageQueueTable": { format!("multi-topic@{index}"): 10 + index as i64 }
+            });
+            let mut response = RemotingCommand::response(response_code::SUCCESS, request.opaque);
+            response.body = Bytes::from(body.to_string());
+            service.write_all(&response.encode().unwrap()).unwrap();
+            client_id
+        }));
+    }
+
+    let mut requester = TcpStream::connect(("127.0.0.1", port)).expect("requester connect");
+    requester
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut status = RemotingCommand::request(223, 2);
+    status.put_ext("consumerGroup", "multi-status-group");
+    status.put_ext("topic", "multi-topic");
+    status.body = Bytes::from_static(b"{}");
+    requester.write_all(&status.encode().unwrap()).unwrap();
+    let mut requester_buf = BytesMut::new();
+    let response = read_command(&mut requester, &mut requester_buf);
+    assert_eq!(
+        response.code,
+        response_code::SUCCESS,
+        "response: {response:?}"
+    );
+    let json: serde_json::Value = serde_json::from_slice(&response.body).expect("status body");
+    let table = json.get("consumerTable").expect("consumerTable");
+    for index in 0..2 {
+        let key = format!("multi-cid-{}", if index == 0 { "a" } else { "b" });
+        let value = table
+            .get(&key)
+            .and_then(|value| value.get(format!("multi-topic@{index}")))
+            .and_then(|value| value.as_i64());
+        assert_eq!(value, Some(10 + index), "body: {json}");
+    }
+    for responder in responders {
+        responder.join().expect("responder");
+    }
 
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);

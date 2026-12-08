@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 223→221 消费者状态聚合（R946）：修正代理方向，多消费者聚合；343 项。
 - 4.9.8 功能差异复核 + 204（R945）：GET_PRODUCER_CONNECTION_LIST；93/95 可处理；342 项。
 - README 重写（R944）：按当前状态重写为 11 节；历史大表迁至 docs/49。
 - 分支合并核查 + full 验收 + 性能校验（R943）：仅 main；full 全绿；异步 +32.9%。
