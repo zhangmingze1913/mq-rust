@@ -10,6 +10,12 @@ export PATH="$HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PORT=${1:-21876}
+# The broker binds PORT..PORT+12; reject port bases that would overflow the
+# 16-bit port range (a silent startup failure otherwise).
+if [ "$PORT" -lt 1024 ] || [ "$((PORT + 12))" -gt 65535 ]; then
+    echo "invalid namesrv port $PORT: need 1024 <= port and port+12 <= 65535" >&2
+    exit 2
+fi
 MODE=${2:-all}
 SIZE=${3:-1024}
 COUNT=${4:-20000}
