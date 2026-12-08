@@ -22,7 +22,6 @@ use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tokio::time::{timeout, Duration};
 
 use crate::audit::AuditLog;
@@ -566,7 +565,19 @@ pub async fn reconcile_once(
 
 pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
     let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let listener = TcpListener::bind(config.listen).await?;
+    // Build the listener through TcpSocket so the accept backlog and address
+    // reuse can be tuned: the default backlog (1024) is easy to overflow during
+    // benchmark bursts and on restarts.
+    let listener = {
+        let socket = if config.listen.is_ipv4() {
+            tokio::net::TcpSocket::new_v4()?
+        } else {
+            tokio::net::TcpSocket::new_v6()?
+        };
+        socket.set_reuseaddr(true)?;
+        socket.bind(config.listen)?;
+        socket.listen(4096)?
+    };
     let tls_state = Arc::new(std::sync::RwLock::new(build_tls_acceptor(&config)?));
     if config.tls_reload_ms > 0 {
         if let (Some(cert), Some(key)) = (config.tls_cert.clone(), config.tls_key.clone()) {
