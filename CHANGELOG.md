@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- tokio worker 默认 4 + OS sysctl 对照（R932）：+8.5%；sysctl 无效。
 - 系统调优基线 + listener backlog（R931）：现状采集；backlog 4096 持平保留。
 - 异步吞吐目标收尾（R930）：结论、负结果与瓶颈归因汇总。
 - 统一客户端默认并重做对照（R929）：默认 retry0；异步 +13.8%（3/3 对）。
