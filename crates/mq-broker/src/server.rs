@@ -3673,6 +3673,29 @@ async fn handle_command(
                     .with_body(serde_json::to_vec(&body).unwrap_or_default()),
             ))
         }
+        204 => {
+            // 4.9.8 GET_PRODUCER_CONNECTION_LIST: producers registered by HEART_BEAT
+            // for the requested producer group.
+            let group = ext
+                .and_then(|m| m.get("producerGroup"))
+                .map(String::as_str)
+                .unwrap_or_default();
+            let mut connection_set = Vec::new();
+            for client_id in config.store.producer_clients(group) {
+                let addr = config.store.producer_addr(&client_id);
+                connection_set.push(serde_json::json!({
+                    "clientId": client_id,
+                    "clientAddr": addr,
+                    "language": "JAVA",
+                    "version": 409
+                }));
+            }
+            let body = serde_json::json!({ "connectionSet": connection_set });
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_body(serde_json::to_vec(&body).unwrap_or_default()),
+            ))
+        }
         request_code::HEART_BEAT => {
             if let Ok(body) = serde_json::from_slice::<serde_json::Value>(&cmd.body) {
                 if let Some(client_id) = body.get("clientID").and_then(|v| v.as_str()) {

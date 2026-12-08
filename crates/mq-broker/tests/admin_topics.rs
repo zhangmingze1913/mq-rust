@@ -1973,3 +1973,56 @@ fn clean_unused_topic_removes_empty_topics() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn producer_connection_list_code() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-admin-producer-conn-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let mut beat = RemotingCommand::request(request_code::HEART_BEAT, 1);
+    let body = serde_json::json!({
+        "clientID": "producer-conn-client",
+        "producerDataSet": [{ "groupName": "producer-conn-group" }]
+    });
+    beat.body = bytes::Bytes::from(body.to_string());
+    assert_eq!(call(&mut stream, beat).code, response_code::SUCCESS);
+
+    // 204 GET_PRODUCER_CONNECTION_LIST
+    let mut list = RemotingCommand::request(request_code::GET_PRODUCER_CONNECTION_LIST, 2);
+    list.put_ext("producerGroup", "producer-conn-group");
+    let response = call(&mut stream, list);
+    assert_eq!(response.code, response_code::SUCCESS);
+    let json = body_json(&response);
+    let connections = json
+        .get("connectionSet")
+        .and_then(|value| value.as_array())
+        .expect("connectionSet");
+    assert!(
+        connections
+            .iter()
+            .any(|entry| entry.get("clientId") == Some(&serde_json::json!("producer-conn-client"))),
+        "connections: {connections:?}"
+    );
+    assert!(
+        connections
+            .iter()
+            .all(|entry| entry.get("language").and_then(|value| value.as_str()) == Some("JAVA")),
+        "language: {connections:?}"
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
