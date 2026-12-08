@@ -39,6 +39,7 @@ cargo fmt --check → 通过
 cargo clippy --workspace --all-targets -- -D warnings → 0
 cargo test --workspace → 343 passed / 0 failed
 acceptance.sh quick → gate/sdk4/sdk5/sdk_lazy/admin_smoke 全 PASS（QUICK_EXIT=0, TOTAL=343）
+acceptance.sh full  → + migrate_100k 全 PASS（ACCEPTANCE_OK mode=full, FULL_EXIT=0）
 docs consistency → OK (tests=343, round=R946)
 ```
 
