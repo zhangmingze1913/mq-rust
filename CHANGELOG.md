@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 分支合并核查 + full 验收 + 性能校验（R943）：仅 main；full 全绿；异步 +32.9%。
 - 版本一致性（R942）：mq-tc 增加 `--version`；/version、Dockerfile label 统一 `0.9.0-rc.1`。
 - 文档地图补全与状态更新（R941）：README §3 补 19 行；docs/44 标注已证否。
 - 文档表格/基线复核（R940）：修复压平表格；补 R926–R939 优化行；历史基线加时点标注。
