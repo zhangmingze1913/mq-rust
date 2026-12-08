@@ -74,12 +74,14 @@ WARMUP=${WARMUP:-5000}
 if [ "$WARMUP" -gt 0 ] && [ "$MODE" = "send" ]; then
     echo "warmup: $WARMUP messages" >&2
     timeout 120 java -cp "$CP" dev.mqrust.Bench send \
-        --namesrv "$NS" --topic BenchTest --size "$SIZE" --count "$WARMUP" --threads "$THREADS" >/dev/null 2>&1 || true
+        --namesrv "$NS" --topic BenchTest --size "$SIZE" --count "$WARMUP" --threads "$THREADS" \
+        --retry-times "${BENCH_RETRY_TIMES:-0}" --callback-threads "${BENCH_CALLBACK_THREADS:-0}" >/dev/null 2>&1 || true
 fi
 if [ "$MODE" = "send" ] || [ "$MODE" = "all" ]; then
     timeout 180 java -cp "$CP" dev.mqrust.Bench send \
         --namesrv "$NS" --topic BenchTest --size "$SIZE" --count "$COUNT" \
-        --threads "$THREADS" $ASYNC_FLAG
+        --threads "$THREADS" --retry-times "${BENCH_RETRY_TIMES:-0}" \
+        --callback-threads "${BENCH_CALLBACK_THREADS:-0}" $ASYNC_FLAG
 fi
 if [ "$MODE" = "consume" ] || [ "$MODE" = "all" ]; then
     timeout 180 java -cp "$CP" dev.mqrust.Bench consume \
