@@ -575,6 +575,15 @@ pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
             tokio::net::TcpSocket::new_v6()?
         };
         socket.set_reuseaddr(true)?;
+        // Linux inherits socket buffer sizes from the listening socket, so these
+        // knobs also size the accepted connections. Left to the kernel unless
+        // explicitly configured.
+        if let Some(bytes) = socket_buffer("MQ_SOCKET_SNDBUF") {
+            socket.set_send_buffer_size(bytes)?;
+        }
+        if let Some(bytes) = socket_buffer("MQ_SOCKET_RCVBUF") {
+            socket.set_recv_buffer_size(bytes)?;
+        }
         socket.bind(config.listen)?;
         socket.listen(4096)?
     };
@@ -922,6 +931,13 @@ where
             }
         }
     }
+}
+
+fn socket_buffer(name: &str) -> Option<u32> {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|bytes| *bytes >= 4096)
 }
 
 static READ_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
