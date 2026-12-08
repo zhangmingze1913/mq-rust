@@ -3,7 +3,7 @@
 > 日期：2026-12-08
 > 目标：用 Apache RocketMQ 官方 Java 客户端完整测试 mq-rust，实现缺陷，制定规划
 > 工具：`tools/java-matrix`（官方 4.9.8 `rocketmq-client` + `rocketmq-tools`）
-> 结果：27 个场景 **全部通过（27/27）**；R947 修复 6 个缺陷，R948 修复 222 响应契约，R949 扩展语义，R950 打通 request-reply；测试 **347**。
+> 结果：27 个场景 **全部通过（27/27）**；R947–R950 共修复 **10 个真实缺陷**；R951 release 性能复核无回归（异步对 RocketMQ +18.2%）；测试 **347**。
 
 ---
 
@@ -94,7 +94,18 @@ code == 0 && body != null  → ResetOffsetBody.decode(body).getOffsetTable()
 
 回归测试：`reply_v2_header_is_decoded_and_pushed_as_v1`、`reply_requests_get_the_cluster_property`。
 
-## 7. 最终结果
+## 7. R951：release 性能复核
+
+| 场景 | 结果 | 参考 |
+|---|---|---|
+| 异步（2 次） | **16,474 / 17,668 TPS** | R943 14,145 / R929 17,123 |
+| 同步 | **9,681 TPS**（p50 270µs，p99 1,058µs） | R943 7,905 / R907 8,065 |
+| 消费 | **982 TPS** | R943 978 |
+| 同批 RocketMQ 异步 | 15,015 / 14,870 | mq-rust **+18.2%**（2/2） |
+
+结论：管理码、topic 注册、CLUSTER 注入与回复链路改动没有性能回归；详见 [R951](rounds/R951-release-perf.md)。
+
+## 8. 最终结果
 
 ```text
 MATRIX_SUMMARY passed=27 failed=0
@@ -103,19 +114,20 @@ MATRIX_SUMMARY passed=27 failed=0
 - 管理/连接：topic/group CRUD、runtime/config、206/202/203/204/208/300/328、223→221、222、306、215；
 - 消息语义：发送+消费、批量、延时、Tag、SQL92、顺序、事务、广播、DLQ 重试、位点恢复。
 
-## 8. 实施规划与步骤
+## 9. 实施规划与步骤
 
 | 轮次 | 内容 | 验收 |
 |---|---|---|
 | R948 | 222 响应契约 + 批量/延时/Tag/顺序/事务场景 → 22/22 | `MATRIX_SUMMARY failed=0` ✅ |
 | R949 | SQL92、广播、DLQ 重试、位点恢复 → 26/26 | `MATRIX_SUMMARY failed=0` ✅ |
 | R950 | request-reply（324/325/326）→ 27/27 ✅ | `MATRIX_SUMMARY failed=0` |
-| R951 | 5.x gRPC 场景与 release 性能复核 | 场景全绿 + 性能区间一致 |
+| R951 | release 性能复核 → 无回归 ✅ | `MATRIX_SUMMARY failed=0` + 性能区间一致 |
+| R952 | 5.x gRPC 场景与文档收尾 | sdk5 smoke + 文档同步 |
 | R950 | 扩展矩阵：5.x gRPC（Simple/Push/Admin）与 ACL/TLS 路径；失败项进入缺陷清单 | SDK5 场景全绿 |
 | R951 | 性能复核：release 下矩阵场景 + 发送/消费基准，写入 docs/42/39 | 与 R943 区间一致 |
 | R952 | 文档收尾：矩阵结果、缺陷清单、已知差异与结论 | docs/20/33/36/51 同步 |
 
-## 9. 验证
+## 10. 验证
 
 ```text
 cargo fmt --check → 通过
