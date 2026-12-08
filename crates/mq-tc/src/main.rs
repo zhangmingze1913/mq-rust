@@ -53,6 +53,11 @@ fn parse_args() -> Args {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Keep --version consistent with the other binaries (mq-broker/mq-namesrv).
+    if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
+        println!("mq-tc {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let args = parse_args();
     let tc = if let Some(peers) = &args.peers {
         let mut members = Vec::new();
