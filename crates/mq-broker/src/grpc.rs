@@ -134,6 +134,25 @@ fn grpc_fifo_groups() -> Vec<String> {
 
 /// Long-polling window for gRPC `ReceiveMessage`; 0 disables holding. Read on
 /// every call so tests can vary it per broker process.
+/// Parse the client's `grpc-timeout` header (gRPC wire format: digits + unit).
+fn client_deadline_budget(metadata: &tonic::metadata::MetadataMap) -> Option<std::time::Duration> {
+    let value = metadata.get("grpc-timeout")?.to_str().ok()?;
+    let (digits, unit) = value.split_at(value.len().checked_sub(1)?);
+    let amount: u64 = digits.parse().ok()?;
+    let unit_ns: u64 = match unit {
+        "H" => 3_600_000_000_000,
+        "M" => 60_000_000_000,
+        "S" => 1_000_000_000,
+        "m" => 1_000_000,
+        "u" => 1_000,
+        "n" => 1,
+        _ => return None,
+    };
+    Some(std::time::Duration::from_nanos(
+        amount.saturating_mul(unit_ns),
+    ))
+}
+
 fn grpc_long_poll_ms() -> u64 {
     std::env::var("MQ_GRPC_LONG_POLL_MS")
         .ok()
@@ -637,6 +656,7 @@ impl MessagingService for MessagingSvc {
                 self.authorize_group(&request, topic, group, "READ")?;
             }
         }
+        let deadline_budget = client_deadline_budget(request.metadata());
         let request = request.into_inner();
         let group = request
             .group
@@ -660,9 +680,18 @@ impl MessagingService for MessagingSvc {
         let fifo_consumer = is_fifo_group(&self.fifo_groups, &group);
         let invisible_for = duration_ms(&request.invisible_duration, 60_000);
         // 5.x clients expect the broker to hold a receive until a message shows
-        // up or the subscription's long-polling window expires.
-        let deadline =
-            std::time::Instant::now() + std::time::Duration::from_millis(grpc_long_poll_ms());
+        // up or the subscription's long-polling window expires. The client sets a
+        // gRPC deadline from `awaitDuration`; never hold past its budget or the
+        // client sees a cancelled/timed-out stream instead of an empty response.
+        let long_poll = std::time::Duration::from_millis(grpc_long_poll_ms());
+        let wait = match deadline_budget {
+            Some(budget) => budget
+                .saturating_sub(std::time::Duration::from_millis(200))
+                .max(std::time::Duration::from_millis(50))
+                .min(long_poll),
+            None => long_poll,
+        };
+        let deadline = std::time::Instant::now() + wait;
         let mut delivered = Vec::new();
         loop {
             let offset = self.store.query_offset(&group, &topic, queue.id);
@@ -2503,6 +2532,24 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_deadline_budget_parses_grpc_timeout() {
+        let mut metadata = tonic::metadata::MetadataMap::new();
+        metadata.insert("grpc-timeout", "3S".parse().unwrap());
+        assert_eq!(
+            client_deadline_budget(&metadata),
+            Some(std::time::Duration::from_secs(3))
+        );
+        let mut short = tonic::metadata::MetadataMap::new();
+        short.insert("grpc-timeout", "250m".parse().unwrap());
+        assert_eq!(
+            client_deadline_budget(&short),
+            Some(std::time::Duration::from_millis(250))
+        );
+        let empty = tonic::metadata::MetadataMap::new();
+        assert_eq!(client_deadline_budget(&empty), None);
+    }
 
     #[tokio::test]
     async fn grpc_send_pull_roundtrip() {

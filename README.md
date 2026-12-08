@@ -4,7 +4,7 @@
 > 内置 CommitLog/ConsumeQueue 存储、事务/延时/死信/顺序消息、TC（事务协调）Raft 三副本、主从复制与可观测性。
 
 - **版本**：`0.9.0-rc.1`（未声明生产 1.0；发布判定见 [docs/32](docs/32-1.0-checklist.md)）
-- **测试**：`cargo test --workspace` → **347 passed / 0 failed**；fmt/clippy 干净
+- **测试**：`cargo test --workspace` → **348 passed / 0 failed**；fmt/clippy 干净
 - **验收**：`scripts/acceptance.sh quick|full|docker` 均通过（R947 时复核 R943 结果；full 含 `migrate_100k`，docker 含三节点 Raft 故障切换）
 - **协议**：4.9.8 Remoting（官方 Java SDK 互通）与 5.x gRPC（Simple/Push/PushRetry/PushDlq 冒烟）
 - **性能（release，同批中位）**：异步 17,123 vs RocketMQ 15,049 TPS（R929）；同步 8,065 vs 5,056，p99 约 1/3（R907）；详见 [docs/42](docs/42-整体性能指标.md) §8–§9 与 [docs/39](docs/39-性能对标结果.md)
@@ -192,7 +192,7 @@ Broker 支持 `--config-file broker.properties` 或命令行参数（完整列�
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # 347 passed
+cargo test --workspace                 # 348 passed
 
 scripts/acceptance.sh                  # quick：gate + sdk4 + sdk5 + sdk_lazy + admin_smoke
 scripts/acceptance.sh full             # + migrate_100k
@@ -207,7 +207,8 @@ scripts/bench-rocketmq.sh <port> send 1024 20000 4 --async  # 同类对照
 cargo run --release -p mq-broker --bin bench-store -- --store-root /tmp/bs --messages 100000 --batch 64
 cargo run --release -p mq-broker --bin migrate-4x -- --help
 tools/netprobe/  # TFO 抓包、io_uring 探测（C，需 gcc）
-tools/java-matrix/run-matrix.sh   # 官方 Java 客户端功能矩阵（namesrv+broker 自动启动）
+tools/java-matrix/run-matrix.sh   # 官方 4.9.8 Java 客户端功能矩阵
+tools/java-matrix5/run-matrix.sh  # 官方 5.2.2 Java 客户端功能矩阵（gRPC/TLS）
 ```
 
 bench 脚本默认 `--retry-times 0`，两侧同口径；性能结果记录在 [docs/39](docs/39-性能对标结果.md)。
@@ -272,9 +273,10 @@ diagrams/           PlantUML / PNG
 | [49-历史轮次索引](docs/49-历史轮次索引.md) | R1–R943 逐轮记录（旧版 README 大表） |
 | [50-4.9.8 功能差异复核](docs/50-4.9.8功能差异复核.md) | 95 个 4.9.8 请求码的覆盖与剩余差异 |
 | [51-Java 客户端功能矩阵](docs/51-Java客户端功能矩阵.md) | 官方 4.9.8 客户端 **27 场景全绿**（修复 10 个缺陷） |
+| [52-5.x 客户端功能矩阵](docs/52-5.x客户端功能矩阵.md) | 官方 5.2.2 客户端 7 场景（4 通过，3 项已定位） |
 
 ## 11. 历史与边界
 
-R1–R571 打基础（协议/存储/事务/HA/客户端）；R571–R717 对标 4.9.8/5.x 并补管理面；R718–R880 存储格式、迁移、容器与性能；R881–R951 异步优化、系统调优、版本与文档一致性、README 重写、4.9.8 差异复核。逐轮证据见 [docs/49](docs/49-历史轮次索引.md) 与 `docs/rounds/`。
+R1–R571 打基础（协议/存储/事务/HA/客户端）；R571–R717 对标 4.9.8/5.x 并补管理面；R718–R880 存储格式、迁移、容器与性能；R881–R952 异步优化、系统调优、版本与文档一致性、README 重写、4.9.8 差异复核。逐轮证据见 [docs/49](docs/49-历史轮次索引.md) 与 `docs/rounds/`。
 
 本项目**不声称生产就绪**：版本保持 `0.9.0-rc.1`，1.0 的前置条件（长跑 SLO、K8s 多节点矩阵、固定硬件基线）尚未全部满足。

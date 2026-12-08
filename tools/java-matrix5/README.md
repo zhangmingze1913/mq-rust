@@ -1,0 +1,22 @@
+# java-matrix5
+
+Official **5.x `rocketmq-client-java`** (5.2.2) feature matrix against mq-rust gRPC.
+
+```bash
+tools/java-matrix5/run-matrix.sh            # remoting port 39501, gRPC port 39504
+```
+
+The runner generates a throwaway TLS certificate (the 5.2.2 client always builds
+a TLS gRPC channel), starts a fresh broker with `--grpc-listen`,
+`MQ_GRPC_FIFO_GROUPS=matrix5-fifo-group`, then runs the scenarios:
+
+```text
+MATRIX <scenario> PASS|FAIL <detail> (<ms>)
+MATRIX_SUMMARY passed=N failed=M        # exit 1 when any scenario fails
+```
+
+Scenarios (R952): producer send + SimpleConsumer ack, async send, PushConsumer,
+tag filter, delivery timestamp (delay), invisible-duration redelivery, FIFO order.
+
+Add a scenario by appending a `run("name", () -> ...)` block in
+`src/main/java/dev/mqrust/Matrix5.java`.
