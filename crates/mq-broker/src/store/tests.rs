@@ -1216,3 +1216,25 @@ fn op_log_records_commit_and_rollback() {
     assert!(store.is_op_done("OP-ROLLBACK"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn index_log_records_roundtrip_binary_and_legacy_json() {
+    let encoded = encode_index_record("0000000000000000000000000000ABCD", "TopicA", 2, 42);
+    assert_eq!(encoded.first(), Some(&0x02));
+    assert_eq!(
+        decode_index_record(&encoded),
+        Some((
+            "0000000000000000000000000000ABCD".to_string(),
+            "TopicA".to_string(),
+            2,
+            42
+        ))
+    );
+    // Old stores hold the serde_json tuple; the reader must still accept it.
+    let legacy = serde_json::to_vec(&("id-1", "TopicB", 3, 7)).unwrap();
+    assert_eq!(
+        decode_index_record(&legacy),
+        Some(("id-1".to_string(), "TopicB".to_string(), 3, 7))
+    );
+    assert_eq!(decode_index_record(&[]), None);
+}

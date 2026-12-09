@@ -153,14 +153,8 @@ impl BrokerStore {
         let index_log_started = Instant::now();
         let payloads: Vec<Vec<u8>> = if self.index_log_enabled {
             out.iter()
-                .filter_map(|msg| {
-                    serde_json::to_vec(&(
-                        msg.msg_id.clone(),
-                        msg.topic.clone(),
-                        msg.queue_id,
-                        msg.queue_offset,
-                    ))
-                    .ok()
+                .map(|msg| {
+                    encode_index_record(&msg.msg_id, &msg.topic, msg.queue_id, msg.queue_offset)
                 })
                 .collect()
         } else {
@@ -408,15 +402,10 @@ impl BrokerStore {
         }
         if record_indexes {
             if let Some(log) = self.index_log.as_ref().filter(|_| self.index_log_enabled) {
-                if let Ok(payload) = serde_json::to_vec(&(
-                    msg.msg_id.clone(),
-                    msg.topic.clone(),
-                    msg.queue_id,
-                    msg.queue_offset,
-                )) {
-                    let mut log = log.lock().unwrap();
-                    let _ = log.append(&payload);
-                }
+                let payload =
+                    encode_index_record(&msg.msg_id, &msg.topic, msg.queue_id, msg.queue_offset);
+                let mut log = log.lock().unwrap();
+                let _ = log.append(&payload);
             }
         }
         if self.replica_active.load(Ordering::Relaxed) {

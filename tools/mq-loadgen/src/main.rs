@@ -81,16 +81,58 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pipeline: usize = arg(&args, "--pipeline", "64").parse()?;
     let size: usize = arg(&args, "--size", "1024").parse()?;
     let queues: i32 = arg(&args, "--queues", "4").parse()?;
+    let warmup: usize = arg(&args, "--warmup", "0").parse()?;
 
     let body = Bytes::from(vec![b'x'; size]);
+    if warmup > 0 {
+        // Warm the broker (and its file cache) before the timed phase so the
+        // first run of a batch is not systematically slower than later ones.
+        let _ = drive(
+            &broker,
+            &topic,
+            warmup,
+            connections.min(4),
+            pipeline.min(16),
+            &body,
+            queues,
+        )
+        .await;
+    }
+    let started = Instant::now();
+    let (ok, failed) = drive(&broker, &topic, count, connections, pipeline, &body, queues).await;
+    let elapsed_ms = started.elapsed().as_millis().max(1);
+    println!(
+        "LOADGEN connections={} pipeline={} count={} size={} warmup={} ok={} failed={} elapsed_ms={} tps={}",
+        connections,
+        pipeline,
+        count,
+        size,
+        warmup,
+        ok,
+        failed,
+        elapsed_ms,
+        ok * 1000 / elapsed_ms as u64
+    );
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn drive(
+    broker: &str,
+    topic: &str,
+    count: usize,
+    connections: usize,
+    pipeline: usize,
+    body: &Bytes,
+    queues: i32,
+) -> (u64, u64) {
     let ok = Arc::new(AtomicU64::new(0));
     let failed = Arc::new(AtomicU64::new(0));
     let per_connection = count.div_ceil(connections.max(1));
-    let started = Instant::now();
     let mut tasks = Vec::with_capacity(connections);
     for connection in 0..connections {
-        let broker = broker.clone();
-        let topic = topic.clone();
+        let broker = broker.to_string();
+        let topic = topic.to_string();
         let body = body.clone();
         let ok = Arc::clone(&ok);
         let failed = Arc::clone(&failed);
@@ -142,18 +184,5 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     for task in tasks {
         let _ = task.await;
     }
-    let elapsed_ms = started.elapsed().as_millis().max(1);
-    let ok = ok.load(Ordering::Relaxed);
-    println!(
-        "LOADGEN connections={} pipeline={} count={} size={} ok={} failed={} elapsed_ms={} tps={}",
-        connections,
-        pipeline,
-        count,
-        size,
-        ok,
-        failed.load(Ordering::Relaxed),
-        elapsed_ms,
-        ok * 1000 / elapsed_ms as u64
-    );
-    Ok(())
+    (ok.load(Ordering::Relaxed), failed.load(Ordering::Relaxed))
 }

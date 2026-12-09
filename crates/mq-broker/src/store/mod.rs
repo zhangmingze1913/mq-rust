@@ -265,6 +265,47 @@ struct DelayEvent {
     state: String,
 }
 
+/// Compact binary record for the index log: `0x02`, u16 id length, id, u16
+/// topic length, topic, i32 queue, i64 offset. Older stores contain JSON
+/// records starting with `{`, which the reader still accepts.
+fn encode_index_record(msg_id: &str, topic: &str, queue_id: i32, queue_offset: i64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(1 + 2 + msg_id.len() + 2 + topic.len() + 12);
+    out.push(0x02);
+    out.extend_from_slice(&(msg_id.len() as u16).to_be_bytes());
+    out.extend_from_slice(msg_id.as_bytes());
+    out.extend_from_slice(&(topic.len() as u16).to_be_bytes());
+    out.extend_from_slice(topic.as_bytes());
+    out.extend_from_slice(&queue_id.to_be_bytes());
+    out.extend_from_slice(&queue_offset.to_be_bytes());
+    out
+}
+
+fn decode_index_record(payload: &[u8]) -> Option<(String, String, i32, i64)> {
+    if matches!(payload.first(), Some(b'{') | Some(b'[')) {
+        return serde_json::from_slice(payload).ok();
+    }
+    if payload.first() != Some(&0x02) || payload.len() < 5 {
+        return None;
+    }
+    let mut cursor = 1usize;
+    let id_len = u16::from_be_bytes(payload.get(cursor..cursor + 2)?.try_into().ok()?) as usize;
+    cursor += 2;
+    let msg_id = std::str::from_utf8(payload.get(cursor..cursor + id_len)?)
+        .ok()?
+        .to_string();
+    cursor += id_len;
+    let topic_len = u16::from_be_bytes(payload.get(cursor..cursor + 2)?.try_into().ok()?) as usize;
+    cursor += 2;
+    let topic = std::str::from_utf8(payload.get(cursor..cursor + topic_len)?)
+        .ok()?
+        .to_string();
+    cursor += topic_len;
+    let queue_id = i32::from_be_bytes(payload.get(cursor..cursor + 4)?.try_into().ok()?);
+    cursor += 4;
+    let queue_offset = i64::from_be_bytes(payload.get(cursor..cursor + 8)?.try_into().ok()?);
+    Some((msg_id, topic, queue_id, queue_offset))
+}
+
 struct WriteJob {
     msg: StoredMessage,
     reply: SyncSender<Result<StoredMessage>>,
@@ -1077,9 +1118,7 @@ impl BrokerStore {
         mark("store-constructed");
         let mut index = std::collections::HashMap::new();
         for payload in index_records {
-            if let Ok((id, topic, queue, offset)) =
-                serde_json::from_slice::<(String, String, i32, i64)>(&payload)
-            {
+            if let Some((id, topic, queue, offset)) = decode_index_record(&payload) {
                 index.insert(id, (topic, queue, offset));
             }
         }
