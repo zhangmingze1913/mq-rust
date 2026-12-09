@@ -61,9 +61,10 @@ public final class Perf5 {
                 .build();
         int received = 0;
         int emptyRounds = 0;
+        int emptyLimit = Integer.parseInt(System.getenv().getOrDefault("PERF5_EMPTY_LIMIT", "20"));
         long recvStart = System.nanoTime();
         long deadline = System.currentTimeMillis() + 120_000;
-        while (received < count && System.currentTimeMillis() < deadline && emptyRounds < 20) {
+        while (received < count && System.currentTimeMillis() < deadline && emptyRounds < emptyLimit) {
             List<MessageView> views = consumer.receive(32, Duration.ofSeconds(2));
             for (MessageView view : views) {
                 consumer.ack(view);

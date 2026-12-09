@@ -649,7 +649,48 @@ fn grpc_invisible_duration_controls_redelivery() {
             after_ack += 1;
         }
     }
-    assert_eq!(after_ack, 0);
+    assert_eq!(
+        after_ack, 1,
+        "unacked offset 0 must not be skipped by the ack of offset 1"
+    );
+
+    // Ack both messages: the queue finally drains.
+    let entries: Vec<AckMessageEntry> = first
+        .iter()
+        .map(|message| {
+            let system = message.system_properties.as_ref().unwrap();
+            AckMessageEntry {
+                message_id: system.message_id.clone(),
+                receipt_handle: system.receipt_handle.clone().unwrap_or_default(),
+                lite_topic: None,
+            }
+        })
+        .collect();
+    runtime
+        .block_on(client.ack_message(AckMessageRequest {
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "inv-group".into(),
+            }),
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: topic.into(),
+            }),
+            entries,
+        }))
+        .expect("ack both")
+        .into_inner();
+    let mut stream = runtime
+        .block_on(client.receive_message(receive(2)))
+        .expect("receive after ack both")
+        .into_inner();
+    let mut drained = 0;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(_)) = frame.content {
+            drained += 1;
+        }
+    }
+    assert_eq!(drained, 0, "all acked offsets must be committed");
 
     let _ = child.kill();
     let _ = child.wait();
@@ -3779,6 +3820,151 @@ fn grpc_fifo_consumer_does_not_skip_an_invisible_head() {
     }
     let redelivered = redelivered.expect("head redelivery");
     assert_eq!(redelivered.body, b"fifo-0");
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_ack_keeps_the_commit_contiguous() {
+    let dir = temp_dir("grpc-ack-contiguous");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    for seq in 0..3 {
+        let request = SendMessageRequest {
+            messages: vec![Message {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "grpc-skip-topic".into(),
+                }),
+                body: format!("skip-{seq}").into_bytes(),
+                system_properties: Some(SystemProperties {
+                    message_id: format!("skip-id-{seq}"),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        };
+        let response = runtime
+            .block_on(client.send_message(request))
+            .expect("send")
+            .into_inner();
+        assert_eq!(
+            response.entries[0].status.as_ref().unwrap().code,
+            Code::Ok as i32
+        );
+    }
+
+    let receive = ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-skip-group".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-skip-topic".into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 8,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 1,
+            nanos: 0,
+        }),
+        auto_renew: false,
+    };
+    let mut stream = runtime
+        .block_on(client.receive_message(receive))
+        .expect("receive")
+        .into_inner();
+    let mut delivered = Vec::new();
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            delivered.push(message);
+        }
+    }
+    assert_eq!(delivered.len(), 3);
+
+    // Ack offsets 0 and 2, leaving offset 1 unacked: the commit must stop at 1.
+    let entries: Vec<AckMessageEntry> = delivered
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != 1)
+        .map(|(_, message)| {
+            let system = message.system_properties.as_ref().unwrap();
+            AckMessageEntry {
+                message_id: system.message_id.clone(),
+                receipt_handle: system.receipt_handle.clone().unwrap_or_default(),
+                lite_topic: None,
+            }
+        })
+        .collect();
+    let ack = AckMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-skip-group".into(),
+        }),
+        topic: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-skip-topic".into(),
+        }),
+        entries,
+    };
+    runtime
+        .block_on(client.ack_message(ack))
+        .expect("ack")
+        .into_inner();
+    std::thread::sleep(Duration::from_millis(1200));
+
+    let again = ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-skip-group".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-skip-topic".into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 8,
+        invisible_duration: None,
+        auto_renew: false,
+    };
+    let mut stream = runtime
+        .block_on(client.receive_message(again))
+        .expect("receive again")
+        .into_inner();
+    let mut redelivered = Vec::new();
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            redelivered.push(message.body);
+        }
+    }
+    assert_eq!(
+        redelivered.first().map(Vec::as_slice),
+        Some(b"skip-1".as_slice()),
+        "unacked offset must be redelivered first: {redelivered:?}"
+    );
+    assert!(!redelivered.iter().any(|body| body == b"skip-0"));
 
     let _ = child.kill();
     let _ = child.wait();

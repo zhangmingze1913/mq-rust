@@ -828,15 +828,32 @@ impl MessagingService for MessagingSvc {
                 Some((group, topic, queue_id, offset)) => {
                     // Commit the queue position before clearing the invisible
                     // entry: a receive that interleaves between the two steps
-                    // would otherwise hand the same offset out twice.
+                    // would otherwise hand the same offset out twice. The commit
+                    // must stay contiguous, too: if an earlier delivered offset is
+                    // still unacked, advancing past it would drop that message.
                     let committed = self.store.query_offset(&group, &topic, queue_id);
                     if offset >= committed {
-                        self.store.update_offset(
-                            &group,
-                            &topic,
-                            queue_id,
-                            offset.saturating_add(1),
-                        );
+                        let pending = self
+                            .invisible
+                            .lock()
+                            .unwrap()
+                            .iter()
+                            .filter(|item| {
+                                item.group == group
+                                    && item.topic == topic
+                                    && item.queue_id == queue_id
+                                    && item.offset != offset
+                                    && item.offset >= committed
+                            })
+                            .map(|item| item.offset)
+                            .min();
+                        let mut target = offset.saturating_add(1);
+                        if let Some(pending) = pending {
+                            target = target.min(pending);
+                        }
+                        if target > committed {
+                            self.store.update_offset(&group, &topic, queue_id, target);
+                        }
                     }
                     self.invisible.lock().unwrap().retain(|item| {
                         !(item.group == group

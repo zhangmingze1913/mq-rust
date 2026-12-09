@@ -54,3 +54,6 @@ cd "$ROOT/tools/java-matrix5" || exit 1
 mvn -q -DskipTests package dependency:build-classpath -Dmdep.outputFile=target/cp.txt || exit 1
 CP="target/classes:$(cat target/cp.txt)"
 java -cp "$CP" dev.mqrust.Perf5 "127.0.0.1:${GRPC_PORT}" perf5-topic perf5-group "$COUNT"
+echo "PERF5_METRICS"
+curl -s --max-time 3 "http://127.0.0.1:$((PORT + 1))/metrics" \
+    | grep -E '^mq_broker_(send_total|store_messages|deliver_messages_total|pull_total)' || true
