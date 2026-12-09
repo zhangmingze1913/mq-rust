@@ -393,20 +393,17 @@ impl BrokerStore {
                 };
                 let mut index = index.lock().unwrap();
                 let mut key = String::with_capacity(msg.topic.len() + msg.msg_id.len() + 1);
-                let mut failed = false;
+                let mut entries: Vec<(String, i64, i64)> = Vec::new();
                 for_each_index_key(&msg, |suffix| {
-                    if failed {
-                        return;
-                    }
                     key.clear();
                     key.push_str(&msg.topic);
                     key.push('#');
                     key.push_str(suffix);
-                    if let Err(err) = index.put(&key, msg.physical_offset, timestamp) {
-                        tracing::warn!(error = %err, "append index file failed");
-                        failed = true;
-                    }
+                    entries.push((key.clone(), msg.physical_offset, timestamp));
                 });
+                if let Err(err) = index.put_many(&entries) {
+                    tracing::warn!(error = %err, "append index file failed");
+                }
             }
         }
         if record_indexes {
