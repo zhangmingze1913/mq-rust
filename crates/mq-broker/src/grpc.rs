@@ -826,6 +826,38 @@ impl MessagingService for MessagingSvc {
         for entry in request.entries {
             match decode_receipt(&entry.receipt_handle) {
                 Some((group, topic, queue_id, offset)) => {
+                    // Duplicate deliveries re-register an invisible lease for an
+                    // offset the client already handled, which can pin the commit
+                    // position forever (the client never acks the copy again).
+                    // An offset with more than one delivery attempt below the one
+                    // being acked is therefore released here.
+                    {
+                        let attempts = self.delivery_attempts.lock().unwrap();
+                        let stale: Vec<i64> = self
+                            .invisible
+                            .lock()
+                            .unwrap()
+                            .iter()
+                            .filter(|item| {
+                                item.group == group
+                                    && item.topic == topic
+                                    && item.queue_id == queue_id
+                                    && item.offset < offset
+                                    && attempts
+                                        .get(&(group.clone(), topic.clone(), queue_id, item.offset))
+                                        .copied()
+                                        .unwrap_or(0)
+                                        >= 2
+                            })
+                            .map(|item| item.offset)
+                            .collect();
+                        if !stale.is_empty() {
+                            self.invisible
+                                .lock()
+                                .unwrap()
+                                .retain(|item| !stale.contains(&item.offset));
+                        }
+                    }
                     // Commit the queue position before clearing the invisible
                     // entry: a receive that interleaves between the two steps
                     // would otherwise hand the same offset out twice. The commit

@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 重复投递租约清理与长尾复诊（R957）：350 项。
 - 5.x ack 提交连续性修复与长尾定位（R956）：350 项。
 - 广播消费确定性修复（R955）：27/27 连续 3 次；349 项。
 - 5.x FIFO 重复投递修复与吞吐基线（R954）：7/7。
