@@ -71,6 +71,116 @@ fn send_request(topic: &str, body: &Bytes, queue_id: i32) -> RemotingCommand {
     command
 }
 
+fn pull_request(
+    topic: &str,
+    group: &str,
+    queue_id: i32,
+    offset: i64,
+    batch: i32,
+) -> RemotingCommand {
+    let mut command = RemotingCommand::request(request_code::PULL_MESSAGE, opaque());
+    command.put_ext("consumerGroup", group);
+    command.put_ext("topic", topic);
+    command.put_ext("queueId", queue_id.to_string());
+    command.put_ext("queueOffset", offset.to_string());
+    command.put_ext("maxMsgNums", batch.to_string());
+    command.put_ext("sysFlag", "0");
+    command.put_ext("commitOffset", "-1");
+    command.put_ext("suspendTimeoutMillis", "0");
+    command.put_ext("subscription", "*");
+    command.put_ext("subVersion", "0");
+    command.put_ext("expressionType", "TAG");
+    command
+}
+
+/// 4.9.8 pull body: consecutive messages, each starting with a big-endian
+/// total size that covers the whole record.
+fn count_pulled(body: &[u8]) -> (u64, u64) {
+    let mut offset = 0usize;
+    let mut count = 0u64;
+    while offset + 4 <= body.len() {
+        let total = u32::from_be_bytes(body[offset..offset + 4].try_into().unwrap()) as usize;
+        if total < 8 || offset + total > body.len() {
+            break;
+        }
+        count += 1;
+        offset += total;
+    }
+    (count, body.len() as u64)
+}
+
+fn ext_i64(command: &RemotingCommand, key: &str) -> i64 {
+    command
+        .ext_fields
+        .as_ref()
+        .and_then(|fields| fields.get(key))
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(-1)
+}
+
+async fn drive_pull(
+    broker: &str,
+    topic: &str,
+    group: &str,
+    queues: i32,
+    batch: i32,
+    requests: usize,
+) -> (u64, u64, u64) {
+    let messages = Arc::new(AtomicU64::new(0));
+    let requests_done = Arc::new(AtomicU64::new(0));
+    let bytes = Arc::new(AtomicU64::new(0));
+    let mut tasks = Vec::new();
+    for queue_id in 0..queues.max(1) {
+        let broker = broker.to_string();
+        let topic = topic.to_string();
+        let group = group.to_string();
+        let messages = Arc::clone(&messages);
+        let requests_done = Arc::clone(&requests_done);
+        let bytes = Arc::clone(&bytes);
+        tasks.push(tokio::spawn(async move {
+            let mut stream = match TcpStream::connect(&broker).await {
+                Ok(stream) => stream,
+                Err(_) => return,
+            };
+            let _ = stream.set_nodelay(true);
+            let mut offset = 0i64;
+            for _ in 0..requests {
+                let command = pull_request(&topic, &group, queue_id, offset, batch);
+                match command.encode() {
+                    Ok(frame) => {
+                        if stream.write_all(&frame).await.is_err() {
+                            return;
+                        }
+                        let _ = stream.flush().await;
+                    }
+                    Err(_) => return,
+                }
+                match read_response(&mut stream).await {
+                    Ok(response) if response.code == 0 => {
+                        let (count, size) = count_pulled(&response.body);
+                        messages.fetch_add(count, Ordering::Relaxed);
+                        bytes.fetch_add(size, Ordering::Relaxed);
+                        requests_done.fetch_add(1, Ordering::Relaxed);
+                        let next = ext_i64(&response, "nextBeginOffset");
+                        if next > offset {
+                            offset = next;
+                        }
+                    }
+                    _ => return,
+                }
+            }
+        }));
+    }
+    for task in tasks {
+        let _ = task.await;
+    }
+    (
+        messages.load(Ordering::Relaxed),
+        requests_done.load(Ordering::Relaxed),
+        bytes.load(Ordering::Relaxed),
+    )
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
@@ -84,6 +194,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let warmup: usize = arg(&args, "--warmup", "0").parse()?;
 
     let body = Bytes::from(vec![b'x'; size]);
+    let mode = arg(&args, "--mode", "send");
+    if mode == "pull" {
+        let group = arg(&args, "--group", "loadgen-consumer");
+        let batch: i32 = arg(&args, "--pull-batch", "32").parse()?;
+        let requests: usize = arg(&args, "--pull-requests", "2000").parse()?;
+        let started = Instant::now();
+        let (messages, requests_done, bytes) =
+            drive_pull(&broker, &topic, &group, queues, batch, requests).await;
+        let elapsed_ms = started.elapsed().as_millis().max(1);
+        println!(
+            "LOADGEN mode=pull connections={} batch={} requests={} messages={} ok_requests={} bytes={} elapsed_ms={} msg_tps={} req_tps={}",
+            queues,
+            batch,
+            requests,
+            messages,
+            requests_done,
+            bytes,
+            elapsed_ms,
+            messages * 1000 / elapsed_ms as u64,
+            requests_done * 1000 / elapsed_ms as u64
+        );
+        return Ok(());
+    }
     if warmup > 0 {
         // Warm the broker (and its file cache) before the timed phase so the
         // first run of a batch is not systematically slower than later ones.
