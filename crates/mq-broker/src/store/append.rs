@@ -502,6 +502,16 @@ impl BrokerStore {
         // One key allocation per append; the CQ path (and its topic-dir
         // escaping) is only needed when the handle is not cached yet.
         let key = (msg.topic.clone(), msg.queue_id);
+        // Fast path: the handle is already cached, so a read lock plus the
+        // per-queue mutex is enough. Holding the global write lock for the file
+        // write serialised every append in the broker.
+        {
+            let map = self.cq.read().unwrap();
+            if let Some(cq) = map.get(&key) {
+                Self::append_cq_entry(cq, msg, encoded_len);
+                return;
+            }
+        }
         let mut map = self.cq.write().unwrap();
         if !map.contains_key(&key) {
             let Some(path) = self.cq_path(&msg.topic, msg.queue_id) else {
@@ -521,9 +531,12 @@ impl BrokerStore {
                 }
             }
         }
-        let Some(cq) = map.get(&key) else {
-            return;
-        };
+        if let Some(cq) = map.get(&key) {
+            Self::append_cq_entry(cq, msg, encoded_len);
+        }
+    }
+
+    fn append_cq_entry(cq: &Mutex<ConsumeQueue>, msg: &StoredMessage, encoded_len: usize) {
         let mut cq = cq.lock().unwrap();
         if cq.len() as i64 <= msg.queue_offset {
             let entry = CqEntry {
