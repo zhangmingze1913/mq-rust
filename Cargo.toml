@@ -11,6 +11,7 @@ members = [
     "crates/mq-client",
     "crates/mq-tc",
     "crates/mq-raft",
+    "tools/mq-loadgen",
 ]
 
 [workspace.package]

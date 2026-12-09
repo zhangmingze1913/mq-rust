@@ -209,6 +209,7 @@ cargo run --release -p mq-broker --bin migrate-4x -- --help
 tools/netprobe/  # TFO 抓包、io_uring 探测（C，需 gcc）
 tools/java-matrix/run-matrix.sh   # 官方 4.9.8 Java 客户端功能矩阵
 tools/java-matrix5/run-matrix.sh  # 官方 5.2.2 Java 客户端功能矩阵（gRPC/TLS）
+target/release/mq-loadgen --broker ADDR --topic T --connections 16 --pipeline 64 --count 200000  # Rust 低开销压力发生器
 ```
 
 bench 脚本默认 `--retry-times 0`，两侧同口径；性能结果记录在 [docs/39](docs/39-性能对标结果.md)。
@@ -279,6 +280,6 @@ diagrams/           PlantUML / PNG
 
 ## 11. 历史与边界
 
-R1–R571 打基础（协议/存储/事务/HA/客户端）；R571–R717 对标 4.9.8/5.x 并补管理面；R718–R880 存储格式、迁移、容器与性能；R881–R963 异步优化、系统调优、版本与文档一致性、README 重写、4.9.8 差异复核。逐轮证据见 [docs/49](docs/49-历史轮次索引.md) 与 `docs/rounds/`。
+R1–R571 打基础（协议/存储/事务/HA/客户端）；R571–R717 对标 4.9.8/5.x 并补管理面；R718–R880 存储格式、迁移、容器与性能；R881–R964 异步优化、系统调优、版本与文档一致性、README 重写、4.9.8 差异复核。逐轮证据见 [docs/49](docs/49-历史轮次索引.md) 与 `docs/rounds/`。
 
 本项目**不声称生产就绪**：版本保持 `0.9.0-rc.1`，1.0 的前置条件（长跑 SLO、K8s 多节点矩阵、固定硬件基线）尚未全部满足。

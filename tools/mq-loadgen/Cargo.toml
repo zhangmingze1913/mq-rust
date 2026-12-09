@@ -1,0 +1,11 @@
+[package]
+name = "mq-loadgen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bytes = { workspace = true }
+tokio = { workspace = true }
+mq-common = { path = "../../crates/mq-common" }
+mq-protocol = { path = "../../crates/mq-protocol" }
