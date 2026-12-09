@@ -89,6 +89,68 @@ struct InvisibleEntry {
     visible_at: std::time::Instant,
 }
 
+/// Server stream for ReceiveMessage. Leases are reserved while scanning (so
+/// concurrent receives cannot hand out the same offset) but any lease whose
+/// frame never got yielded is recycled when the stream is dropped, e.g. when the
+/// client cancels the RPC mid-batch.
+pub struct ReceiveStream {
+    frames: std::vec::IntoIter<Result<messaging::ReceiveMessageResponse, Status>>,
+    leases: std::vec::IntoIter<Option<InvisibleEntry>>,
+    invisible: Arc<std::sync::Mutex<Vec<InvisibleEntry>>>,
+}
+
+impl ReceiveStream {
+    fn new(
+        invisible: Arc<std::sync::Mutex<Vec<InvisibleEntry>>>,
+        frames: Vec<Result<messaging::ReceiveMessageResponse, Status>>,
+        leases: Vec<Option<InvisibleEntry>>,
+    ) -> Self {
+        Self {
+            frames: frames.into_iter(),
+            leases: leases.into_iter(),
+            invisible,
+        }
+    }
+}
+
+impl tokio_stream::Stream for ReceiveStream {
+    type Item = Result<messaging::ReceiveMessageResponse, Status>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        match self.frames.next() {
+            Some(frame) => {
+                // The frame is being handed to the transport: keep its lease.
+                let _ = self.leases.next();
+                std::task::Poll::Ready(Some(frame))
+            }
+            None => std::task::Poll::Ready(None),
+        }
+    }
+}
+
+impl Drop for ReceiveStream {
+    fn drop(&mut self) {
+        // Frames that never reached the client must not keep their offsets
+        // invisible.
+        let pending: Vec<InvisibleEntry> = self.leases.by_ref().flatten().collect();
+        if pending.is_empty() {
+            return;
+        }
+        let mut invisible = self.invisible.lock().unwrap();
+        invisible.retain(|item| {
+            !pending.iter().any(|lease| {
+                lease.group == item.group
+                    && lease.topic == item.topic
+                    && lease.queue_id == item.queue_id
+                    && lease.offset == item.offset
+            })
+        });
+    }
+}
+
 #[derive(Clone)]
 pub struct MessagingSvc {
     store: Arc<BrokerStore>,
@@ -531,8 +593,7 @@ impl MessagingSvc {
 
 #[tonic::async_trait]
 impl MessagingService for MessagingSvc {
-    type ReceiveMessageStream =
-        tokio_stream::Iter<std::vec::IntoIter<Result<messaging::ReceiveMessageResponse, Status>>>;
+    type ReceiveMessageStream = ReceiveStream;
     type TelemetryStream =
         tokio_stream::wrappers::ReceiverStream<Result<messaging::TelemetryCommand, Status>>;
     type PullMessageStream =
@@ -685,7 +746,11 @@ impl MessagingService for MessagingSvc {
             .unwrap_or_default();
         let Some(queue) = request.message_queue else {
             let frame = status_frame(messaging::Code::BadRequest, "message_queue is required");
-            return Ok(Response::new(tokio_stream::iter(vec![Ok(frame)])));
+            return Ok(Response::new(ReceiveStream::new(
+                Arc::clone(&self.invisible),
+                vec![Ok(frame)],
+                vec![None],
+            )));
         };
         let topic = queue
             .topic
@@ -694,7 +759,11 @@ impl MessagingService for MessagingSvc {
             .unwrap_or_default();
         if group.is_empty() || topic.is_empty() {
             let frame = status_frame(messaging::Code::BadRequest, "group and topic are required");
-            return Ok(Response::new(tokio_stream::iter(vec![Ok(frame)])));
+            return Ok(Response::new(ReceiveStream::new(
+                Arc::clone(&self.invisible),
+                vec![Ok(frame)],
+                vec![None],
+            )));
         }
         let batch = request.batch_size.clamp(1, 32) as usize;
         let fifo_consumer = is_fifo_group(&self.fifo_groups, &group);
@@ -717,6 +786,7 @@ impl MessagingService for MessagingSvc {
         .min(std::time::Duration::from_millis(500));
         let deadline = std::time::Instant::now() + wait;
         let mut delivered = Vec::new();
+        let mut leases: Vec<Option<InvisibleEntry>> = Vec::new();
         loop {
             let offset = self.store.query_offset(&group, &topic, queue.id);
             let now = std::time::Instant::now();
@@ -750,13 +820,15 @@ impl MessagingService for MessagingSvc {
                         }
                         continue;
                     }
-                    invisible.push(InvisibleEntry {
+                    let lease = InvisibleEntry {
                         group: group.clone(),
                         topic: topic.clone(),
                         queue_id: queue.id,
                         offset: message.queue_offset,
                         visible_at: now + std::time::Duration::from_millis(invisible_for),
-                    });
+                    };
+                    invisible.push(lease.clone());
+                    leases.push(Some(lease));
                     delivered.push(message);
                 }
             }
@@ -772,31 +844,36 @@ impl MessagingService for MessagingSvc {
             let _ = tokio::time::timeout(slice, notified).await;
         }
         let mut attempts = self.delivery_attempts.lock().unwrap();
-        let mut frames: Vec<messaging::ReceiveMessageResponse> = delivered
-            .into_iter()
-            .map(|message| {
-                let key = (
-                    group.clone(),
-                    message.topic.clone(),
-                    message.queue_id,
-                    message.queue_offset,
-                );
-                let attempt = attempts.entry(key).or_insert(0);
-                *attempt += 1;
-                let attempt = *attempt;
-                messaging::ReceiveMessageResponse {
-                    content: Some(messaging::receive_message_response::Content::Message(
-                        message_to_proto(&group, message, attempt),
-                    )),
-                }
-            })
-            .collect();
+        let mut frames: Vec<Result<messaging::ReceiveMessageResponse, Status>> =
+            Vec::with_capacity(delivered.len() + 1);
+        let mut lease_frames: Vec<Option<InvisibleEntry>> = Vec::with_capacity(delivered.len() + 1);
+        let mut lease_iter = leases.into_iter();
+        for message in delivered {
+            let key = (
+                group.clone(),
+                message.topic.clone(),
+                message.queue_id,
+                message.queue_offset,
+            );
+            let attempt = attempts.entry(key).or_insert(0);
+            *attempt += 1;
+            let attempt = *attempt;
+            frames.push(Ok(messaging::ReceiveMessageResponse {
+                content: Some(messaging::receive_message_response::Content::Message(
+                    message_to_proto(&group, message, attempt),
+                )),
+            }));
+            lease_frames.push(lease_iter.next().flatten());
+        }
         // The 5.x client keeps the last Status frame of the stream and fails with
         // "status was not set by server" when there is none, so always terminate
         // the batch with an explicit status.
-        frames.push(status_frame(messaging::Code::Ok, ""));
-        Ok(Response::new(tokio_stream::iter(
-            frames.into_iter().map(Ok).collect::<Vec<_>>(),
+        frames.push(Ok(status_frame(messaging::Code::Ok, "")));
+        lease_frames.push(None);
+        Ok(Response::new(ReceiveStream::new(
+            Arc::clone(&self.invisible),
+            frames,
+            lease_frames,
         )))
     }
 
