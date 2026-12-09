@@ -3,7 +3,7 @@
 > 日期：2026-12-08
 > 目标：用 Apache RocketMQ 官方 Java 客户端完整测试 mq-rust，实现缺陷，制定规划
 > 工具：`tools/java-matrix`（官方 4.9.8 `rocketmq-client` + `rocketmq-tools`）
-> 结果：27 个场景 **全部通过（27/27）**；R947–R950 共修复 **10 个真实缺陷**；R951 release 性能复核无回归（异步对 RocketMQ +18.2%）；测试 **347**。
+> 结果：27 个场景 **全部通过（27/27）**，R955 起连续 3 次稳定；R947–R950 共修复 **10 个真实缺陷**；R951 release 性能复核无回归；测试 **349**。
 
 ---
 
@@ -94,7 +94,19 @@ code == 0 && body != null  → ResetOffsetBody.decode(body).getOffsetTable()
 
 回归测试：`reply_v2_header_is_decoded_and_pushed_as_v1`、`reply_requests_get_the_cluster_property`。
 
-## 7. R951：release 性能复核
+## 7. R955：广播消费确定性
+
+`broadcast_consume` 历史上偶发 `a=0 b=0`（R949/R950 各一次）。根因是广播消费者的位点在
+客户端本地、默认从最新位置开始：消息在订阅/路由就绪前发出会被跳过。矩阵场景改为：
+
+1. 预建 `MatrixBroadcastTopic`；
+2. `examineConsumerConnectionInfo` 等待两个广播客户端都在线；
+3. 发 3 条并断言 `a == b == 3`。
+
+连续 3 次完整矩阵均为 `MATRIX_SUMMARY passed=27 failed=0`（`a=3 b=3`），见
+[R955](rounds/R955-broadcast-determinism.md)。
+
+## 8. R951：release 性能复核
 
 | 场景 | 结果 | 参考 |
 |---|---|---|
@@ -105,7 +117,7 @@ code == 0 && body != null  → ResetOffsetBody.decode(body).getOffsetTable()
 
 结论：管理码、topic 注册、CLUSTER 注入与回复链路改动没有性能回归；详见 [R951](rounds/R951-release-perf.md)。
 
-## 8. 最终结果
+## 9. 最终结果
 
 ```text
 MATRIX_SUMMARY passed=27 failed=0
@@ -114,7 +126,7 @@ MATRIX_SUMMARY passed=27 failed=0
 - 管理/连接：topic/group CRUD、runtime/config、206/202/203/204/208/300/328、223→221、222、306、215；
 - 消息语义：发送+消费、批量、延时、Tag、SQL92、顺序、事务、广播、DLQ 重试、位点恢复。
 
-## 9. 实施规划与步骤
+## 10. 实施规划与步骤
 
 | 轮次 | 内容 | 验收 |
 |---|---|---|
@@ -127,7 +139,7 @@ MATRIX_SUMMARY passed=27 failed=0
 | R951 | 性能复核：release 下矩阵场景 + 发送/消费基准，写入 docs/42/39 | 与 R943 区间一致 |
 | R952 | 文档收尾：矩阵结果、缺陷清单、已知差异与结论 | docs/20/33/36/51 同步 |
 
-## 10. 验证
+## 11. 验证
 
 ```text
 cargo fmt --check → 通过

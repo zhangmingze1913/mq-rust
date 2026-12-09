@@ -424,6 +424,7 @@ public final class Matrix {
             });
 
             run("broadcast_consume", () -> {
+                admin.createAndUpdateTopicConfig(broker, new TopicConfig("MatrixBroadcastTopic", 4, 4, 6));
                 final int[] seenA = {0};
                 final int[] seenB = {0};
                 DefaultMQPushConsumer a = new DefaultMQPushConsumer("matrix-broadcast-group");
@@ -452,10 +453,27 @@ public final class Matrix {
                 producer.setNamesrvAddr(namesrv);
                 producer.start();
                 try {
-                    Thread.sleep(1000);
-                    producer.send(new Message("MatrixBroadcastTopic", "broadcast".getBytes()));
-                    long deadline = System.currentTimeMillis() + 15000;
-                    while ((seenA[0] == 0 || seenB[0] == 0) && System.currentTimeMillis() < deadline) {
+                    // Both broadcast clients must be online before sending: a
+                    // broadcast consumer starts at its own local offset, so a
+                    // message sent before it subscribes is never seen by it.
+                    long onlineDeadline = System.currentTimeMillis() + 15000;
+                    while (System.currentTimeMillis() < onlineDeadline) {
+                        try {
+                            if (admin.examineConsumerConnectionInfo("matrix-broadcast-group")
+                                    .getConnectionSet().size() >= 2) {
+                                break;
+                            }
+                        } catch (Exception ignored) {
+                            // consumer group not registered yet
+                        }
+                        Thread.sleep(100);
+                    }
+                    Thread.sleep(500);
+                    for (int i = 0; i < 3; i++) {
+                        producer.send(new Message("MatrixBroadcastTopic", ("broadcast-" + i).getBytes()));
+                    }
+                    long deadline = System.currentTimeMillis() + 20000;
+                    while ((seenA[0] < 3 || seenB[0] < 3) && System.currentTimeMillis() < deadline) {
                         Thread.sleep(100);
                     }
                 } finally {
@@ -463,7 +481,7 @@ public final class Matrix {
                     a.shutdown();
                     b.shutdown();
                 }
-                if (seenA[0] == 0 || seenB[0] == 0) {
+                if (seenA[0] < 3 || seenB[0] < 3 || seenA[0] != seenB[0]) {
                     throw new IllegalStateException("a=" + seenA[0] + " b=" + seenB[0]);
                 }
                 return "a=" + seenA[0] + " b=" + seenB[0];

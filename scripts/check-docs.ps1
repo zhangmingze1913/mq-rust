@@ -36,7 +36,7 @@ foreach ($pair in @(
     }
 }
 
-$latestRound = "R954"
+$latestRound = "R955"
 foreach ($pair in @(@("README", $readme), @("20", $doc20))) {
     if ($pair[1] -notmatch $latestRound) {
         $errors.Add("$($pair[0]) does not mention $latestRound")
