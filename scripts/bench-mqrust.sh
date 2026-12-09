@@ -100,7 +100,7 @@ if [ -n "${BENCH_METRICS:-}" ]; then
         | grep -E '^mq_broker_(send_|store_|deliver|pull|commitlog|message)' || true
     echo "== store breakdown ==" >&2
     curl -s --max-time 3 "http://127.0.0.1:$((BROKER_PORT + 2))/raft/state" \
-        | grep -oE '"(persist_us|register_us|dedup_us|index_us|cq_us|index_maps_us|index_log_us|index_file_us|index_msg_map_us|index_physical_map_us|index_map_lock_us|writer_encode_us|writer_write_us|writer_send_us|writer_recv_us|index_log_pending)": ?[0-9]+' \
+        | grep -oE '"(persist_us|register_us|dedup_us|index_us|cq_us|index_maps_us|index_log_us|index_file_us|index_msg_map_us|index_physical_map_us|index_map_lock_us|writer_encode_us|writer_write_us|writer_send_us|writer_recv_us|writer_batch_calls|writer_batch_jobs|append_writer_us|append_register_us|index_log_pending)": ?[0-9]+' \
         | tr '\n' ' ' >&2
     echo >&2
 fi

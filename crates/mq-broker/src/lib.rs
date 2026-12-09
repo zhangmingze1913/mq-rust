@@ -1,5 +1,7 @@
 //! Broker scaffold. R1 wires this to the Remoting server and store.
 
+#![recursion_limit = "256"]
+
 use mq_common::{BrokerConfig, BrokerRole};
 
 pub mod acl;

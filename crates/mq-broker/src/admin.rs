@@ -613,6 +613,8 @@ async fn handle(
         let (writer_encode_us, writer_write_us) = crate::store::writer_phase_stats();
         let index_log_pending = crate::store::index_log_pending();
         let (writer_send_us, writer_recv_us) = crate::store::writer_wait_stats();
+        let (writer_batch_calls, writer_batch_jobs) = crate::store::writer_batch_stats();
+        let (append_writer_us, append_register_us) = crate::store::append_phase_stats();
         let (rpc_connect_us, rpc_exchange_us) = mq_raft::rpc_stats();
         let (read_calls, read_frames) = crate::server::read_batch_stats();
         (
@@ -654,6 +656,10 @@ async fn handle(
                 "index_log_pending": index_log_pending,
                 "writer_send_us": writer_send_us,
                 "writer_recv_us": writer_recv_us,
+                "writer_batch_calls": writer_batch_calls,
+                "writer_batch_jobs": writer_batch_jobs,
+                "append_writer_us": append_writer_us,
+                "append_register_us": append_register_us,
                 "rpc_connect_us": rpc_connect_us,
                 "rpc_exchange_us": rpc_exchange_us,
             })

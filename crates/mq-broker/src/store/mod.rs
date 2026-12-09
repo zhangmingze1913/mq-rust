@@ -100,6 +100,29 @@ static WRITER_ENCODE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 static WRITER_WRITE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static INDEX_LOG_PENDING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static WRITER_SEND_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WRITER_BATCH_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WRITER_BATCH_JOBS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static APPEND_WRITER_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static APPEND_REGISTER_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// (batch calls, jobs coalesced) for the commitlog writer.
+pub fn writer_batch_stats() -> (u64, u64) {
+    use std::sync::atomic::Ordering;
+    (
+        WRITER_BATCH_CALLS.load(Ordering::Relaxed),
+        WRITER_BATCH_JOBS.load(Ordering::Relaxed),
+    )
+}
+
+/// (time waiting for the writer, time registering) for single SEND appends.
+pub fn append_phase_stats() -> (u64, u64) {
+    use std::sync::atomic::Ordering;
+    (
+        APPEND_WRITER_US.load(Ordering::Relaxed),
+        APPEND_REGISTER_US.load(Ordering::Relaxed),
+    )
+}
+
 static WRITER_RECV_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn writer_wait_stats() -> (u64, u64) {
@@ -341,6 +364,9 @@ fn run_commit_writer(mut log: CommitLog, rx: Receiver<WriteCmd>) {
                         Err(_) => break,
                     }
                 }
+                use std::sync::atomic::Ordering as AtomicOrdering;
+                WRITER_BATCH_CALLS.fetch_add(1, AtomicOrdering::Relaxed);
+                WRITER_BATCH_JOBS.fetch_add(jobs.len() as u64, AtomicOrdering::Relaxed);
                 for job in jobs {
                     let mut msg = job.msg;
                     msg.physical_offset = log.len() as i64;
@@ -1270,6 +1296,10 @@ impl BrokerStore {
             }
         }
         Ok(())
+    }
+
+    pub fn commitlog_shards(&self) -> usize {
+        self.shards
     }
 
     pub fn queue_nums(&self) -> i32 {

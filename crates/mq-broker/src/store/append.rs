@@ -259,10 +259,12 @@ impl BrokerStore {
         let mut encoded_len = 0usize;
         if persist {
             if let Some(writer) = &self.writer {
+                let started = Instant::now();
                 msg = writer.submit(msg)?;
                 if self.sync_flush() {
                     writer.sync()?;
                 }
+                APPEND_WRITER_US.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
                 persisted_offset = Some(msg.physical_offset);
             } else {
                 let shard = msg.queue_id.rem_euclid(self.shards as i32) as usize;
@@ -284,7 +286,8 @@ impl BrokerStore {
                 }
             }
         }
-        self.register_message(
+        let register_started = Instant::now();
+        let saved = self.register_message(
             msg,
             persisted_offset,
             persist,
@@ -293,7 +296,12 @@ impl BrokerStore {
             None,
             true,
             true,
-        )
+        );
+        APPEND_REGISTER_US.fetch_add(
+            register_started.elapsed().as_micros() as u64,
+            Ordering::Relaxed,
+        );
+        saved
     }
 
     #[allow(clippy::too_many_arguments)]
