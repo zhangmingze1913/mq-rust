@@ -149,7 +149,7 @@ struct Args {
     replica_quorum: usize,
     #[arg(long, default_value_t = 5000)]
     fence_interval_ms: u64,
-    #[arg(long, default_value_t = 4)]
+    #[arg(long, default_value_t = 8)]
     commitlog_shards: usize,
     #[arg(long, default_value_t = 1073741824)]
     commitlog_segment_bytes: u64,
