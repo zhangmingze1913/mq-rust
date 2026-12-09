@@ -347,16 +347,16 @@ fn apply_config_file(args: &mut Args) -> Result<(), String> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    // I/O-bound broker: a small runtime is measurably faster than the default
-    // thread-per-core setup (R932: 4 workers 16,221 vs 8 workers 14,778 TPS),
-    // because workers mostly shuffle short readiness tasks. Overridable with
-    // MQ_TOKIO_WORKERS for other workloads.
+    // Under real concurrency (load generator, many connections) each request
+    // holds a worker while it appends synchronously, so 4 workers cap the send
+    // path; 8 measured about 5% higher than 4 at 48 connections while 16/32
+    // added nothing. Overridable with MQ_TOKIO_WORKERS.
     let workers = std::env::var("MQ_TOKIO_WORKERS")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or_else(|| {
             std::thread::available_parallelism()
-                .map(|n| n.get().min(4))
+                .map(|n| n.get().min(8))
                 .unwrap_or(4)
         })
         .max(1);
