@@ -179,7 +179,7 @@ impl BrokerStore {
             .by_id
             .retain(|_, (t, _, _)| t != topic);
         for dedup in &self.dedup {
-            dedup.lock().unwrap().retain(|(t, _), _| t != topic);
+            dedup.lock().unwrap().retain(|t, _| t != topic);
         }
         self.offsets
             .write()

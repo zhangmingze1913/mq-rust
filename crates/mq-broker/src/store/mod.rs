@@ -77,8 +77,8 @@ struct OffsetKey {
     queue_id: i32,
 }
 
-type DedupMap = HashMap<(String, String), (i32, i64)>;
-type DedupGroups = HashMap<usize, Vec<((String, String), (i32, i64))>>;
+type DedupMap = HashMap<String, HashMap<String, (i32, i64)>>;
+type DedupGroups = HashMap<usize, Vec<(String, String, (i32, i64))>>;
 
 static APPLY_PERSIST_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static APPLY_REGISTER_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

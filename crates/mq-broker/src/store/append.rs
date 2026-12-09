@@ -101,14 +101,15 @@ impl BrokerStore {
                 .entry(dedup_shard(&msg.topic, &msg.msg_id))
                 .or_default()
                 .push((
-                    (msg.topic.clone(), msg.msg_id.clone()),
+                    msg.topic.clone(),
+                    msg.msg_id.clone(),
                     (msg.queue_id, msg.queue_offset),
                 ));
         }
         for (shard, entries) in dedup_groups {
             let mut dedup = self.dedup[shard].lock().unwrap();
-            for (key, value) in entries {
-                dedup.insert(key, value);
+            for (topic, msg_id, value) in entries {
+                dedup.entry(topic).or_default().insert(msg_id, value);
             }
         }
         let dedup_us = dedup_started.elapsed().as_micros() as u64;
@@ -231,7 +232,10 @@ impl BrokerStore {
         let shard = dedup_shard(&msg.topic, &msg.msg_id);
         let dedup_hit = {
             let dedup = self.dedup[shard].lock().unwrap();
-            dedup.get(&(msg.topic.clone(), msg.msg_id.clone())).copied()
+            dedup
+                .get(msg.topic.as_str())
+                .and_then(|ids| ids.get(msg.msg_id.as_str()))
+                .copied()
         };
         if let Some((queue_id, queue_offset)) = dedup_hit {
             let topic_lock = self.topics.read().unwrap().get(&msg.topic).cloned();
@@ -358,10 +362,17 @@ impl BrokerStore {
             self.append_cq(&msg, encoded_len);
         }
         if record_dedup {
-            self.dedup[shard].lock().unwrap().insert(
-                (msg.topic.clone(), msg.msg_id.clone()),
-                (msg.queue_id, msg.queue_offset),
-            );
+            let mut dedup = self.dedup[shard].lock().unwrap();
+            match dedup.get_mut(msg.topic.as_str()) {
+                Some(ids) => {
+                    ids.insert(msg.msg_id.clone(), (msg.queue_id, msg.queue_offset));
+                }
+                None => {
+                    let mut ids = HashMap::new();
+                    ids.insert(msg.msg_id.clone(), (msg.queue_id, msg.queue_offset));
+                    dedup.insert(msg.topic.clone(), ids);
+                }
+            }
         }
         if record_indexes {
             let mut indexes = self.message_indexes.write();
