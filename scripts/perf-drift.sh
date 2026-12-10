@@ -12,6 +12,12 @@ CONNS=${CONNS:-48}
 COUNT=${COUNT:-200000}
 WARMUP=${WARMUP:-20000}
 OUT=${OUT:-/tmp/perf-drift.txt}
+for bin in mq-namesrv mq-broker mq-loadgen; do
+    if [ ! -x "$BIN/$bin" ]; then
+        echo "missing $BIN/$bin; run: cargo build --release -p mq-namesrv -p mq-broker -p mq-loadgen" >&2
+        exit 1
+    fi
+done
 : >"$OUT"
 
 steal_ticks() {
@@ -43,6 +49,9 @@ bench_once() {
     read -r < <(awk '{print $14 + $15}' "/proc/$br/stat")
     start=$REPLY
     calib=$(calib_ops)
+    if [ -z "$calib" ] || [ "$calib" -le 0 ]; then
+        calib=1
+    fi
     t0=$(date +%s%N)
     local load
     load=$("$BIN/mq-loadgen" --broker "127.0.0.1:${bp}" --topic Drift --count "$COUNT" \
