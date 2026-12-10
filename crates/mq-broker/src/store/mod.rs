@@ -2090,8 +2090,13 @@ impl BrokerStore {
             let state = state.read().unwrap();
             let topic_dir = topic.replace(['/', '\\', ':'], "_");
             for (queue_id, queue) in state.queues.iter().enumerate() {
-                let messages = queue.read().unwrap().messages.clone();
-                if messages.is_empty() {
+                // Cloning every message just to compare lengths dominated boot
+                // on healthy stores; only clone when a repair is actually needed.
+                let queue_len = {
+                    let queue = queue.read().unwrap();
+                    queue.messages.len()
+                };
+                if queue_len == 0 {
                     continue;
                 }
                 let path = root
@@ -2104,15 +2109,42 @@ impl BrokerStore {
                     self.cq_segment_entries.load(Ordering::Relaxed),
                     self.cq_byte_offset_names,
                 )?;
-                if cq.len() as usize == messages.len() {
+                let cq_entries = cq.len() as usize;
+                if cq_entries == queue_len {
                     continue;
                 }
+                let queue = queue.read().unwrap();
+                if cq_entries < queue_len {
+                    // Unclean shutdown can leave the CQ a few entries behind
+                    // the in-memory queue. The CQ is append-only and both are in
+                    // the same order, so append just the missing tail instead of
+                    // truncating and re-encoding the whole queue.
+                    tracing::warn!(
+                        topic = %topic,
+                        queue_id,
+                        cq_entries,
+                        messages = queue_len,
+                        missing = queue_len - cq_entries,
+                        "repair consume queue tail"
+                    );
+                    for msg in queue.messages.iter().skip(cq_entries) {
+                        let entry = CqEntry {
+                            commitlog_offset: msg.physical_offset,
+                            msg_size: msg.encode().len() as i32,
+                            tag_hash: 0,
+                        };
+                        cq.append(entry)?;
+                    }
+                    continue;
+                }
+                let messages = queue.messages.clone();
+                drop(queue);
                 tracing::warn!(
                     topic = %topic,
                     queue_id,
-                    cq_entries = cq.len(),
-                    messages = messages.len(),
-                    "repair consume queue"
+                    cq_entries,
+                    messages = queue_len,
+                    "repair consume queue rewrite"
                 );
                 cq.truncate()?;
                 for msg in messages {
