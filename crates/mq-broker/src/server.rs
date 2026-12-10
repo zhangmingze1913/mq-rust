@@ -444,6 +444,52 @@ fn long_poll_max_ms() -> u64 {
 
 /// `suggestWhichBrokerId` for a pull: with `slaveReadEnable` and a backlog,
 /// redirect to the slow-consumer broker; otherwise stay on this broker (0).
+/// 4.9.8 records every offset correction as a message on
+/// RMQ_SYS_OFFSET_MOVED_EVENT so operators can audit group offset resets.
+fn record_offset_moved_event(
+    config: &BrokerConfig,
+    group: &str,
+    topic: &str,
+    queue_id: i32,
+    offset_request: i64,
+    offset_new: i64,
+) {
+    let body = serde_json::json!({
+        "consumerGroup": group,
+        "messageQueue": {
+            "topic": topic,
+            "brokerName": config.broker_name,
+            "queueId": queue_id,
+        },
+        "offsetRequest": offset_request,
+        "offsetNew": offset_new,
+    });
+    let properties = format!("KEYS\u{1}{group}\u{2}TAGS\u{1}{group}\u{2}");
+    let now = mq_common::now_ms();
+    let message = StoredMessage {
+        msg_id: new_msg_id(),
+        topic: "RMQ_SYS_OFFSET_MOVED_EVENT".to_string(),
+        queue_id: 0,
+        queue_offset: 0,
+        physical_offset: 0,
+        sys_flag: 0,
+        flag: 0,
+        born_timestamp: now,
+        born_host: [127, 0, 0, 1],
+        born_port: 0,
+        store_timestamp: now,
+        store_host: [127, 0, 0, 1],
+        store_port: config.store_port,
+        reconsume_times: 0,
+        prepared_transaction_offset: 0,
+        body: bytes::Bytes::from(body.to_string()),
+        properties,
+    };
+    if let Err(err) = config.store.append(message) {
+        tracing::warn!(%err, "failed to record offset moved event");
+    }
+}
+
 fn pull_suggest_broker_id(
     next_begin: i64,
     max_offset: i64,
@@ -1961,6 +2007,16 @@ async fn handle_command(
                     max_offset = max_before,
                     "pull offset moved"
                 );
+                if !config.broker_is_slave {
+                    record_offset_moved_event(
+                        config,
+                        &req.consumer_group,
+                        &req.topic,
+                        req.queue_id,
+                        req.queue_offset,
+                        next_begin,
+                    );
+                }
                 return Ok(Some(pull_response(
                     response_code::PULL_OFFSET_MOVED,
                     opaque,

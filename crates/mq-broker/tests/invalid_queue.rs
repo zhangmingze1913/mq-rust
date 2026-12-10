@@ -387,3 +387,72 @@ fn oversized_batch_body_is_rejected() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn offset_moved_records_system_event_message() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-offset-event-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let sent = send(&mut stream, "offset-event-topic", 0);
+    assert_eq!(sent.code, response_code::SUCCESS, "{:?}", sent.remark);
+
+    let mut pull_far = RemotingCommand::request(request_code::PULL_MESSAGE, 12);
+    pull_far.put_ext("consumerGroup", "offset-event-group");
+    pull_far.put_ext("topic", "offset-event-topic");
+    pull_far.put_ext("queueId", "0");
+    pull_far.put_ext("queueOffset", "5");
+    pull_far.put_ext("maxMsgNums", "8");
+    pull_far.put_ext("sysFlag", "0");
+    pull_far.put_ext("commitOffset", "0");
+    pull_far.put_ext("suspendTimeoutMillis", "0");
+    pull_far.put_ext("subscription", "*");
+    pull_far.put_ext("subVersion", "0");
+    pull_far.put_ext("expressionType", "TAG");
+    let moved = call(&mut stream, pull_far);
+    assert_eq!(
+        moved.code,
+        response_code::PULL_OFFSET_MOVED,
+        "expected PULL_OFFSET_MOVED, got {} ({:?})",
+        moved.code,
+        moved.remark
+    );
+
+    let mut pull_event = RemotingCommand::request(request_code::PULL_MESSAGE, 13);
+    pull_event.put_ext("consumerGroup", "offset-event-audit");
+    pull_event.put_ext("topic", "RMQ_SYS_OFFSET_MOVED_EVENT");
+    pull_event.put_ext("queueId", "0");
+    pull_event.put_ext("queueOffset", "0");
+    pull_event.put_ext("maxMsgNums", "8");
+    pull_event.put_ext("sysFlag", "0");
+    pull_event.put_ext("commitOffset", "0");
+    pull_event.put_ext("suspendTimeoutMillis", "0");
+    pull_event.put_ext("subscription", "*");
+    pull_event.put_ext("subVersion", "0");
+    pull_event.put_ext("expressionType", "TAG");
+    let event = call(&mut stream, pull_event);
+    assert_eq!(event.code, response_code::SUCCESS, "{:?}", event.remark);
+    // The response body is a 4.9.8 message record (binary header + JSON body);
+    // a lossy view still exposes the JSON payload for this assertion.
+    let body = String::from_utf8_lossy(&event.body);
+    assert!(
+        body.contains("offset-event-group"),
+        "event body should name the group: {body:?} (len={})",
+        event.body.len()
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

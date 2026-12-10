@@ -51,6 +51,7 @@ NotifyClientTermination、ChangeInvisibleDuration、RecallMessage、SyncLiteSubs
 | CQ 的 tag_hash | 写入 tagsCode | 固定 0 | 标签过滤在 pull 时基于 properties 完成，未使用 CQ tag_hash |
 | 长轮询 | 真实挂起队列 | 上限 500ms 轮询（R2 文档已注明） | 避免任务被慢客户端长期占用 |
 | pull 未创建主题 | `TOPIC_NOT_EXIST` | R983 起一致（此前返回 PULL_NOT_FOUND） | 已对齐 |
+| PULL_OFFSET_MOVED 审计 | 写 `RMQ_SYS_OFFSET_MOVED_EVENT` | R984 起一致（主节点写入 JSON 事件） | 已对齐 |
 | 消息体大小上限 | 批量 4 MiB（`checkMessages`） | 批量已强制 4 MiB（R983）；单发与上游一致由客户端限制 | 已对齐 |
 
 ## 4. 下一轮（R984）
