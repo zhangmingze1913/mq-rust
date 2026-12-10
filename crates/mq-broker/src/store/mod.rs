@@ -79,6 +79,8 @@ struct OffsetKey {
 
 type DedupMap = HashMap<String, HashMap<String, (i32, i64)>>;
 type DedupGroups = HashMap<usize, Vec<(String, String, (i32, i64))>>;
+type IndexDecodePart = (Vec<(String, String, i32, i64)>, usize);
+type PhysicalEntries = Vec<(i64, (String, i32, i64))>;
 
 static APPLY_PERSIST_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static APPLY_REGISTER_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1154,32 +1156,103 @@ impl BrokerStore {
             notify: Notify::new(),
         };
         mark("store-constructed");
-        let mut index = std::collections::HashMap::new();
         let index_records_total = index_records.len();
-        let mut index_records_bad = 0usize;
-        for payload in index_records {
-            match decode_index_record(&payload) {
-                Some((id, topic, queue, offset)) => {
+        let mut index = std::collections::HashMap::with_capacity(index_records_total);
+        let index_records_bad = if index_records_total > 4096 {
+            // Index records are independent; decoding them on one thread is a
+            // large part of boot for stores with hundreds of thousands of
+            // messages.
+            let threads = std::thread::available_parallelism()
+                .map(|n| n.get().min(8))
+                .unwrap_or(4)
+                .max(1);
+            let chunk = index_records_total.div_ceil(threads);
+            let parts: Vec<IndexDecodePart> = std::thread::scope(|scope| {
+                let mut handles = Vec::new();
+                for chunk_records in index_records.chunks(chunk) {
+                    handles.push(scope.spawn(move || {
+                        let mut decoded = Vec::with_capacity(chunk_records.len());
+                        let mut bad = 0usize;
+                        for payload in chunk_records {
+                            match decode_index_record(payload) {
+                                Some(entry) => decoded.push(entry),
+                                None => bad += 1,
+                            }
+                        }
+                        (decoded, bad)
+                    }));
+                }
+                handles
+                    .into_iter()
+                    .filter_map(|handle| handle.join().ok())
+                    .collect()
+            });
+            let mut bad = 0usize;
+            for (decoded, part_bad) in parts {
+                bad += part_bad;
+                for (id, topic, queue, offset) in decoded {
                     index.insert(id, (topic, queue, offset));
                 }
-                None => index_records_bad += 1,
             }
-        }
+            bad
+        } else {
+            let mut bad = 0usize;
+            for payload in index_records {
+                match decode_index_record(&payload) {
+                    Some((id, topic, queue, offset)) => {
+                        index.insert(id, (topic, queue, offset));
+                    }
+                    None => bad += 1,
+                }
+            }
+            bad
+        };
         // A clean log (every record decodes and no duplicate ids) already
         // matches the rebuilt map, so rewriting it at boot is pure work.
         let index_log_clean = index_records_bad == 0 && index.len() == index_records_total;
         store.message_indexes.write().by_id = index;
-        let mut physical = HashMap::new();
         let topics: Vec<_> = store.topics.read().unwrap().values().cloned().collect();
-        for topic in topics {
-            let topic = topic.read().unwrap();
-            for queue in &topic.queues {
-                let queue = queue.read().unwrap();
-                for msg in &queue.messages {
-                    physical.insert(
-                        msg.physical_offset,
-                        (msg.topic.clone(), msg.queue_id, msg.queue_offset),
-                    );
+        let mut physical = HashMap::new();
+        if topics.len() > 1 {
+            // Every queue owns a disjoint set of physical offsets, so the map can
+            // be built per topic in parallel and merged afterwards.
+            let parts: Vec<PhysicalEntries> = std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(topics.len());
+                for topic in topics {
+                    handles.push(scope.spawn(move || {
+                        let topic = topic.read().unwrap();
+                        let mut entries = Vec::new();
+                        for queue in &topic.queues {
+                            let queue = queue.read().unwrap();
+                            for msg in &queue.messages {
+                                entries.push((
+                                    msg.physical_offset,
+                                    (msg.topic.clone(), msg.queue_id, msg.queue_offset),
+                                ));
+                            }
+                        }
+                        entries
+                    }));
+                }
+                handles
+                    .into_iter()
+                    .filter_map(|handle| handle.join().ok())
+                    .collect()
+            });
+            for part in parts {
+                physical.extend(part);
+            }
+        } else {
+            for topic in topics {
+                let topic = topic.read().unwrap();
+                for queue in &topic.queues {
+                    let queue = queue.read().unwrap();
+                    for msg in &queue.messages {
+                        physical.insert(
+                            msg.physical_offset,
+                            (msg.topic.clone(), msg.queue_id, msg.queue_offset),
+                        );
+                    }
                 }
             }
         }

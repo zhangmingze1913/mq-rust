@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 启动并行化：index 解码与物理映射（R988）：启动 −3.6%。
 - 心跳创建 %RETRY% 主题与 tag_hash 复核（R987）：361 项。
 - ConsumerManageProcessor 对齐（R986）：360 项。
 - CQ tag_hash 对齐 Java tagsCode（R985）：358 项。
