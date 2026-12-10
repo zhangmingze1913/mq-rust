@@ -908,6 +908,95 @@ public final class Matrix {
                 return "pulled=" + received;
             });
 
+            run("transaction_rollback", () -> {
+                TransactionMQProducer producer = new TransactionMQProducer("matrix-tx-rollback-group");
+                producer.setNamesrvAddr(namesrv);
+                producer.setTransactionListener(new TransactionListener() {
+                    @Override
+                    public LocalTransactionState executeLocalTransaction(Message msg, Object arg) {
+                        return LocalTransactionState.ROLLBACK_MESSAGE;
+                    }
+
+                    @Override
+                    public LocalTransactionState checkLocalTransaction(MessageExt msg) {
+                        return LocalTransactionState.ROLLBACK_MESSAGE;
+                    }
+                });
+                producer.start();
+                try {
+                    TransactionSendResult result = producer.sendMessageInTransaction(
+                            new Message("MatrixTxRollbackTopic", "rollback-body".getBytes()), null);
+                    if (result.getLocalTransactionState() != LocalTransactionState.ROLLBACK_MESSAGE) {
+                        throw new IllegalStateException("tx state=" + result.getLocalTransactionState());
+                    }
+                } finally {
+                    producer.shutdown();
+                }
+                final java.util.concurrent.atomic.AtomicInteger received = new java.util.concurrent.atomic.AtomicInteger();
+                DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("matrix-tx-rollback-consumer");
+                consumer.setNamesrvAddr(namesrv);
+                consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                consumer.subscribe("MatrixTxRollbackTopic", "*");
+                consumer.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    received.addAndGet(msgs.size());
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                consumer.start();
+                try {
+                    Thread.sleep(5000);
+                } finally {
+                    consumer.shutdown();
+                }
+                if (received.get() != 0) {
+                    throw new IllegalStateException("rolled back message delivered: " + received.get());
+                }
+                return "received=0";
+            });
+
+            run("consume_retry_redelivery", () -> {
+                final java.util.concurrent.atomic.AtomicInteger delivered = new java.util.concurrent.atomic.AtomicInteger();
+                final java.util.concurrent.atomic.AtomicInteger retried = new java.util.concurrent.atomic.AtomicInteger();
+                final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger> attempts =
+                        new java.util.concurrent.ConcurrentHashMap<>();
+                DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("matrix-retry-group");
+                consumer.setNamesrvAddr(namesrv);
+                consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                consumer.subscribe("MatrixRetryTopic", "*");
+                consumer.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    for (MessageExt msg : msgs) {
+                        delivered.incrementAndGet();
+                        java.util.concurrent.atomic.AtomicInteger count = attempts.computeIfAbsent(
+                                new String(msg.getBody()), key -> new java.util.concurrent.atomic.AtomicInteger());
+                        if (count.incrementAndGet() == 1) {
+                            retried.incrementAndGet();
+                            return ConsumeConcurrentlyStatus.RECONSUME_LATER;
+                        }
+                    }
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-retry-producer");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                consumer.start();
+                try {
+                    for (int i = 0; i < 3; i++) {
+                        producer.send(new Message("MatrixRetryTopic", ("retry-" + i).getBytes()));
+                    }
+                    long deadline = System.currentTimeMillis() + 120000;
+                    while (delivered.get() < 6 && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(200);
+                    }
+                } finally {
+                    producer.shutdown();
+                    consumer.shutdown();
+                }
+                if (delivered.get() < 6 || retried.get() < 3) {
+                    throw new IllegalStateException(
+                            "keys=" + attempts.size() + " retried=" + retried.get() + " delivered=" + delivered.get());
+                }
+                return "redelivered=" + retried.get() + " delivered=" + delivered.get();
+            });
+
             run("delete_group_207", () -> {
                 admin.deleteSubscriptionGroup(broker, "matrix-group");
                 return "deleted=matrix-group";

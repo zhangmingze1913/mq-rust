@@ -25,7 +25,7 @@ R974 adds business scenarios: `big_message` (3 x 1 MiB), `multi_consumer_group`
 (two consumers in one group) and `ordered_consume` (MessageListenerOrderly).
 R975 fixed the ordered scenario (its bodies were unparsable, so the client kept
 redelivering the first message); R976 adds batch_consume, async_send,
-send_oneway and pull_consumer. The matrix now runs 34 scenarios, all green.
+send_oneway, pull_consumer, transaction_rollback and consume_retry_redelivery. The matrix now runs 36 scenarios, all green.
 
 Add a scenario by appending a `run("name", () -> ...)` block in
 `src/main/java/dev/mqrust/Matrix.java`.

@@ -1,8 +1,8 @@
 //! TCP transport for the TC Raft group.
 //!
 //! Wire format: 4-byte big-endian length + JSON `RpcRequest`/`RpcResponse`.
-//! Snapshot transfer is not implemented yet; the state is tiny and snapshots
-//! are disabled in the current config.
+//! Snapshots are sent as one `Snapshot` RPC (vote + meta + state-machine bytes);
+//! the TC state is small enough that chunked streaming is unnecessary.
 
 use openraft::entry::RaftEntry;
 use openraft::errors::RPCError;
@@ -13,6 +13,7 @@ use openraft::raft::AppendResult;
 use openraft::raft::SnapshotResponse;
 use openraft::raft::VoteRequest;
 use openraft::raft::VoteResponse;
+use openraft::type_config::alias::SnapshotMetaOf;
 use openraft::type_config::alias::SnapshotOf;
 use openraft::type_config::alias::VoteOf;
 use openraft::OptionalSend;
@@ -29,16 +30,26 @@ use tokio::net::{TcpListener, TcpStream};
 
 pub type Raft = Arc<openraft::Raft<TypeConfig, crate::state::StatusSM>>;
 
+/// One whole-snapshot transfer (openraft v2 `full_snapshot`).
+#[derive(Serialize, Deserialize)]
+pub struct SnapshotRpc {
+    vote: VoteOf<TypeConfig>,
+    meta: SnapshotMetaOf<TypeConfig>,
+    data: Vec<u8>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub enum RpcRequest {
     Append(AppendEntriesRequest<TypeConfig>),
     Vote(VoteRequest<TypeConfig>),
+    Snapshot(SnapshotRpc),
 }
 
 #[derive(Serialize, Deserialize)]
 pub enum RpcResponse {
     Append(AppendEntriesResponse<TypeConfig>),
     Vote(VoteResponse<TypeConfig>),
+    Snapshot(Result<SnapshotResponse<TypeConfig>, String>),
 }
 
 #[derive(Clone)]
@@ -103,16 +114,35 @@ impl RaftNetworkV2<TypeConfig> for NetworkClient {
 
     async fn full_snapshot(
         &mut self,
-        _vote: VoteOf<TypeConfig>,
-        _snapshot: SnapshotOf<TypeConfig, Self::SnapshotData>,
+        vote: VoteOf<TypeConfig>,
+        snapshot: SnapshotOf<TypeConfig, Self::SnapshotData>,
         _cancel: impl std::future::Future<Output = openraft::errors::ReplicationClosed>
             + OptionalSend
             + 'static,
         _option: RPCOption,
     ) -> Result<SnapshotResponse<TypeConfig>, openraft::errors::StreamingError<TypeConfig>> {
-        Err(openraft::errors::StreamingError::Unreachable(
-            openraft::errors::Unreachable::from_string("snapshot transfer not enabled"),
-        ))
+        let data = snapshot.snapshot.into_inner();
+        let request = RpcRequest::Snapshot(SnapshotRpc {
+            vote,
+            meta: snapshot.meta,
+            data,
+        });
+        let resp = self.call(&request).await.map_err(|err| {
+            openraft::errors::StreamingError::Unreachable(
+                openraft::errors::Unreachable::from_string(format!("snapshot rpc: {err}")),
+            )
+        })?;
+        match resp {
+            RpcResponse::Snapshot(Ok(response)) => Ok(response),
+            RpcResponse::Snapshot(Err(err)) => Err(openraft::errors::StreamingError::Unreachable(
+                openraft::errors::Unreachable::from_string(format!(
+                    "install snapshot rejected: {err}"
+                )),
+            )),
+            _ => Err(openraft::errors::StreamingError::Unreachable(
+                openraft::errors::Unreachable::from_string("unexpected snapshot response"),
+            )),
+        }
     }
 }
 
@@ -177,6 +207,17 @@ async fn handle(mut stream: TcpStream, raft: Raft) -> std::io::Result<()> {
             Ok(v) => RpcResponse::Vote(v),
             Err(e) => return Err(std::io::Error::other(e.to_string())),
         },
+        RpcRequest::Snapshot(req) => {
+            let snapshot = openraft::storage::Snapshot {
+                meta: req.meta,
+                snapshot: Cursor::new(req.data),
+            };
+            RpcResponse::Snapshot(
+                raft.install_full_snapshot(req.vote, snapshot)
+                    .await
+                    .map_err(|e| e.to_string()),
+            )
+        }
     };
     let payload = serde_json::to_vec(&resp)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
