@@ -3948,6 +3948,12 @@ async fn handle_command(
                                     client_id,
                                     &peer.to_string(),
                                 );
+                                // 4.9.8 creates %RETRY%<group> on heartbeat so the
+                                // consumer can pull its retry queue immediately.
+                                let retry_topic = format!("%RETRY%{group}");
+                                if !config.store.topic_exists(&retry_topic) {
+                                    config.store.create_topic(&retry_topic);
+                                }
                                 let is_new =
                                     config.consumers.register(group, client_id, sender.clone());
                                 if is_new {

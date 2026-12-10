@@ -537,3 +537,71 @@ fn query_offset_distinguishes_empty_store_from_pending_history() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn heartbeat_creates_retry_topic_for_consumer_group() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-heartbeat-retry-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let body = serde_json::json!({
+        "clientID": "heartbeat-client",
+        "consumerDataSet": [{
+            "groupName": "retry-create-group",
+            "consumeType": "CONSUME_PASSIVELY",
+            "messageModel": "CLUSTERING",
+            "consumeFromWhere": "CONSUME_FROM_LAST_OFFSET",
+            "subscriptionDataSet": []
+        }]
+    });
+    let mut heartbeat = RemotingCommand::request(request_code::HEART_BEAT, 16);
+    heartbeat.body = bytes::Bytes::from(body.to_string());
+    let response = call(&mut stream, heartbeat);
+    assert_eq!(
+        response.code,
+        response_code::SUCCESS,
+        "{:?}",
+        response.remark
+    );
+
+    let mut pull_retry = RemotingCommand::request(request_code::PULL_MESSAGE, 17);
+    pull_retry.put_ext("consumerGroup", "retry-create-group");
+    pull_retry.put_ext("topic", "%RETRY%retry-create-group");
+    pull_retry.put_ext("queueId", "0");
+    pull_retry.put_ext("queueOffset", "0");
+    pull_retry.put_ext("maxMsgNums", "8");
+    pull_retry.put_ext("sysFlag", "0");
+    pull_retry.put_ext("commitOffset", "0");
+    pull_retry.put_ext("suspendTimeoutMillis", "0");
+    pull_retry.put_ext("subscription", "*");
+    pull_retry.put_ext("subVersion", "0");
+    pull_retry.put_ext("expressionType", "TAG");
+    let retry = call(&mut stream, pull_retry);
+    assert_ne!(
+        retry.code,
+        response_code::TOPIC_NOT_EXIST,
+        "heartbeat should have created the retry topic: {:?}",
+        retry.remark
+    );
+    assert_eq!(
+        retry.code,
+        response_code::PULL_NOT_FOUND,
+        "{:?}",
+        retry.remark
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
