@@ -1144,11 +1144,19 @@ impl BrokerStore {
         };
         mark("store-constructed");
         let mut index = std::collections::HashMap::new();
+        let index_records_total = index_records.len();
+        let mut index_records_bad = 0usize;
         for payload in index_records {
-            if let Some((id, topic, queue, offset)) = decode_index_record(&payload) {
-                index.insert(id, (topic, queue, offset));
+            match decode_index_record(&payload) {
+                Some((id, topic, queue, offset)) => {
+                    index.insert(id, (topic, queue, offset));
+                }
+                None => index_records_bad += 1,
             }
         }
+        // A clean log (every record decodes and no duplicate ids) already
+        // matches the rebuilt map, so rewriting it at boot is pure work.
+        let index_log_clean = index_records_bad == 0 && index.len() == index_records_total;
         store.message_indexes.write().by_id = index;
         let mut physical = HashMap::new();
         let topics: Vec<_> = store.topics.read().unwrap().values().cloned().collect();
@@ -1179,7 +1187,7 @@ impl BrokerStore {
                 );
             }
         }
-        store.compact_metadata()?;
+        store.compact_metadata_opts(!index_log_clean, true)?;
         for payload in retry_records {
             if let Ok((origin, count)) = serde_json::from_slice::<(String, i32)>(&payload) {
                 store.retry_counts.write().unwrap().insert(origin, count);
@@ -2161,35 +2169,48 @@ impl BrokerStore {
     }
 
     pub fn compact_metadata(&self) -> Result<()> {
-        if let Some(log) = &self.index_log {
-            let mut log = log.lock().unwrap();
-            log.truncate()?;
-            let entries: Vec<_> = self
-                .message_indexes
-                .read()
-                .by_id
-                .iter()
-                .map(|(id, (topic, queue, offset))| (id.clone(), topic.clone(), *queue, *offset))
-                .collect();
-            for entry in entries {
-                if let Ok(payload) = serde_json::to_vec(&entry) {
+        self.compact_metadata_opts(true, true)
+    }
+
+    /// Compact the metadata logs, optionally skipping the index log when the
+    /// caller already knows it matches the rebuilt index (boot fast path).
+    pub fn compact_metadata_opts(&self, compact_index: bool, compact_offsets: bool) -> Result<()> {
+        if compact_index {
+            if let Some(log) = &self.index_log {
+                let mut log = log.lock().unwrap();
+                log.truncate()?;
+                let entries: Vec<_> = self
+                    .message_indexes
+                    .read()
+                    .by_id
+                    .iter()
+                    .map(|(id, (topic, queue, offset))| {
+                        (id.clone(), topic.clone(), *queue, *offset)
+                    })
+                    .collect();
+                for entry in entries {
+                    let payload = encode_index_record(&entry.0, &entry.1, entry.2, entry.3);
                     log.append(&payload)?;
                 }
             }
         }
-        if let Some(log) = &self.offset_log {
-            let mut log = log.lock().unwrap();
-            log.truncate()?;
-            let entries: Vec<_> = self
-                .offsets
-                .read()
-                .unwrap()
-                .iter()
-                .map(|(key, offset)| (key.group.clone(), key.topic.clone(), key.queue_id, *offset))
-                .collect();
-            for entry in entries {
-                if let Ok(payload) = serde_json::to_vec(&entry) {
-                    log.append(&payload)?;
+        if compact_offsets {
+            if let Some(log) = &self.offset_log {
+                let mut log = log.lock().unwrap();
+                log.truncate()?;
+                let entries: Vec<_> = self
+                    .offsets
+                    .read()
+                    .unwrap()
+                    .iter()
+                    .map(|(key, offset)| {
+                        (key.group.clone(), key.topic.clone(), key.queue_id, *offset)
+                    })
+                    .collect();
+                for entry in entries {
+                    if let Ok(payload) = serde_json::to_vec(&entry) {
+                        log.append(&payload)?;
+                    }
                 }
             }
         }
