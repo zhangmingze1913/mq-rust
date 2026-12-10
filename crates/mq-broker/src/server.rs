@@ -1539,8 +1539,12 @@ async fn handle_command(
                     opaque,
                 )));
             };
-            let req = SendMessageRequest::from_ext(ext, cmd.code == request_code::SEND_MESSAGE_V2)?;
+            let mut req =
+                SendMessageRequest::from_ext(ext, cmd.code == request_code::SEND_MESSAGE_V2)?;
+            // Negative queue ids select the first queue, matching the range check
+            // below; without this the store would reject the raw -1 value.
             let queue_id = if req.queue_id < 0 { 0 } else { req.queue_id };
+            req.queue_id = queue_id;
             // Answer an out-of-range queue instead of failing the store write:
             // a closed connection makes 4.9.8 clients wait for their send timeout.
             if queue_id >= config.store.queue_nums() {

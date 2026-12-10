@@ -195,6 +195,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let body = Bytes::from(vec![b'x'; size]);
     let mode = arg(&args, "--mode", "send");
+    if mode == "cpu" {
+        let ms: u64 = arg(&args, "--calib-ms", "300").parse()?;
+        let started = Instant::now();
+        let mut value = 0x9e37_79b9u64;
+        let mut ops = 0u64;
+        while started.elapsed().as_millis() < ms as u128 {
+            value = value
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ops += 1;
+        }
+        println!(
+            "LOADGEN mode=cpu ms={} ops={} ops_per_ms={} checksum={}",
+            ms,
+            ops,
+            ops / ms.max(1),
+            std::hint::black_box(value)
+        );
+        return Ok(());
+    }
     if mode == "pull" {
         let group = arg(&args, "--group", "loadgen-consumer");
         let batch: i32 = arg(&args, "--pull-batch", "32").parse()?;

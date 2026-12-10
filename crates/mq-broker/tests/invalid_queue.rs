@@ -194,3 +194,58 @@ fn malformed_send_is_answered_and_connection_survives() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn pull(stream: &mut TcpStream, topic: &str, queue_id: i32) -> RemotingCommand {
+    let mut cmd = RemotingCommand::request(request_code::PULL_MESSAGE, 9);
+    cmd.put_ext("consumerGroup", "invalid-queue-consumer");
+    cmd.put_ext("topic", topic);
+    cmd.put_ext("queueId", queue_id.to_string());
+    cmd.put_ext("queueOffset", "0");
+    cmd.put_ext("maxMsgNums", "8");
+    cmd.put_ext("sysFlag", "0");
+    cmd.put_ext("commitOffset", "0");
+    cmd.put_ext("suspendTimeoutMillis", "0");
+    cmd.put_ext("subscription", "*");
+    cmd.put_ext("subVersion", "0");
+    cmd.put_ext("expressionType", "TAG");
+    call(stream, cmd)
+}
+
+#[test]
+fn negative_queue_id_is_accepted_and_written_to_queue_zero() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-negative-queue-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    // The entry check clamps -1 to queue 0; the request handed to the store must
+    // carry that value too, otherwise the store rejects the raw negative id.
+    let sent = send(&mut stream, "negative-queue-topic", -1);
+    assert_eq!(
+        sent.code,
+        response_code::SUCCESS,
+        "negative queue id should map to 0, got {} ({:?})",
+        sent.code,
+        sent.remark
+    );
+    let pulled = pull(&mut stream, "negative-queue-topic", 0);
+    assert_eq!(pulled.code, response_code::SUCCESS, "{:?}", pulled.remark);
+    assert!(
+        !pulled.body.is_empty(),
+        "message was not written to queue 0"
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
