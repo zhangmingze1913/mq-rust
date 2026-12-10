@@ -1238,3 +1238,63 @@ fn index_log_records_roundtrip_binary_and_legacy_json() {
     );
     assert_eq!(decode_index_record(&[]), None);
 }
+
+#[test]
+fn large_store_reopens_across_eight_shards_and_repairs_cq_tail() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-large-reopen-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let open = || {
+        BrokerStore::open_sharded_with_group_segment_opts(
+            &dir,
+            4,
+            8,
+            false,
+            64 * 1024 * 1024,
+            true,
+            true,
+            true,
+        )
+        .unwrap()
+    };
+    let total = 5000usize;
+    let per_queue = total / 4;
+    {
+        let store = open();
+        for i in 0..total {
+            let mut msg = sample("large-reopen", (i % 4) as i32);
+            msg.msg_id = format!("LR{i}");
+            store.append(msg).unwrap();
+        }
+    }
+    // Simulate an unclean shutdown that lost the last CQ entries of queue 0;
+    // the reopen path must append the missing tail instead of rewriting.
+    {
+        let store = open();
+        let path = store.cq_path("large-reopen", 0).unwrap();
+        let len = std::fs::metadata(&path).unwrap().len();
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(len - 5 * 20).unwrap();
+    }
+    let store = open();
+    for queue_id in 0..4 {
+        let (messages, _, len) = store
+            .read("large-reopen", queue_id, 0, per_queue + 16)
+            .unwrap();
+        assert_eq!(len, per_queue as i64, "queue {queue_id} length");
+        assert_eq!(messages.len(), per_queue, "queue {queue_id} messages");
+        for (index, msg) in messages.iter().enumerate() {
+            assert_eq!(msg.queue_offset, index as i64);
+        }
+    }
+    let found = store.query_by_key("large-reopen", "LR4999", 8).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].msg_id, "LR4999");
+    let _ = std::fs::remove_dir_all(&dir);
+}
