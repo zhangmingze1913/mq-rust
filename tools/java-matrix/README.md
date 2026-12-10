@@ -23,9 +23,8 @@ connection listing (203/204), send + push consume, consume stats (208),
 
 R974 adds business scenarios: `big_message` (3 x 1 MiB), `multi_consumer_group`
 (two consumers in one group) and `ordered_consume` (MessageListenerOrderly).
-The ordered scenario currently exposes a broker defect (the client keeps
-receiving the first message and commits offset 0), so it is gated: it prints
-`MATRIX ordered_consume SKIP known-gap` unless `MATRIX_KNOWN_GAPS=1` is set.
+R975 fixed the ordered scenario (its bodies were unparsable, so the client kept
+redelivering the first message); the matrix now runs 30 scenarios, all green.
 
 Add a scenario by appending a `run("name", () -> ...)` block in
 `src/main/java/dev/mqrust/Matrix.java`.

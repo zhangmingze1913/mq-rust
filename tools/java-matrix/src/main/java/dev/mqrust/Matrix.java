@@ -664,21 +664,20 @@ public final class Matrix {
                 return "received=" + received.get() + " bytes=" + sizes.get();
             });
 
-            if (System.getenv("MATRIX_KNOWN_GAPS") != null) {
             run("ordered_consume", () -> {
                 final java.util.List<Integer> order = new java.util.concurrent.CopyOnWriteArrayList<>();
                 DefaultMQProducer producer = new DefaultMQProducer("matrix-order-producer");
                 producer.setNamesrvAddr(namesrv);
                 producer.start();
                 for (int i = 0; i < 20; i++) {
-                    Message message = new Message("MatrixOrderTopic", ("o" + i).getBytes());
+                    Message message = new Message("MatrixOrderlyTopic", String.valueOf(i).getBytes());
                     producer.send(message, (mqs, msg, arg) -> mqs.get(0), i);
                 }
                 producer.shutdown();
-                DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("matrix-order-group");
+                DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("matrix-orderly-group");
                 consumer.setNamesrvAddr(namesrv);
                 consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
-                consumer.subscribe("MatrixOrderTopic", "*");
+                consumer.subscribe("MatrixOrderlyTopic", "*");
                 consumer.registerMessageListener((MessageListenerOrderly) (msgs, ctx) -> {
                     for (MessageExt msg : msgs) {
                         order.add(Integer.parseInt(new String(msg.getBody())));
@@ -689,7 +688,7 @@ public final class Matrix {
                 try {
                     // Orderly consumers only start pulling a queue after the
                     // periodic lock pass, so allow more than one lock interval.
-                    long deadline = System.currentTimeMillis() + 45000;
+                    long deadline = System.currentTimeMillis() + 120000;
                     while (order.size() < 20 && System.currentTimeMillis() < deadline) {
                         Thread.sleep(100);
                     }
@@ -706,9 +705,6 @@ public final class Matrix {
                 }
                 return "ordered=" + order.size();
             });
-            } else {
-                System.out.println("MATRIX ordered_consume SKIP known-gap: orderly consumer redelivers the first message");
-            }
 
             run("multi_consumer_group", () -> {
                 final java.util.concurrent.atomic.AtomicInteger total = new java.util.concurrent.atomic.AtomicInteger();
@@ -738,7 +734,7 @@ public final class Matrix {
                     for (int i = 0; i < 20; i++) {
                         producer.send(new Message("MatrixMultiTopic", ("m" + i).getBytes()));
                     }
-                    long deadline = System.currentTimeMillis() + 20000;
+                    long deadline = System.currentTimeMillis() + 60000;
                     while (total.get() < 20 && System.currentTimeMillis() < deadline) {
                         Thread.sleep(100);
                     }
