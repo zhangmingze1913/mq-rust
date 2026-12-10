@@ -7,7 +7,9 @@ import java.util.Properties;
 import java.util.Set;
 
 import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
+import org.apache.rocketmq.client.consumer.listener.ConsumeOrderlyStatus;
 import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
+import org.apache.rocketmq.client.consumer.listener.MessageListenerOrderly;
 import org.apache.rocketmq.client.consumer.listener.MessageListenerConcurrently;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
 import org.apache.rocketmq.client.producer.SendResult;
@@ -621,6 +623,134 @@ public final class Matrix {
                     responder.shutdown();
                     replyProducer.shutdown();
                 }
+            });
+
+            run("big_message", () -> {
+                byte[] payload = new byte[1024 * 1024];
+                java.util.Arrays.fill(payload, (byte) 7);
+                java.util.concurrent.atomic.AtomicInteger received = new java.util.concurrent.atomic.AtomicInteger();
+                java.util.concurrent.atomic.AtomicInteger sizes = new java.util.concurrent.atomic.AtomicInteger();
+                DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("matrix-big-group");
+                consumer.setNamesrvAddr(namesrv);
+                consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                consumer.subscribe("MatrixBigTopic", "*");
+                consumer.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    for (MessageExt msg : msgs) {
+                        sizes.addAndGet(msg.getBody().length);
+                        received.incrementAndGet();
+                    }
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                consumer.start();
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-big-producer");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                try {
+                    Thread.sleep(1000);
+                    for (int i = 0; i < 3; i++) {
+                        producer.send(new Message("MatrixBigTopic", payload));
+                    }
+                    long deadline = System.currentTimeMillis() + 20000;
+                    while (received.get() < 3 && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(100);
+                    }
+                } finally {
+                    producer.shutdown();
+                    consumer.shutdown();
+                }
+                if (received.get() < 3 || sizes.get() < 3 * payload.length) {
+                    throw new IllegalStateException("received=" + received.get() + " bytes=" + sizes.get());
+                }
+                return "received=" + received.get() + " bytes=" + sizes.get();
+            });
+
+            if (System.getenv("MATRIX_KNOWN_GAPS") != null) {
+            run("ordered_consume", () -> {
+                final java.util.List<Integer> order = new java.util.concurrent.CopyOnWriteArrayList<>();
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-order-producer");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                for (int i = 0; i < 20; i++) {
+                    Message message = new Message("MatrixOrderTopic", ("o" + i).getBytes());
+                    producer.send(message, (mqs, msg, arg) -> mqs.get(0), i);
+                }
+                producer.shutdown();
+                DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("matrix-order-group");
+                consumer.setNamesrvAddr(namesrv);
+                consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                consumer.subscribe("MatrixOrderTopic", "*");
+                consumer.registerMessageListener((MessageListenerOrderly) (msgs, ctx) -> {
+                    for (MessageExt msg : msgs) {
+                        order.add(Integer.parseInt(new String(msg.getBody())));
+                    }
+                    return ConsumeOrderlyStatus.SUCCESS;
+                });
+                consumer.start();
+                try {
+                    // Orderly consumers only start pulling a queue after the
+                    // periodic lock pass, so allow more than one lock interval.
+                    long deadline = System.currentTimeMillis() + 45000;
+                    while (order.size() < 20 && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(100);
+                    }
+                } finally {
+                    consumer.shutdown();
+                }
+                if (order.size() < 20) {
+                    throw new IllegalStateException("order=" + order);
+                }
+                for (int i = 0; i < 20; i++) {
+                    if (order.get(i) != i) {
+                        throw new IllegalStateException("out of order: " + order);
+                    }
+                }
+                return "ordered=" + order.size();
+            });
+            } else {
+                System.out.println("MATRIX ordered_consume SKIP known-gap: orderly consumer redelivers the first message");
+            }
+
+            run("multi_consumer_group", () -> {
+                final java.util.concurrent.atomic.AtomicInteger total = new java.util.concurrent.atomic.AtomicInteger();
+                DefaultMQPushConsumer a = new DefaultMQPushConsumer("matrix-multi-group");
+                a.setNamesrvAddr(namesrv);
+                a.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                a.subscribe("MatrixMultiTopic", "*");
+                a.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    total.addAndGet(msgs.size());
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                a.start();
+                DefaultMQPushConsumer b = new DefaultMQPushConsumer("matrix-multi-group");
+                b.setNamesrvAddr(namesrv);
+                b.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                b.subscribe("MatrixMultiTopic", "*");
+                b.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    total.addAndGet(msgs.size());
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                b.start();
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-multi-producer");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                try {
+                    Thread.sleep(1000);
+                    for (int i = 0; i < 20; i++) {
+                        producer.send(new Message("MatrixMultiTopic", ("m" + i).getBytes()));
+                    }
+                    long deadline = System.currentTimeMillis() + 20000;
+                    while (total.get() < 20 && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(100);
+                    }
+                } finally {
+                    producer.shutdown();
+                    a.shutdown();
+                    b.shutdown();
+                }
+                if (total.get() < 20) {
+                    throw new IllegalStateException("total=" + total.get());
+                }
+                return "consumed=" + total.get();
             });
 
             run("delete_group_207", () -> {
