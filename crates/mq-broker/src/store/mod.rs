@@ -960,35 +960,62 @@ impl BrokerStore {
             std::thread::spawn(move || run_commit_writer(log, rx));
             writer = Some(CommitWriter { tx });
         } else {
-            for i in 0..shards {
-                let mut log = if lazy_requested() {
-                    CommitLog::open_dir_unrecovered_with_format(
-                        Self::commitlog_dir(root, i, shards, commitlog_format),
-                        segment_bytes,
-                        commitlog_format,
-                    )?
-                } else {
-                    CommitLog::open_dir_with_format(
-                        Self::commitlog_dir(root, i, shards, commitlog_format),
-                        segment_bytes,
-                        commitlog_format,
-                    )?
-                };
-                if !lazy_requested() {
-                    {
-                        let records = &mut records;
-                        log.scan_each(|payload| match StoredMessage::decode(payload)
-                    .map(|(msg, _)| msg)
-                    .or_else(|_| serde_json::from_slice::<StoredMessage>(payload))
-                {
-                    Ok(msg) => records.push(msg),
-                    Err(err) => {
-                        tracing::warn!(error = %err, "skip corrupt broker store record");
-                    }
-                })?;
+            let lazy = lazy_requested();
+            // Each commitlog shard is independent (a queue always maps to one
+            // shard), so recovering them sequentially wastes boot time. Open
+            // and scan all shards in parallel and merge in shard order, which
+            // preserves per-queue ordering.
+            let mut opened: Vec<Option<(CommitLog, Vec<StoredMessage>)>> =
+                (0..shards).map(|_| None).collect();
+            std::thread::scope(|scope| -> Result<()> {
+                let mut handles = Vec::with_capacity(shards);
+                for i in 0..shards {
+                    handles.push(scope.spawn(move || -> Result<(usize, CommitLog, Vec<StoredMessage>)> {
+                        let mut log = if lazy {
+                            CommitLog::open_dir_unrecovered_with_format(
+                                Self::commitlog_dir(root, i, shards, commitlog_format),
+                                segment_bytes,
+                                commitlog_format,
+                            )?
+                        } else {
+                            CommitLog::open_dir_with_format(
+                                Self::commitlog_dir(root, i, shards, commitlog_format),
+                                segment_bytes,
+                                commitlog_format,
+                            )?
+                        };
+                        let mut records = Vec::new();
+                        if !lazy {
+                            log.scan_each(|payload| match StoredMessage::decode(payload)
+                                .map(|(msg, _)| msg)
+                                .or_else(|_| serde_json::from_slice::<StoredMessage>(payload))
+                            {
+                                Ok(msg) => records.push(msg),
+                                Err(err) => {
+                                    tracing::warn!(error = %err, "skip corrupt broker store record");
+                                }
+                            })?;
+                        }
+                        Ok((i, log, records))
+                    }));
+                }
+                for handle in handles {
+                    match handle.join() {
+                        Ok(Ok((i, log, mut recovered))) => {
+                            opened[i] = Some((log, std::mem::take(&mut recovered)));
+                        }
+                        Ok(Err(err)) => return Err(err),
+                        Err(_) => {
+                            return Err(MqError::Store("commitlog recovery thread panicked".into()))
+                        }
                     }
                 }
+                Ok(())
+            })?;
+            for entry in opened.into_iter().flatten() {
+                let (log, mut recovered) = entry;
                 logs.push(Mutex::new(log));
+                records.append(&mut recovered);
             }
         }
         mark("commitlogs-opened");
