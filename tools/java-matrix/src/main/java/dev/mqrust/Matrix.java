@@ -997,6 +997,84 @@ public final class Matrix {
                 return "redelivered=" + retried.get() + " delivered=" + delivered.get();
             });
 
+            run("consume_throttle", () -> {
+                final java.util.concurrent.atomic.AtomicInteger received = new java.util.concurrent.atomic.AtomicInteger();
+                DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("matrix-throttle-group");
+                consumer.setNamesrvAddr(namesrv);
+                consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                consumer.setPullThresholdForQueue(1);
+                consumer.setPullBatchSize(2);
+                consumer.setConsumeMessageBatchMaxSize(2);
+                consumer.subscribe("MatrixThrottleTopic", "*");
+                consumer.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    received.addAndGet(msgs.size());
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-throttle-producer");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                consumer.start();
+                try {
+                    for (int i = 0; i < 30; i++) {
+                        producer.send(new Message("MatrixThrottleTopic", ("t" + i).getBytes()));
+                    }
+                    long deadline = System.currentTimeMillis() + 90000;
+                    while (received.get() < 30 && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(100);
+                    }
+                } finally {
+                    producer.shutdown();
+                    consumer.shutdown();
+                }
+                if (received.get() < 30) {
+                    throw new IllegalStateException("received=" + received.get());
+                }
+                return "received=" + received.get();
+            });
+
+            run("consumer_rebalance_after_quit", () -> {
+                final java.util.concurrent.atomic.AtomicInteger total = new java.util.concurrent.atomic.AtomicInteger();
+                DefaultMQPushConsumer a = new DefaultMQPushConsumer("matrix-rebalance-group");
+                a.setNamesrvAddr(namesrv);
+                a.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                a.subscribe("MatrixRebalanceTopic", "*");
+                a.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    total.addAndGet(msgs.size());
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                a.start();
+                DefaultMQPushConsumer b = new DefaultMQPushConsumer("matrix-rebalance-group");
+                b.setNamesrvAddr(namesrv);
+                b.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                b.subscribe("MatrixRebalanceTopic", "*");
+                b.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    total.addAndGet(msgs.size());
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                b.start();
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-rebalance-producer");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                try {
+                    for (int i = 0; i < 20; i++) {
+                        producer.send(new Message("MatrixRebalanceTopic", ("r" + i).getBytes()));
+                    }
+                    Thread.sleep(2000);
+                    a.shutdown();
+                    long deadline = System.currentTimeMillis() + 90000;
+                    while (total.get() < 20 && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(100);
+                    }
+                } finally {
+                    producer.shutdown();
+                    b.shutdown();
+                }
+                if (total.get() < 20) {
+                    throw new IllegalStateException("total=" + total.get());
+                }
+                return "consumed=" + total.get();
+            });
+
             run("delete_group_207", () -> {
                 admin.deleteSubscriptionGroup(broker, "matrix-group");
                 return "deleted=matrix-group";
