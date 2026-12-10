@@ -2145,13 +2145,25 @@ async fn handle_command(
                     resp.put_ext("offset", offset.to_string());
                     Ok(Some(resp))
                 }
-                // RocketMQ answers QUERY_NOT_FOUND when the group has no stored
-                // offset; the client then decides between LAST/FIRST. Returning
-                // SUCCESS+0 made every new consumer replay from the beginning.
-                None => Ok(Some(RemotingCommand::response(
-                    response_code::QUERY_NOT_FOUND,
-                    opaque,
-                ))),
+                // 4.9.8: with no stored offset, answer 0 when the queue has no
+                // data reachable from offset 0 (empty topic / expired data);
+                // otherwise QUERY_NOT_FOUND so the client applies its
+                // CONSUME_FROM_LAST/FIRST policy. Returning SUCCESS+0 for a queue
+                // that still holds offset 0 made new groups replay history.
+                None => {
+                    let min_offset = config.store.min_offset(topic, req.queue_id);
+                    let max_offset = config.store.max_offset(topic, req.queue_id);
+                    if min_offset <= 0 && max_offset == 0 {
+                        let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+                        resp.put_ext("offset", "0");
+                        Ok(Some(resp))
+                    } else {
+                        Ok(Some(RemotingCommand::response(
+                            response_code::QUERY_NOT_FOUND,
+                            opaque,
+                        )))
+                    }
+                }
             }
         }
         request_code::UPDATE_CONSUMER_OFFSET => {
@@ -3328,6 +3340,12 @@ async fn handle_command(
         request_code::GET_CONSUMER_LIST_BY_GROUP => {
             let group = get(ext, "consumerGroup")?;
             let ids = config.store.consumer_ids(group);
+            if ids.is_empty() {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark(format!("no consumer for this group, {group}")),
+                ));
+            }
             let body = serde_json::json!({ "consumerIdList": ids }).to_string();
             Ok(Some(
                 RemotingCommand::response(response_code::SUCCESS, opaque)

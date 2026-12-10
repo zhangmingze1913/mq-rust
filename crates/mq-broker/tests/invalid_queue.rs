@@ -456,3 +456,84 @@ fn offset_moved_records_system_event_message() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn consumer_list_without_consumers_is_an_error() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-consumer-list-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let mut cmd = RemotingCommand::request(request_code::GET_CONSUMER_LIST_BY_GROUP, 14);
+    cmd.put_ext("consumerGroup", "group-with-no-consumers");
+    let response = call(&mut stream, cmd);
+    assert_eq!(
+        response.code,
+        response_code::SYSTEM_ERROR,
+        "expected SYSTEM_ERROR, got {} ({:?})",
+        response.code,
+        response.remark
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn query_offset(stream: &mut TcpStream, group: &str, topic: &str) -> RemotingCommand {
+    let mut cmd = RemotingCommand::request(request_code::QUERY_CONSUMER_OFFSET, 15);
+    cmd.put_ext("consumerGroup", group);
+    cmd.put_ext("topic", topic);
+    cmd.put_ext("queueId", "0");
+    call(stream, cmd)
+}
+
+#[test]
+fn query_offset_distinguishes_empty_store_from_pending_history() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-query-offset-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    // Empty queue: 4.9.8 answers SUCCESS with offset 0 for a first-boot group.
+    let first = query_offset(&mut stream, "first-boot-group", "offset-state-topic");
+    assert_eq!(first.code, response_code::SUCCESS, "{:?}", first.remark);
+    assert_eq!(first.ext("offset"), Some("0"));
+
+    // Once the queue holds a message at offset 0, the broker must answer
+    // QUERY_NOT_FOUND so the client applies its consume-from policy.
+    let sent = send(&mut stream, "offset-state-topic", 0);
+    assert_eq!(sent.code, response_code::SUCCESS, "{:?}", sent.remark);
+    let second = query_offset(&mut stream, "first-boot-group", "offset-state-topic");
+    assert_eq!(
+        second.code,
+        response_code::QUERY_NOT_FOUND,
+        "expected QUERY_NOT_FOUND, got {} ({:?})",
+        second.code,
+        second.remark
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

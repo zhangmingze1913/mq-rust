@@ -50,6 +50,8 @@ NotifyClientTermination、ChangeInvisibleDuration、RecallMessage、SyncLiteSubs
 | queueId 越界 | `SYSTEM_ERROR` | `MESSAGE_ILLEGAL` | R632 决定：4.9.8 客户端据 MESSAGE_ILLEGAL 快速失败且连接保持可用 |
 | CQ 的 tag_hash | 写入 `tags.hashCode()` | R985 起一致（正常追加与修复均写入，空 tags=0） | 已对齐；标签过滤仍按 properties |
 | 长轮询 | 真实挂起队列 | 上限 500ms 轮询（R2 文档已注明） | 避免任务被慢客户端长期占用 |
+| offset 查询首启 | 空队列 `SUCCESS`+0，否则 `QUERY_NOT_FOUND` | R986 起一致 | 已对齐 |
+| 消费者列表为空 | `SYSTEM_ERROR` | R986 起一致（此前空列表 SUCCESS） | 已对齐 |
 | pull 未创建主题 | `TOPIC_NOT_EXIST` | R983 起一致（此前返回 PULL_NOT_FOUND） | 已对齐 |
 | PULL_OFFSET_MOVED 审计 | 写 `RMQ_SYS_OFFSET_MOVED_EVENT` | R984 起一致（主节点写入 JSON 事件） | 已对齐 |
 | 消息体大小上限 | 批量 4 MiB（`checkMessages`） | 批量已强制 4 MiB（R983）；单发与上游一致由客户端限制 | 已对齐 |
