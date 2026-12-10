@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- CQ tag_hash 对齐 Java tagsCode（R985）：358 项。
 - OFFSET_MOVED 审计事件（R984）：357 项。
 - pull 主题校验与批量体积上限（R983）：356 项。
 - RocketMQ 源码对比补齐消息校验（R982）：354 项；矩阵 36/36。

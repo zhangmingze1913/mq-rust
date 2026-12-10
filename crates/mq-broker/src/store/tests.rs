@@ -1298,3 +1298,11 @@ fn large_store_reopens_across_eight_shards_and_repairs_cq_tail() {
     assert_eq!(found[0].msg_id, "LR4999");
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[test]
+fn tags_code_matches_java_string_hash() {
+    use super::tags_code;
+    assert_eq!(tags_code(""), 0);
+    assert_eq!(tags_code("TAGS\u{1}tagA\u{2}"), 3_552_231);
+    assert_eq!(tags_code("TAGS\u{1}tagB\u{2}"), 3_552_232);
+    assert_eq!(tags_code("KEYS\u{1}k\u{2}"), 0);
+}

@@ -48,7 +48,7 @@ NotifyClientTermination、ChangeInvisibleDuration、RecallMessage、SyncLiteSubs
 |---|---|---|---|
 | 负 queueId | 随机写队列 | 固定映射 queue 0 | 保证测试/重放确定性；正 queueId 才是客户端常规路径 |
 | queueId 越界 | `SYSTEM_ERROR` | `MESSAGE_ILLEGAL` | R632 决定：4.9.8 客户端据 MESSAGE_ILLEGAL 快速失败且连接保持可用 |
-| CQ 的 tag_hash | 写入 tagsCode | 固定 0 | 标签过滤在 pull 时基于 properties 完成，未使用 CQ tag_hash |
+| CQ 的 tag_hash | 写入 `tags.hashCode()` | R985 起一致（正常追加与修复均写入，空 tags=0） | 已对齐；标签过滤仍按 properties |
 | 长轮询 | 真实挂起队列 | 上限 500ms 轮询（R2 文档已注明） | 避免任务被慢客户端长期占用 |
 | pull 未创建主题 | `TOPIC_NOT_EXIST` | R983 起一致（此前返回 PULL_NOT_FOUND） | 已对齐 |
 | PULL_OFFSET_MOVED 审计 | 写 `RMQ_SYS_OFFSET_MOVED_EVENT` | R984 起一致（主节点写入 JSON 事件） | 已对齐 |

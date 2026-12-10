@@ -451,7 +451,7 @@ impl BrokerStore {
             let entry = CqEntry {
                 commitlog_offset: msg.physical_offset,
                 msg_size: len as i32,
-                tag_hash: 0,
+                tag_hash: tags_code(&msg.properties),
             };
             groups
                 .entry((msg.topic.clone(), msg.queue_id))
@@ -546,7 +546,7 @@ impl BrokerStore {
                 } else {
                     encoded_len as i32
                 },
-                tag_hash: 0,
+                tag_hash: tags_code(&msg.properties),
             };
             if let Err(err) = cq.append(entry) {
                 tracing::warn!(error = %err, "append consume queue failed");

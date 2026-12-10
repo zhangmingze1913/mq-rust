@@ -268,6 +268,17 @@ struct DelayEvent {
 /// Compact binary record for the index log: `0x02`, u16 id length, id, u16
 /// topic length, topic, i32 queue, i64 offset. Older stores contain JSON
 /// records starting with `{`, which the reader still accepts.
+/// Java `String.hashCode()` of a message's TAGS property, as stored in each
+/// consume-queue entry by 4.9.8 (`MessageExtBrokerInner.tagsString2tagsCode`).
+pub(crate) fn tags_code(properties: &str) -> i64 {
+    let tags = mq_protocol::message::property_value_ref(properties, "TAGS").unwrap_or("");
+    let mut hash: i32 = 0;
+    for unit in tags.encode_utf16() {
+        hash = hash.wrapping_mul(31).wrapping_add(unit as i32);
+    }
+    hash as i64
+}
+
 fn encode_index_record(msg_id: &str, topic: &str, queue_id: i32, queue_offset: i64) -> Vec<u8> {
     let mut out = Vec::with_capacity(1 + 2 + msg_id.len() + 2 + topic.len() + 12);
     out.push(0x02);
@@ -2139,7 +2150,7 @@ impl BrokerStore {
                         let entry = CqEntry {
                             commitlog_offset: msg.physical_offset,
                             msg_size: msg.encode().len() as i32,
-                            tag_hash: 0,
+                            tag_hash: tags_code(&msg.properties),
                         };
                         cq.append(entry)?;
                     }
@@ -2159,7 +2170,7 @@ impl BrokerStore {
                     let entry = CqEntry {
                         commitlog_offset: msg.physical_offset,
                         msg_size: msg.encode().len() as i32,
-                        tag_hash: 0,
+                        tag_hash: tags_code(&msg.properties),
                     };
                     cq.append(entry)?;
                 }
