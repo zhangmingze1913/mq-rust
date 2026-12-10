@@ -139,6 +139,13 @@ fn pull(stream: &mut TcpStream) -> RemotingCommand {
     call(stream, cmd)
 }
 
+fn create_topic(stream: &mut TcpStream, topic: &str) -> RemotingCommand {
+    let mut cmd = RemotingCommand::request(17, 4);
+    cmd.put_ext("topic", topic);
+    cmd.put_ext("perm", "6");
+    call(stream, cmd)
+}
+
 fn scenario(
     config: &str,
     extra_args: &[&str],
@@ -170,6 +177,10 @@ fn scenario(
 
     let sent = send(&mut stream);
     assert_eq!(sent.code, expect_send, "send: {:?}", sent.remark);
+    // Pull on a missing topic now answers TOPIC_NOT_EXIST (matching 4.9.8), so
+    // create it before exercising the slave read semantics.
+    let created = create_topic(&mut stream, "cfg-topic");
+    assert_eq!(created.code, 0, "create topic: {:?}", created.remark);
     let pulled = pull(&mut stream);
     assert_eq!(pulled.code, expect_pull, "pull: {:?}", pulled.remark);
 

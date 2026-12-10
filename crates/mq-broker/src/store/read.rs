@@ -441,6 +441,10 @@ impl BrokerStore {
         Ok((queue.messages[start_rel..end].to_vec(), start, len))
     }
 
+    pub fn topic_exists(&self, topic: &str) -> bool {
+        self.topics.read().unwrap().contains_key(topic)
+    }
+
     pub fn max_offset(&self, topic: &str, queue_id: i32) -> i64 {
         let topic_lock = self.topics.read().unwrap().get(topic).cloned();
         topic_lock

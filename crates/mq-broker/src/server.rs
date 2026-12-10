@@ -1688,6 +1688,14 @@ async fn handle_command(
                 )));
             };
             let req = SendMessageRequest::from_ext(ext, true)?;
+            // 4.9.8 checkMessages rejects a batch whose body exceeds maxMessageSize
+            // (4 MiB); single sends rely on the client's own limit, as upstream does.
+            if cmd.body.len() > 4 * 1024 * 1024 {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::MESSAGE_ILLEGAL, opaque)
+                        .with_remark(format!("batch body length too long {}", cmd.body.len())),
+                ));
+            }
             if req.topic.len() > 127 {
                 return Ok(Some(
                     RemotingCommand::response(response_code::MESSAGE_ILLEGAL, opaque)
@@ -1894,6 +1902,15 @@ async fn handle_command(
         }
         request_code::PULL_MESSAGE => {
             let req = PullMessageRequest::from_ext(ext)?;
+            // 4.9.8 answers TopIC_NOT_EXIST when the topic has no config; it does
+            // not auto-create a topic from a pull.
+            if !config.store.topic_exists(&req.topic) {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::TOPIC_NOT_EXIST, opaque).with_remark(
+                        format!("topic[{}] not exist, apply first please!", req.topic),
+                    ),
+                ));
+            }
             // 4.9.8 piggybacks an async offset commit on pull requests: commit
             // the header value for clustered consumers (broadcast consumers keep
             // offsets locally).

@@ -137,6 +137,13 @@ fn pull(stream: &mut TcpStream) -> RemotingCommand {
     call(stream, cmd)
 }
 
+fn create_topic(stream: &mut TcpStream, topic: &str) -> RemotingCommand {
+    let mut cmd = RemotingCommand::request(17, 4);
+    cmd.put_ext("topic", topic);
+    cmd.put_ext("perm", "6");
+    call(stream, cmd)
+}
+
 fn scenario(extra_args: &[&str], expect_send: i32, expect_pull: i32, expect_suggest: &str) {
     let _serial = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
     let dir = std::env::temp_dir().join(format!(
@@ -161,6 +168,10 @@ fn scenario(extra_args: &[&str], expect_send: i32, expect_pull: i32, expect_sugg
         "send code with args {extra_args:?}: {:?}",
         sent.remark
     );
+    // 4.9.8 answers TOPIC_NOT_EXIST for a missing topic even on a slave, so the
+    // slave read/role behaviour is exercised after creating the topic.
+    let created = create_topic(&mut stream, "slave-topic");
+    assert_eq!(created.code, 0, "create topic: {:?}", created.remark);
     let pulled = pull(&mut stream);
     assert_eq!(
         pulled.code, expect_pull,

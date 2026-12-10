@@ -50,10 +50,11 @@ NotifyClientTermination、ChangeInvisibleDuration、RecallMessage、SyncLiteSubs
 | queueId 越界 | `SYSTEM_ERROR` | `MESSAGE_ILLEGAL` | R632 决定：4.9.8 客户端据 MESSAGE_ILLEGAL 快速失败且连接保持可用 |
 | CQ 的 tag_hash | 写入 tagsCode | 固定 0 | 标签过滤在 pull 时基于 properties 完成，未使用 CQ tag_hash |
 | 长轮询 | 真实挂起队列 | 上限 500ms 轮询（R2 文档已注明） | 避免任务被慢客户端长期占用 |
-| 消息体大小上限 | 4 MiB（store 配置） | 未强制 | 记录为待补项 |
+| pull 未创建主题 | `TOPIC_NOT_EXIST` | R983 起一致（此前返回 PULL_NOT_FOUND） | 已对齐 |
+| 消息体大小上限 | 批量 4 MiB（`checkMessages`） | 批量已强制 4 MiB（R983）；单发与上游一致由客户端限制 | 已对齐 |
 
-## 4. 下一轮（R983）
+## 4. 下一轮（R984）
 
-1. 补消息体大小上限（默认 4 MiB，可配置），与 4.9.8 `maxMessageSize` 对齐并加测试；
+1. 对齐 PULL_OFFSET_MOVED 的 RMQ_SYS_OFFSET_MOVED_EVENT 事件消息；
 2. 评估 CQ tag_hash 是否需要与 tagsCode 一致（若 console/查询依赖）；
 3. 继续用矩阵/压测验证对比结论。

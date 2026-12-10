@@ -314,3 +314,76 @@ fn oversized_topic_and_properties_follow_rocketmq_limits() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn pull_unknown_topic_returns_topic_not_exist() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-pull-topic-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let response = pull(&mut stream, "topic-that-was-never-created", 0);
+    assert_eq!(
+        response.code,
+        response_code::TOPIC_NOT_EXIST,
+        "expected TOPIC_NOT_EXIST, got {} ({:?})",
+        response.code,
+        response.remark
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn oversized_batch_body_is_rejected() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-batch-limit-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let mut cmd = RemotingCommand::request(request_code::SEND_BATCH_MESSAGE, 11);
+    cmd.put_ext("a", "invalid-queue-producer");
+    cmd.put_ext("b", "batch-limit-topic");
+    cmd.put_ext("c", "TBW102");
+    cmd.put_ext("d", "4");
+    cmd.put_ext("e", "0");
+    cmd.put_ext("f", "0");
+    cmd.put_ext("g", mq_common::now_ms().to_string());
+    cmd.put_ext("h", "0");
+    cmd.put_ext("i", "");
+    cmd.body = bytes::Bytes::from(vec![0u8; 5 * 1024 * 1024]);
+    let rejected = call(&mut stream, cmd);
+    assert_eq!(
+        rejected.code,
+        response_code::MESSAGE_ILLEGAL,
+        "oversized batch accepted: {} ({:?})",
+        rejected.code,
+        rejected.remark
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
