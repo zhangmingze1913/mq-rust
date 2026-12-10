@@ -6,12 +6,15 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 
+import org.apache.rocketmq.client.consumer.DefaultMQPullConsumer;
+import org.apache.rocketmq.client.consumer.PullResult;
 import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
 import org.apache.rocketmq.client.consumer.listener.ConsumeOrderlyStatus;
 import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
 import org.apache.rocketmq.client.consumer.listener.MessageListenerOrderly;
 import org.apache.rocketmq.client.consumer.listener.MessageListenerConcurrently;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
+import org.apache.rocketmq.client.producer.SendCallback;
 import org.apache.rocketmq.client.producer.SendResult;
 import org.apache.rocketmq.client.producer.LocalTransactionState;
 import org.apache.rocketmq.client.producer.MessageQueueSelector;
@@ -747,6 +750,162 @@ public final class Matrix {
                     throw new IllegalStateException("total=" + total.get());
                 }
                 return "consumed=" + total.get();
+            });
+
+            run("batch_consume", () -> {
+                final java.util.concurrent.atomic.AtomicInteger batches = new java.util.concurrent.atomic.AtomicInteger();
+                final java.util.concurrent.atomic.AtomicInteger total = new java.util.concurrent.atomic.AtomicInteger();
+                DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("matrix-batch-group");
+                consumer.setNamesrvAddr(namesrv);
+                consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                consumer.setConsumeMessageBatchMaxSize(10);
+                consumer.subscribe("MatrixBatchTopic", "*");
+                consumer.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    batches.incrementAndGet();
+                    total.addAndGet(msgs.size());
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-batch-producer");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                consumer.start();
+                try {
+                    for (int i = 0; i < 20; i++) {
+                        producer.send(new Message("MatrixBatchTopic", ("b" + i).getBytes()));
+                    }
+                    long deadline = System.currentTimeMillis() + 30000;
+                    while (total.get() < 20 && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(100);
+                    }
+                } finally {
+                    producer.shutdown();
+                    consumer.shutdown();
+                }
+                if (total.get() < 20) {
+                    throw new IllegalStateException("total=" + total.get());
+                }
+                if (batches.get() >= total.get() && total.get() > 1) {
+                    throw new IllegalStateException("no batching: batches=" + batches.get());
+                }
+                return "messages=" + total.get() + " batches=" + batches.get();
+            });
+
+            run("async_send", () -> {
+                final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(20);
+                final java.util.concurrent.atomic.AtomicInteger ok = new java.util.concurrent.atomic.AtomicInteger();
+                final java.util.concurrent.atomic.AtomicReference<String> error = new java.util.concurrent.atomic.AtomicReference<>();
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-async-producer");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                try {
+                    for (int i = 0; i < 20; i++) {
+                        producer.send(new Message("MatrixAsyncTopic", ("a" + i).getBytes()), new SendCallback() {
+                            @Override
+                            public void onSuccess(SendResult result) {
+                                ok.incrementAndGet();
+                                done.countDown();
+                            }
+
+                            @Override
+                            public void onException(Throwable e) {
+                                error.set(String.valueOf(e));
+                                done.countDown();
+                            }
+                        });
+                    }
+                    if (!done.await(30, java.util.concurrent.TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("async sends timed out ok=" + ok.get());
+                    }
+                } finally {
+                    producer.shutdown();
+                }
+                if (ok.get() != 20) {
+                    throw new IllegalStateException("ok=" + ok.get() + " error=" + error.get());
+                }
+                return "async_ok=" + ok.get();
+            });
+
+            run("send_oneway", () -> {
+                final java.util.concurrent.atomic.AtomicInteger received = new java.util.concurrent.atomic.AtomicInteger();
+                DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("matrix-oneway-group");
+                consumer.setNamesrvAddr(namesrv);
+                consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+                consumer.subscribe("MatrixOnewayTopic", "*");
+                consumer.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                    received.addAndGet(msgs.size());
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                });
+                consumer.start();
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-oneway-producer");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                try {
+                    for (int i = 0; i < 10; i++) {
+                        producer.sendOneway(new Message("MatrixOnewayTopic", ("w" + i).getBytes()));
+                    }
+                    long deadline = System.currentTimeMillis() + 30000;
+                    while (received.get() < 10 && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(100);
+                    }
+                } finally {
+                    producer.shutdown();
+                    consumer.shutdown();
+                }
+                if (received.get() < 10) {
+                    throw new IllegalStateException("received=" + received.get());
+                }
+                return "received=" + received.get();
+            });
+
+            run("pull_consumer", () -> {
+                DefaultMQProducer producer = new DefaultMQProducer("matrix-pull-producer");
+                producer.setNamesrvAddr(namesrv);
+                producer.start();
+                try {
+                    for (int i = 0; i < 10; i++) {
+                        Message message = new Message("MatrixPullTopic", ("p" + i).getBytes());
+                        producer.send(message, (mqs, msg, arg) -> mqs.get(0), i);
+                    }
+                } finally {
+                    producer.shutdown();
+                }
+                DefaultMQPullConsumer consumer = new DefaultMQPullConsumer("matrix-pull-group");
+                consumer.setNamesrvAddr(namesrv);
+                consumer.setConsumerPullTimeoutMillis(30000);
+                consumer.start();
+                int received = 0;
+                try {
+                    java.util.Set<MessageQueue> queues = consumer.fetchSubscribeMessageQueues("MatrixPullTopic");
+                    long deadline = System.currentTimeMillis() + 30000;
+                    for (MessageQueue queue : queues) {
+                        // All 10 messages are pinned to queue 0; pulling the empty
+                        // queues would just long-poll until the suspend timeout.
+                        if (queue.getQueueId() != 0) {
+                            continue;
+                        }
+                        long offset = 0;
+                        while (System.currentTimeMillis() < deadline) {
+                            PullResult result = consumer.pull(queue, "*", offset, 32);
+                            java.util.List<MessageExt> found = result.getMsgFoundList();
+                            if (found != null) {
+                                received += found.size();
+                            }
+                            if (result.getPullStatus() != org.apache.rocketmq.client.consumer.PullStatus.FOUND) {
+                                break;
+                            }
+                            offset = result.getNextBeginOffset();
+                            if (received >= 10) {
+                                break;
+                            }
+                        }
+                    }
+                } finally {
+                    consumer.shutdown();
+                }
+                if (received < 10) {
+                    throw new IllegalStateException("pulled=" + received);
+                }
+                return "pulled=" + received;
             });
 
             run("delete_group_207", () -> {
