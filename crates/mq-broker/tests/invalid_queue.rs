@@ -249,3 +249,68 @@ fn negative_queue_id_is_accepted_and_written_to_queue_zero() {
     drop(broker);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn send_with_props(stream: &mut TcpStream, topic: &str, properties: &str) -> RemotingCommand {
+    let mut cmd = RemotingCommand::request(request_code::SEND_MESSAGE, 3);
+    cmd.put_ext("producerGroup", "invalid-queue-producer");
+    cmd.put_ext("topic", topic);
+    cmd.put_ext("queueId", "0");
+    cmd.put_ext("sysFlag", "0");
+    cmd.put_ext("bornTimestamp", mq_common::now_ms().to_string());
+    cmd.put_ext("flag", "0");
+    cmd.put_ext("properties", properties);
+    cmd.body = bytes::Bytes::from_static(b"payload");
+    call(stream, cmd)
+}
+
+#[test]
+fn oversized_topic_and_properties_follow_rocketmq_limits() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-msg-limits-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (broker, port) = start(&dir, 1);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    let long_topic = "t".repeat(128);
+    let rejected = send(&mut stream, &long_topic, 0);
+    assert_eq!(
+        rejected.code,
+        response_code::MESSAGE_ILLEGAL,
+        "long topic accepted: {} ({:?})",
+        rejected.code,
+        rejected.remark
+    );
+
+    let mut properties = String::from("K\u{1}");
+    properties.push_str(&"v".repeat(33_000));
+    let rejected = send_with_props(&mut stream, "limits-topic", &properties);
+    assert_eq!(
+        rejected.code,
+        response_code::MESSAGE_ILLEGAL,
+        "oversized properties accepted: {} ({:?})",
+        rejected.code,
+        rejected.remark
+    );
+
+    // A normal request on the same connection still succeeds.
+    let accepted = send(&mut stream, "limits-topic", 0);
+    assert_eq!(
+        accepted.code,
+        response_code::SUCCESS,
+        "{:?}",
+        accepted.remark
+    );
+
+    drop(broker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

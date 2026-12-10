@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- RocketMQ 源码对比补齐消息校验（R982）：354 项；矩阵 36/36。
 - 索引键零分配迭代负结果（R981）：−5.4%，回退。
 - 归一化复核与目标收口（R980）：353 项；矩阵 36/36。
 - TC Raft 快照传输与边界场景（R979）：矩阵 36/36。

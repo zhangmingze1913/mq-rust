@@ -1565,6 +1565,24 @@ async fn handle_command(
                 delay_level,
                 start_deliver_at,
             } = parse_send_message(req, cmd.body, config.store_port);
+            // 4.9.8 checks these in msgContentCheck/msgCheck: a topic longer than
+            // 127 bytes and a properties string longer than 32 KiB are illegal.
+            if msg.topic.len() > 127 {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::MESSAGE_ILLEGAL, opaque)
+                        .with_remark(format!("message topic length too long {}", msg.topic.len())),
+                ));
+            }
+            if msg.properties.len() > 32767 {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::MESSAGE_ILLEGAL, opaque).with_remark(
+                        format!(
+                            "message properties length too long {}",
+                            msg.properties.len()
+                        ),
+                    ),
+                ));
+            }
             // 4.9.8 request-reply: the requester sets REPLY_TO_CLIENT; the broker
             // then stamps CLUSTER on the message so the responder can build the
             // %REPLY%<cluster> reply topic (MessageUtil.createReplyMessage).
@@ -1670,6 +1688,12 @@ async fn handle_command(
                 )));
             };
             let req = SendMessageRequest::from_ext(ext, true)?;
+            if req.topic.len() > 127 {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::MESSAGE_ILLEGAL, opaque)
+                        .with_remark(format!("message topic length too long {}", req.topic.len())),
+                ));
+            }
             let queue_id = if req.queue_id < 0 { 0 } else { req.queue_id };
             let mut pos = 0usize;
             let mut decoded: Vec<StoredMessage> = Vec::new();
@@ -1700,6 +1724,16 @@ async fn handle_command(
             }
             if decoded.is_empty() {
                 return Err(MqError::Protocol("empty batch message".into()));
+            }
+            if let Some(long) = decoded.iter().find(|msg| msg.properties.len() > 32767) {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::MESSAGE_ILLEGAL, opaque).with_remark(
+                        format!(
+                            "message properties length too long {}",
+                            long.properties.len()
+                        ),
+                    ),
+                ));
             }
             if let Some(raft) = &config.raft {
                 let commands = decoded
