@@ -1636,7 +1636,7 @@ impl Admin for AdminSvc {
     ) -> Result<Response<HealthResponse>, Status> {
         Ok(Response::new(HealthResponse {
             status: "ok".into(),
-            version: "0.9.0-rc.1".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
         }))
     }
 

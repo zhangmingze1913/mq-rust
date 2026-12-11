@@ -2,7 +2,7 @@
 # docker compose -f deploy/docker-compose.lite.yml up -d
 services:
   mq-rust-namesrv:
-    image: mq-rust:0.9.0-rc.1
+    image: mq-rust:1.0.0
     entrypoint: ["/usr/local/bin/mq-namesrv"]
     command:
       - --listen
@@ -20,7 +20,7 @@ services:
     networks: [mqnet]
 
   mq-rust-broker:
-    image: mq-rust:0.9.0-rc.1
+    image: mq-rust:1.0.0
     entrypoint: ["/usr/local/bin/mq-broker"]
     command:
       - --listen
@@ -52,7 +52,7 @@ services:
     networks: [mqnet]
 
   mq-rust-tc-1:
-    image: mq-rust:0.9.0-rc.1
+    image: mq-rust:1.0.0
     entrypoint: ["/usr/local/bin/mq-tc"]
     command: ["--id", "1", "--raft-listen", "0.0.0.0:19301", "--api-listen", "0.0.0.0:9191", "--peers", "1@mq-rust-tc-1:19301,2@mq-rust-tc-2:19301,3@mq-rust-tc-3:19301", "--data-dir", "/data/tc"]
     ports: ["19401:9191"]
@@ -60,7 +60,7 @@ services:
     networks: [mqnet]
 
   mq-rust-tc-2:
-    image: mq-rust:0.9.0-rc.1
+    image: mq-rust:1.0.0
     entrypoint: ["/usr/local/bin/mq-tc"]
     command: ["--id", "2", "--raft-listen", "0.0.0.0:19301", "--api-listen", "0.0.0.0:9191", "--peers", "1@mq-rust-tc-1:19301,2@mq-rust-tc-2:19301,3@mq-rust-tc-3:19301", "--data-dir", "/data/tc"]
     ports: ["19402:9191"]
@@ -68,7 +68,7 @@ services:
     networks: [mqnet]
 
   mq-rust-tc-3:
-    image: mq-rust:0.9.0-rc.1
+    image: mq-rust:1.0.0
     entrypoint: ["/usr/local/bin/mq-tc"]
     command: ["--id", "3", "--raft-listen", "0.0.0.0:19301", "--api-listen", "0.0.0.0:9191", "--peers", "1@mq-rust-tc-1:19301,2@mq-rust-tc-2:19301,3@mq-rust-tc-3:19301", "--data-dir", "/data/tc"]
     ports: ["19403:9191"]

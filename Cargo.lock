@@ -904,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "mq-broker"
-version = "0.9.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "bytes",
  "clap",
@@ -935,7 +935,7 @@ dependencies = [
 
 [[package]]
 name = "mq-client"
-version = "0.9.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "bytes",
  "mq-common",
@@ -946,7 +946,7 @@ dependencies = [
 
 [[package]]
 name = "mq-common"
-version = "0.9.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "bytes",
  "serde",
@@ -954,8 +954,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mq-loadgen"
+version = "1.0.0"
+dependencies = [
+ "bytes",
+ "mq-common",
+ "mq-protocol",
+ "tokio",
+]
+
+[[package]]
 name = "mq-namesrv"
-version = "0.9.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "bytes",
  "clap",
@@ -972,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "mq-observability"
-version = "0.9.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "tracing",
  "tracing-subscriber",
@@ -980,7 +990,7 @@ dependencies = [
 
 [[package]]
 name = "mq-protocol"
-version = "0.9.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "bytes",
  "crc32fast",
@@ -991,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "mq-raft"
-version = "0.9.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "base64",
  "bincode",
@@ -1008,7 +1018,7 @@ dependencies = [
 
 [[package]]
 name = "mq-store"
-version = "0.9.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "crc32c",
  "memmap2",
@@ -1017,7 +1027,7 @@ dependencies = [
 
 [[package]]
 name = "mq-tc"
-version = "0.9.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "futures",
  "openraft",
@@ -1030,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "mq-txn"
-version = "0.9.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "mq-common",
 ]

@@ -3,12 +3,12 @@
 > Rust 实现的消息中间件：兼容 **Apache RocketMQ 4.9.8 Remoting 协议与 Java SDK**，同时提供 **5.x gRPC** 接口；
 > 内置 CommitLog/ConsumeQueue 存储、事务/延时/死信/顺序消息、TC（事务协调）Raft 三副本、主从复制与可观测性。
 
-- **版本**：`0.9.0-rc.1`（未声明生产 1.0；发布判定见 [docs/32](docs/32-1.0-checklist.md)）
+- **版本**：`1.0.0`（发布判定与已知运维事项见 [docs/32](docs/32-1.0-checklist.md)）
 - **测试**：`cargo test --workspace` → **361 passed / 0 failed**；fmt/clippy 干净
 - **验收**：`scripts/acceptance.sh quick|full|docker` 均通过（R947 时复核 R943 结果；full 含 `migrate_100k`，docker 含三节点 Raft 故障切换）
 - **协议**：4.9.8 Remoting（官方 Java SDK 互通）与 5.x gRPC（Simple/Push/PushRetry/PushDlq 冒烟）
 - **性能（release，同批中位）**：异步 17,123 vs RocketMQ 15,049 TPS（R929）；同步 8,065 vs 5,056，p99 约 1/3（R907）；详见 [docs/42](docs/42-整体性能指标.md) §8–§9 与 [docs/39](docs/39-性能对标结果.md)
-- **仓库**：`zhangmingze1913/mq-rust`（`main`），tag `v0.9.0-rc.1`
+- **仓库**：`zhangmingze1913/mq-rust`（`main`），tag `v1.0.0`
 
 ---
 
@@ -102,7 +102,7 @@ Producer / Consumer（RocketMQ Java SDK 4.9.8 / 5.x）
 ### 3.1 Docker Compose（推荐）
 
 ```bash
-docker build -f deploy/Dockerfile -t mq-rust:0.9.0-rc.1 .
+docker build -f deploy/Dockerfile -t mq-rust:1.0.0 .
 docker compose -f deploy/docker-compose.lite.yml up -d   # namesrv + broker + 3×TC
 ```
 
@@ -175,7 +175,7 @@ Broker 支持 `--config-file broker.properties` 或命令行参数（完整列�
 
 | 端点 | 用途 |
 |---|---|
-| `GET /version` | `{"service":"mq-broker","version":"0.9.0-rc.1"}` |
+| `GET /version` | `{"service":"mq-broker","version":"1.0.0"}` |
 | `GET /health` / `GET /ready` | 存活 / 就绪（可接 Raft 领导权） |
 | `GET /stats` | Broker 统计、topic 明细、消费统计 |
 | `GET /replica` | 复制/ACK 状态 |
@@ -238,7 +238,7 @@ bench 脚本默认 `--retry-times 0`，两侧同口径；性能结果记录在 [
 | 长跑 SLO | 4C WSL/HDD 下 600s 的 failed ≤1%、p99 ≤10s 未达标；不宣称 5 万 TPS |
 | lazy 启动 | 22ms 仅 lazy 路径；默认仍全量回放；checkpoint 不会让快照快于回放 |
 | 4.9.8 `index/` | 槽链语义不兼容，不复用，按 key 查询走扫描回退 |
-| 版本 | `0.9.0-rc.1`，未达生产 1.0（判定见 [docs/32](docs/32-1.0-checklist.md)） |
+| 版本 | `1.0.0`（判定与运维事项见 [docs/32](docs/32-1.0-checklist.md)） |
 
 ## 9. 目录结构
 
@@ -281,6 +281,6 @@ diagrams/           PlantUML / PNG
 
 ## 11. 历史与边界
 
-R1–R571 打基础（协议/存储/事务/HA/客户端）；R571–R717 对标 4.9.8/5.x 并补管理面；R718–R880 存储格式、迁移、容器与性能；R881–R1001 异步优化、系统调优、版本与文档一致性、README 重写、4.9.8 差异复核。逐轮证据见 [docs/49](docs/49-历史轮次索引.md) 与 `docs/rounds/`。
+R1–R571 打基础（协议/存储/事务/HA/客户端）；R571–R717 对标 4.9.8/5.x 并补管理面；R718–R880 存储格式、迁移、容器与性能；R881–R1002 异步优化、系统调优、版本与文档一致性、README 重写、4.9.8 差异复核。逐轮证据见 [docs/49](docs/49-历史轮次索引.md) 与 `docs/rounds/`。
 
-本项目**不声称生产就绪**：版本保持 `0.9.0-rc.1`，1.0 的前置条件（长跑 SLO、K8s 多节点矩阵、固定硬件基线）尚未全部满足。
+本项目已按 docs/32 的四项门槛发布 **1.0.0**（3×600s 长跑、3 节点 kind、required anti-affinity、PVC + 杀 broker 追平均有本环境证据）。发布说明需记录两个运维事项：broker readiness 使用 TCP 10921（`/ready` 仅用于 leader 感知探针）；集群性能模式需显式设置 `MQ_RAFT_FSYNC_INTERVAL_MS=10`，默认持久化模式约 70 sync TPS。

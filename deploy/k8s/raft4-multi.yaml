@@ -150,9 +150,13 @@ spec:
             - containerPort: 9090
             - containerPort: 9091
           readinessProbe:
-            httpGet:
-              path: /ready
-              port: 9091
+            # Broker readiness is process-level: only the leader used to pass
+            # /ready, which left followers NotReady and stalled StatefulSet
+            # rollouts. Client routing comes from the namesrv route (leader-only
+            # registration), so TCP readiness is the right signal here; /ready
+            # stays available for leader-aware operational probes.
+            tcpSocket:
+              port: 10921
             initialDelaySeconds: 5
             periodSeconds: 5
             timeoutSeconds: 3

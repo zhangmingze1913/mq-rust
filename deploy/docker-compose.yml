@@ -24,7 +24,7 @@ services:
     networks: [mqnet]
 
   mq-rust-namesrv:
-    image: mq-rust:0.9.0-rc.1
+    image: mq-rust:1.0.0
     entrypoint: ["/usr/local/bin/mq-namesrv"]
     build:
       context: ..
@@ -45,7 +45,7 @@ services:
     networks: [mqnet]
 
   mq-rust-broker:
-    image: mq-rust:0.9.0-rc.1
+    image: mq-rust:1.0.0
     entrypoint: ["/usr/local/bin/mq-broker"]
     build:
       context: ..
@@ -79,7 +79,7 @@ services:
     networks: [mqnet]
 
   mq-rust-tc-1:
-    image: mq-rust:0.9.0-rc.1
+    image: mq-rust:1.0.0
     entrypoint: ["/usr/local/bin/mq-tc"]
     build:
       context: ..
@@ -103,7 +103,7 @@ services:
     networks: [mqnet]
 
   mq-rust-tc-2:
-    image: mq-rust:0.9.0-rc.1
+    image: mq-rust:1.0.0
     entrypoint: ["/usr/local/bin/mq-tc"]
     build:
       context: ..
@@ -127,7 +127,7 @@ services:
     networks: [mqnet]
 
   mq-rust-tc-3:
-    image: mq-rust:0.9.0-rc.1
+    image: mq-rust:1.0.0
     entrypoint: ["/usr/local/bin/mq-tc"]
     build:
       context: ..

@@ -36,7 +36,7 @@ foreach ($pair in @(
     }
 }
 
-$latestRound = "R1001"
+$latestRound = "R1002"
 foreach ($pair in @(@("README", $readme), @("20", $doc20))) {
     if ($pair[1] -notmatch $latestRound) {
         $errors.Add("$($pair[0]) does not mention $latestRound")
@@ -44,9 +44,9 @@ foreach ($pair in @(@("README", $readme), @("20", $doc20))) {
 }
 
 if (-not $SkipDist) {
-    $zip = Join-Path $Root "dist\mq-rust-0.9.0-rc.1-win64.zip"
+    $zip = Join-Path $Root "dist\mq-rust-1.0.0-win64.zip"
     if (-not (Test-Path $zip)) {
-        $errors.Add("distribution zip missing (dist/mq-rust-0.9.0-rc.1-win64.zip); build it or pass -SkipDist")
+        $errors.Add("distribution zip missing (dist/mq-rust-1.0.0-win64.zip); build it or pass -SkipDist")
     } else {
         $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
         $doc21 = Read-Doc "21-*.md"

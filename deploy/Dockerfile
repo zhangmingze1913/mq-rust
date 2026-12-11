@@ -9,7 +9,7 @@ RUN cargo build --release -p mq-broker -p mq-namesrv -p mq-tc
 FROM debian:bookworm-slim
 
 # Keep image metadata in step with Cargo.toml / tag / dist name.
-ARG VERSION=0.9.0-rc.1
+ARG VERSION=1.0.0
 LABEL org.opencontainers.image.title="mq-rust" \
       org.opencontainers.image.version="$VERSION"
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates bash \

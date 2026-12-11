@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.0.0 — 2026-12-11（R1002 发布）
+
+按 `docs/32` 的四项前置条件发布：
+
+- **性能**：固定 CPU 下 3 次 ≥600s 集群长跑，failed 0%、p99 最大 181ms、p999 237ms–1.36s、
+  leader_changes 0（R999）；
+- **HA/多节点**：kind 3 节点集群，required anti-affinity 每节点 1 副本，leader 切换与
+  跨节点复制通过（R1000）；
+- **持久化**：3×2Gi PVC Bound；杀 broker 后由 PVC 重启并 Raft 追平 5/5/5（R1001）；
+- **业务准确性**：failover 无已确认消息丢失、无副本重复消费（R996–R998），
+  集群延迟/事务演练通过（R998），follower 停机重启追平（R999）。
+
+发布说明（运维事项）：
+
+- broker readiness 使用 `tcpSocket: 10921`；`/ready` 为 leader-only，用 leader 感知探针；
+- 集群性能模式需显式 `MQ_RAFT_FSYNC_INTERVAL_MS=10`，默认持久化模式约 70 sync TPS；
+- p999 偶发尖峰（≤1.4s）与宿主写回相关，容量评估需留余量。
+
 ## Unreleased — 2026-12-04（R571 对标复评 / R572–R573 查询与位点语义）
 
 复评对象：apache/rocketmq 4.9.8 与 5.x。结论与计划见 `docs/33-对标复评与实施计划.md`，审计见 `docs/research/audit-2026-12-*.md`。
