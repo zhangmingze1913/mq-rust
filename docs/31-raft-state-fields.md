@@ -1,6 +1,6 @@
 # `/raft/state` 字段语义
 
-> 版本：0.9.0-rc.1  
+> 版本：1.0.0  
 > 适用：`GET http://<broker-admin>/raft/state`  
 > 原则：诊断字段不是业务数据；业务数据以 CommitLog/CQ 为准。
 
