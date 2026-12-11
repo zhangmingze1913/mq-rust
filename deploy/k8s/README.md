@@ -82,3 +82,12 @@ See `DYNAMIC-SCALE.md` for prerequisites and caveats.
   update would block; use `/health` (or TCP 10921) for broker readiness and keep
   `/ready` for leader-aware probes.
 - PVC persistence plus broker-kill catch-up in kind is still pending (R1001).
+
+## R1001 kind PVC drill (2026-12-11)
+
+- `raft3.yaml` (local-path volumeClaimTemplates) on kind: three PVCs Bound at 2Gi;
+- five sends through the leader, all three brokers at count=5;
+- deleting a follower pod and recreating it from its PVC brought the cluster back to
+  5/5/5 (`scripts/k8s-kind-pvc.sh` reports K8S_PVC_CATCHUP_OK);
+- the script retries port-forward and send because forwards opened during a pod
+  restart die silently.

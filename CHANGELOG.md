@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- kind PVC 持久化与杀 broker 追平（R1001）：5/5/5，1.0 门槛全部有证据。
 - kind 三节点 anti-affinity 验证（R1000）：三节点调度/复制/leader 切换通过。
 - 3×600s 长跑与 follower 追赶（R999）：failed 0%，R498 未复现。
 - 启动注册竞态修复与集群延迟/事务演练（R998）：p999 300ms。
