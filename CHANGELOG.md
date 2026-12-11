@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 集群 3×600s 长跑（R993）：failed 0%、p99 264ms、leader_changes 0。
 - 集群写合并/异步刷盘（R992）：性能模式 async 1,875 TPS；1.0 未达标。
 - 集群演练修复与集群性能优化（R991）：分区演练通过；Raft 组提交 672 TPS。
 - 收口汇总与最终复核（R990）：启动累计 −47%；矩阵 38/38。
