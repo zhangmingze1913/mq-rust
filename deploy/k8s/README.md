@@ -66,3 +66,19 @@ See `DYNAMIC-SCALE.md` for prerequisites and caveats.
   other replicas had 1280 (R498). Re-tested in R999 with a follower stop/restart:
   `scripts/raft-cluster-follower-catchup.sh` reports 400/400/400 and
   FOLLOWER_CATCHUP_OK, so the issue did not reproduce on the current Raft path.
+
+## R1000 kind validation (2026-12-11)
+
+- kind v0.20.0 + `kindest/node:v1.29.0`, three nodes; image built from the current
+  release binaries as `mq-rust:kind` (ubuntu:24.04 base, because WSL 24.04 binaries
+  need glibc 2.38+ and debian bookworm ships 2.36).
+- With the broker anti-affinity switched to **required**, the three pods landed on
+  `mqrust-worker`, `mqrust-control-plane` and `mqrust-worker2` (the control-plane
+  taint was removed so a third node was schedulable).
+- Leader=1, one raw send through the leader, `/index/query` count=1 on all three
+  brokers, and deleting the leader pod elected leader 2
+  (`scripts/k8s-kind-anti-affinity.sh`).
+- `/ready` is leader-only, so followers stay NotReady and a StatefulSet rolling
+  update would block; use `/health` (or TCP 10921) for broker readiness and keep
+  `/ready` for leader-aware probes.
+- PVC persistence plus broker-kill catch-up in kind is still pending (R1001).
