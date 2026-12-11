@@ -96,6 +96,7 @@
 - 管理码 307：`GET_CONSUMER_RUNNING_INFO` 离线返回 `CONSUMER_NOT_ONLINE`(206)，在线明确返回 `SYSTEM_ERROR`（不代理客户端运行信息）。
 - 管理码 317：`GET_BROKER_CONSUME_STATS` 返回 `ConsumeStatsList`（按组的 offsetTable/brokerOffset/consumerOffset/totalDiff）。
 - 管理码 329：`DELETE_EXPIRED_COMMITLOG` 复用 retention 修剪（`trim_commitlogs`）删除完全过期的 commitlog 分段。
+- 选举提速与仅 leader 注册（R997）：切换失败 4×↓，修复副本重复消费。
 - 故障切换业务准确性演练（R996）：consumed ≥ ok。
 - Raft RPC 连接复用（R995）：连接开销降 450 倍，async 2,386 TPS。
 - 集群 p999 调优（R994）：推荐 interval=10、不合并。

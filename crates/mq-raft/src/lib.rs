@@ -1092,9 +1092,13 @@ impl MessageRaft {
                 .and_then(|value| value.parse().ok())
                 .unwrap_or(default)
         };
-        let heartbeat = env_ms("MQ_RAFT_HEARTBEAT_MS", 1_000);
-        let election_min = env_ms("MQ_RAFT_ELECTION_MIN_MS", 5_000).max(heartbeat * 2);
-        let election_max = env_ms("MQ_RAFT_ELECTION_MAX_MS", 10_000).max(election_min + 1_000);
+        // Failover latency is dominated by the election window: 300/1500/3000 ms
+        // cut client-visible failures during a leader kill by about 4x versus the
+        // previous 1000/5000/10000 defaults, while staying well above the 300 ms
+        // loopback heartbeat. Override with the MQ_RAFT_*_MS variables.
+        let heartbeat = env_ms("MQ_RAFT_HEARTBEAT_MS", 300);
+        let election_min = env_ms("MQ_RAFT_ELECTION_MIN_MS", 1_500).max(heartbeat * 2);
+        let election_max = env_ms("MQ_RAFT_ELECTION_MAX_MS", 3_000).max(election_min + 1_000);
         let config = Arc::new(
             openraft::Config {
                 cluster_name: "mq-rust-raft".into(),

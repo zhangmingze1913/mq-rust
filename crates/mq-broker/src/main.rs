@@ -480,6 +480,10 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
     }
     let read_only = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let raft_leader = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // True once a Raft group is running: only the leader may register with the
+    // NameServer, otherwise every replica would appear as an independent broker
+    // and consumers would pull the same replicated messages from each of them.
+    let raft_enabled = Arc::new(std::sync::atomic::AtomicBool::new(false));
     if let Some(controller) = args.controller_url.clone() {
         let advertise = args
             .advertise
@@ -810,9 +814,32 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         let interval = args.register_interval_ms;
         let topic_store = Arc::clone(&store);
         let register_kick = Arc::clone(&register_kick);
+        let raft_enabled = Arc::clone(&raft_enabled);
+        let leadership = Arc::clone(&raft_leader);
         tokio::spawn(async move {
+            let mut was_leader = true;
             loop {
                 let topics = topic_store.topic_names();
+                let leader_only_mode = raft_enabled.load(std::sync::atomic::Ordering::Relaxed);
+                let is_leader =
+                    !leader_only_mode || leadership.load(std::sync::atomic::Ordering::Relaxed);
+                if was_leader && !is_leader {
+                    for namesrv in &namesrvs {
+                        if let Err(err) =
+                            unregister_broker(namesrv, &cluster, &broker_name, broker_number).await
+                        {
+                            tracing::warn!(%namesrv, %err, "namesrv unregister failed");
+                        }
+                    }
+                }
+                was_leader = is_leader;
+                if !is_leader {
+                    tokio::select! {
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(interval)) => {}
+                        _ = register_kick.notified() => {}
+                    }
+                    continue;
+                }
                 for namesrv in &namesrvs {
                     match register_broker(
                         namesrv,
@@ -1100,13 +1127,25 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         None
     };
     if let Some(raft) = &raft {
+        raft_enabled.store(true, std::sync::atomic::Ordering::Relaxed);
         let raft = std::sync::Arc::clone(raft);
         let flag = std::sync::Arc::clone(&raft_leader);
-        std::thread::spawn(move || loop {
-            let leader = raft.leader();
-            flag.store(raft.is_leader(), std::sync::atomic::Ordering::Relaxed);
-            mq_broker::server::record_raft_leader(leader);
-            std::thread::sleep(std::time::Duration::from_millis(200));
+        let kick = std::sync::Arc::clone(&register_kick);
+        std::thread::spawn(move || {
+            let mut was_leader = false;
+            loop {
+                let leader = raft.leader();
+                let now_leader = raft.is_leader();
+                flag.store(now_leader, std::sync::atomic::Ordering::Relaxed);
+                if now_leader != was_leader {
+                    was_leader = now_leader;
+                    // Re-register (or unregister) promptly on leader change so the
+                    // NameServer route follows the Raft leader.
+                    kick.notify_one();
+                }
+                mq_broker::server::record_raft_leader(leader);
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
         });
     }
     if let (Some(raft), Some(admin)) = (&raft, &args.namesrv_admin) {
@@ -1405,6 +1444,49 @@ fn promote(admin: &str, advertise: &str) {
         let mut buf = [0u8; 256];
         let _ = stream.read(&mut buf);
         tracing::warn!(advertise, "replica promoted in namesrv");
+    }
+}
+
+/// Remove this broker from the NameServer route table (`UNREGISTER_BROKER`).
+async fn unregister_broker(
+    namesrv: &str,
+    cluster: &str,
+    broker_name: &str,
+    broker_id: u64,
+) -> Result<(), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(namesrv)
+        .await
+        .map_err(|err| format!("connect {namesrv}: {err}"))?;
+    let mut cmd =
+        mq_protocol::RemotingCommand::request(mq_protocol::request_code::UNREGISTER_BROKER, 2);
+    cmd.put_ext("clusterName", cluster);
+    cmd.put_ext("brokerName", broker_name);
+    cmd.put_ext("brokerId", broker_id.to_string());
+    let bytes = cmd.encode().map_err(|err| err.to_string())?;
+    stream
+        .write_all(&bytes)
+        .await
+        .map_err(|err| format!("write unregister: {err}"))?;
+    let mut buf = bytes::BytesMut::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        let read = stream
+            .read(&mut chunk)
+            .await
+            .map_err(|err| format!("read unregister response: {err}"))?;
+        if read == 0 {
+            return Err("namesrv closed the connection".into());
+        }
+        buf.extend_from_slice(&chunk[..read]);
+        if let Ok(Some(frame)) = mq_protocol::decode_frame(&mut buf) {
+            let response =
+                mq_protocol::RemotingCommand::decode(frame).map_err(|err| err.to_string())?;
+            if response.code != 0 {
+                return Err(format!("namesrv responded {}", response.code));
+            }
+            return Ok(());
+        }
     }
 }
 
