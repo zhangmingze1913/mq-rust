@@ -483,7 +483,9 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
     // True once a Raft group is running: only the leader may register with the
     // NameServer, otherwise every replica would appear as an independent broker
     // and consumers would pull the same replicated messages from each of them.
-    let raft_enabled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let raft_enabled = Arc::new(std::sync::atomic::AtomicBool::new(
+        args.raft_listen.is_some() && args.raft_peers.is_some(),
+    ));
     if let Some(controller) = args.controller_url.clone() {
         let advertise = args
             .advertise
