@@ -63,4 +63,6 @@ See `DYNAMIC-SCALE.md` for prerequisites and caveats.
 - Namesrv route refresh after scale is not automated.
 - No NetworkPolicy/HPA/PDB examples yet.
 - Deleting `mq-rust-broker-0` in kind left it at 1000 messages while the
-  other replicas had 1280 (R498, raft catch-up/term issue, unresolved).
+  other replicas had 1280 (R498). Re-tested in R999 with a follower stop/restart:
+  `scripts/raft-cluster-follower-catchup.sh` reports 400/400/400 and
+  FOLLOWER_CATCHUP_OK, so the issue did not reproduce on the current Raft path.
