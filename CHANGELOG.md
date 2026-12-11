@@ -9,6 +9,9 @@
 - **HA/多节点**：kind 3 节点集群，required anti-affinity 每节点 1 副本，leader 切换与
   跨节点复制通过（R1000）；
 - **持久化**：3×2Gi PVC Bound；杀 broker 后由 PVC 重启并 Raft 追平 5/5/5（R1001）；
+- **交付文档**：新增 [docs/61 交付说明](docs/61-1.0-交付说明.md)、
+  [docs/62 发布与交付流程](docs/62-发布与交付流程.md) 与 Apache-2.0 `LICENSE`；
+  `scripts/build-dist.ps1` 默认 1.0.0 并只打包当前交付文档。
 - **业务准确性**：failover 无已确认消息丢失、无副本重复消费（R996–R998），
   集群延迟/事务演练通过（R998），follower 停机重启追平（R999）。
 

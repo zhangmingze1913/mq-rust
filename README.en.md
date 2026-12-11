@@ -403,6 +403,7 @@ diagrams/           PlantUML / PNG
 | [60-core code guide](docs/60-核心代码导读.md) | module map, invariants and bilingual comment convention |
 | [60-core code guide](docs/60-核心代码导读.md) | module map, invariants and bilingual comment convention |
 | [17-operations handbook](docs/17-运维手册.md) | deployment, upgrade, troubleshooting |
+| [61-1.0 delivery notes](docs/61-1.0-交付说明.md) / [62-release process](docs/62-发布与交付流程.md) | deliverables/verification, release gates/rollback |
 
 ## 12. History and boundaries
 
@@ -417,3 +418,7 @@ The project released **1.0.0** against the four gates in docs/32. Two operationa
 notes belong in the release notes: broker readiness uses TCP 10921 (`/ready` is a
 leader-only probe), and the cluster performance mode requires
 `MQ_RAFT_FSYNC_INTERVAL_MS=10` (the default durable mode is about 70 sync TPS).
+
+## 13. License
+
+Apache License 2.0, see `LICENSE` in the repository root.
