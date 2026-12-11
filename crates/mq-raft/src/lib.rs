@@ -455,9 +455,11 @@ impl RaftStateMachine<TypeConfig> for MessageSM {
             + Unpin
             + OptionalSend,
     {
+        let mut last_applied = None;
         while let Some((entry, responder)) = entries.try_next().await? {
             let _guard = self.state_lock.lock().await;
             *self.applied.write().await = Some(entry.log_id);
+            last_applied = Some(entry.log_id);
             let response = match entry.payload {
                 EntryPayload::Blank => ClientResponse(None),
                 EntryPayload::Normal(ref data) => {
@@ -501,7 +503,11 @@ impl RaftStateMachine<TypeConfig> for MessageSM {
             if let Some(responder) = responder {
                 responder.send(response);
             }
-            self.persist_applied(Some(entry.log_id), false);
+        }
+        // Persist the applied marker once per applied batch: writing it per entry
+        // turned every Raft commit into an extra create+rename syscall pair.
+        if let Some(log_id) = last_applied {
+            self.persist_applied(Some(log_id), false);
         }
         Ok(())
     }

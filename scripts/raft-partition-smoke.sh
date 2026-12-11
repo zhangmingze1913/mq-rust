@@ -12,6 +12,9 @@ mkdir -p "$WORK"
 
 cd "$ROOT"
 cargo build -q -p mq-broker
+# Brokers run as unprivileged uids and /root is not traversable, so stage the
+# binary in the work directory.
+cp target/debug/mq-broker "$WORK/mq-broker"
 
 PEERS="1@127.0.0.1:11201,2@127.0.0.1:11202,3@127.0.0.1:11203"
 declare -A PIDS
@@ -26,30 +29,37 @@ cleanup() {
 raft_port() { echo $((11200 + $1)); }
 admin_port() { echo $((19090 + $1)); }
 
+# add_rule records the chain and its match spec separately: deleting an inserted
+# rule needs `iptables -D <chain> <spec>`, not the original `-I <chain> <spec>`.
+# The previous version stored the -I form, so cleanup silently failed and left
+# DROP rules behind that broke later runs.
 add_rule() {
-    if iptables "$@" 2>/dev/null; then
-        RULES+=("$*")
+    local chain=$1
+    shift
+    if iptables -I "$chain" "$@" 2>/dev/null; then
+        RULES+=("$chain|$*")
     fi
 }
+
+# All three brokers share one host, so dropping a peer port globally would also
+# cut the two survivors off from each other. Each broker runs under its own uid
+# (setpriv), which lets us drop only the partitioned node's outbound traffic with
+# the owner match while the survivors keep talking to each other.
+node_uid() { echo $((10000 + $1)); }
 
 partition_node() {
     local i=$1
     local self_port
     self_port=$(raft_port "$i")
-    add_rule -I INPUT -s 127.0.0.1 -p tcp --dport "$self_port" -j DROP
-    for j in 1 2 3; do
-        [ "$j" = "$i" ] && continue
-        local peer_port
-        peer_port=$(raft_port "$j")
-        add_rule -I INPUT -s 127.0.0.1 -p tcp --sport "$peer_port" -j DROP
-        add_rule -I OUTPUT -d 127.0.0.1 -p tcp --dport "$peer_port" -j DROP
-    done
+    add_rule INPUT -s 127.0.0.1 -p tcp --dport "$self_port" -j DROP
+    add_rule OUTPUT -m owner --uid-owner "$(node_uid "$i")" -j DROP
 }
 
 heal_all() {
     for rule in "${RULES[@]:-}"; do
-        # Rules were added with -I; remove matching specs with -D.
-        iptables -D $rule 2>/dev/null || true
+        local chain=${rule%%|*}
+        local spec=${rule#*|}
+        iptables -D "$chain" $spec 2>/dev/null || true
     done
     RULES=()
 }
@@ -60,8 +70,11 @@ start_node() {
     local admin=$((19090 + i))
     local metrics=$((19200 + i))
     local store="$WORK/store-$i"
+    local uid
+    uid=$(node_uid "$i")
     mkdir -p "$store"
-    "$ROOT/target/debug/mq-broker" \
+    chown -R "$uid:$uid" "$store"
+    setpriv --reuid="$uid" --regid="$uid" --clear-groups "$WORK/mq-broker" \
         --listen "127.0.0.1:${remoting}" \
         --advertise-addr "127.0.0.1:${remoting}" \
         --store-root "$store" \

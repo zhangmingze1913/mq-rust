@@ -4360,11 +4360,19 @@ fn acl_signature_valid(
 }
 
 async fn wait_applied(store: &BrokerStore, msg_id: &str) -> Option<StoredMessage> {
-    for _ in 0..400 {
+    // Raft applies the entry asynchronously after client_write returns, and the
+    // store notifies waiters once a message is registered. Sleeping 5 ms per
+    // poll put a multi-millisecond floor on every clustered send; wait on the
+    // notification instead and only fall back to a timed wait.
+    for _ in 0..200 {
         if let Some(msg) = store.message_by_id(msg_id) {
             return Some(msg);
         }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_millis(20),
+            store.wait_for_message(),
+        )
+        .await;
     }
     None
 }

@@ -173,6 +173,14 @@ pub struct DiskLogStore {
     state: Arc<Mutex<DiskState>>,
     path: Arc<PathBuf>,
     write_lock: Arc<Mutex<()>>,
+    // Group commit: writers take a sequence number after their bytes are in the
+    // page cache; one of them fsyncs for the whole batch and the rest observe
+    // that their sequence is already covered instead of issuing their own
+    // fsync. Without this every Raft entry paid a full fsync before the
+    // AppendEntries response was sent.
+    fsync_lock: Arc<Mutex<()>>,
+    written_seq: Arc<std::sync::atomic::AtomicU64>,
+    synced_seq: Arc<std::sync::atomic::AtomicU64>,
     _lock: Arc<std::fs::File>,
 }
 
@@ -258,6 +266,9 @@ impl DiskLogStore {
             state: Arc::new(Mutex::new(state)),
             path: Arc::new(path),
             write_lock: Arc::new(Mutex::new(())),
+            fsync_lock: Arc::new(Mutex::new(())),
+            written_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            synced_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             _lock: Arc::new(lock_file),
         })
     }
@@ -281,22 +292,43 @@ impl DiskLogStore {
         if buf.is_empty() {
             return;
         }
-        let _guard = self.write_lock.lock().unwrap();
-        let Ok(mut file) = std::fs::OpenOptions::new()
+        let seq = {
+            let _guard = self.write_lock.lock().unwrap();
+            let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&*self.path)
+            else {
+                return;
+            };
+            let _ = file.write_all(&buf);
+            let _ = file.flush();
+            self.written_seq
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1
+        };
+        // A committed Raft log entry must survive a host power loss, not just a
+        // process crash: flush() only pushes to the page cache. One fsync covers
+        // every write that reached the page cache before it started, so writers
+        // that arrive while another thread is syncing skip their own fsync.
+        if !fsync_enabled() {
+            return;
+        }
+        let _sync_guard = self.fsync_lock.lock().unwrap();
+        if self.synced_seq.load(std::sync::atomic::Ordering::SeqCst) >= seq {
+            return;
+        }
+        let covered = self.written_seq.load(std::sync::atomic::Ordering::SeqCst);
+        if let Ok(file) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&*self.path)
-        else {
-            return;
-        };
-        let _ = file.write_all(&buf);
-        let _ = file.flush();
-        // A committed Raft log entry must survive a host power loss, not just a
-        // process crash: flush() only pushes to the page cache.
-        if fsync_enabled() {
+        {
             let _ = file.sync_data();
             FSYNC_COUNT.fetch_add(1, Ordering::Relaxed);
         }
+        self.synced_seq
+            .store(covered, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Rewrite the JSONL file from the in-memory state (compaction).
