@@ -210,4 +210,10 @@ impl BrokerStore {
     pub async fn wait_for_message(&self) {
         self.notify.notified().await;
     }
+
+    /// Notification future created before the caller checks for data, so an
+    /// append that lands between the check and the await is not missed.
+    pub fn notified(&self) -> tokio::sync::futures::Notified<'_> {
+        self.notify.notified()
+    }
 }

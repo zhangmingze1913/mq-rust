@@ -1051,6 +1051,54 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         }
         _ => None,
     };
+    // Coalesce concurrent plain sends into one RaftCommand::Batch so a single
+    // log fsync covers the whole batch. Window and batch size are tunable via
+    // MQ_RAFT_BATCH_WINDOW_US / MQ_RAFT_BATCH_MAX.
+    let raft_batcher = if std::env::var("MQ_RAFT_COALESCE").as_deref() == Ok("1") {
+        if let Some(raft) = &raft {
+            let raft = std::sync::Arc::clone(raft);
+            let window_us = std::env::var("MQ_RAFT_BATCH_WINDOW_US")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .filter(|value| *value > 0)
+                .unwrap_or(300);
+            let max_batch = std::env::var("MQ_RAFT_BATCH_MAX")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .filter(|value| *value > 1)
+                .unwrap_or(64);
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<mq_broker::server::RaftPending>(8192);
+            tokio::spawn(async move {
+                let window = std::time::Duration::from_micros(window_us);
+                while let Some(first) = rx.recv().await {
+                    let mut batch = vec![first];
+                    let deadline = tokio::time::Instant::now() + window;
+                    while batch.len() < max_batch {
+                        match tokio::time::timeout_at(deadline, rx.recv()).await {
+                            Ok(Some(item)) => batch.push(item),
+                            _ => break,
+                        }
+                    }
+                    let commands: Vec<_> = batch
+                        .iter()
+                        .map(|pending| pending.command.clone())
+                        .collect();
+                    let result = raft
+                        .write_batch(commands)
+                        .await
+                        .map_err(|err| err.to_string());
+                    for pending in batch {
+                        let _ = pending.reply.send(result.clone());
+                    }
+                }
+            });
+            Some(tx)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     if let Some(raft) = &raft {
         let raft = std::sync::Arc::clone(raft);
         let flag = std::sync::Arc::clone(&raft_leader);
@@ -1105,6 +1153,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         tls_client_ca: args.tls_client_ca.clone(),
         tls_reload_ms: args.tls_reload_ms,
         raft,
+        raft_batcher,
         broker_is_slave: broker_role == "slave",
         slave_read_enable: args.slave_read_enable.unwrap_or(false),
         which_broker_when_consume_slowly: args.which_broker_when_consume_slowly.unwrap_or(1),

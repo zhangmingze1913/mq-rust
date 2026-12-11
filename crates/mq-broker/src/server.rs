@@ -121,6 +121,8 @@ pub struct BrokerConfig {
     pub tls_client_ca: Option<String>,
     pub tls_reload_ms: u64,
     pub raft: Option<Arc<mq_raft::MessageRaft>>,
+    /// Optional coalescer that batches plain client writes into one Raft entry.
+    pub raft_batcher: Option<tokio::sync::mpsc::Sender<RaftPending>>,
     /// 4.9.8 `brokerRole=SLAVE`: reject writes and redirect pulls.
     pub broker_is_slave: bool,
     /// 4.9.8 `slaveReadEnable`.
@@ -137,6 +139,44 @@ pub struct BrokerConfig {
     pub store_reply_message: bool,
     /// Wakes the namesrv registration loop after a topic create/delete.
     pub register_kick: Arc<tokio::sync::Notify>,
+}
+
+/// One plain SEND waiting to be merged into a batched Raft write.
+pub struct RaftPending {
+    pub command: mq_raft::MessageCommand,
+    pub reply: tokio::sync::oneshot::Sender<Result<(), String>>,
+}
+
+/// Write a message through Raft. Plain sends are coalesced into one
+/// `RaftCommand::Batch` entry when the coalescer is running, which lets a single
+/// log fsync cover many client messages; delayed and transactional commands keep
+/// their per-command path.
+pub async fn raft_write(
+    config: &BrokerConfig,
+    command: mq_raft::MessageCommand,
+) -> Result<(), MqError> {
+    let plain = command.deliver_at_ms.is_none() && command.tx_kind.is_none();
+    if plain {
+        if let Some(batcher) = &config.raft_batcher {
+            let (reply, reply_rx) = tokio::sync::oneshot::channel();
+            if batcher
+                .send(RaftPending {
+                    command: command.clone(),
+                    reply,
+                })
+                .await
+                .is_ok()
+            {
+                if let Ok(result) = reply_rx.await {
+                    return result.map_err(MqError::Store);
+                }
+            }
+        }
+    }
+    match &config.raft {
+        Some(raft) => raft.write(command).await.map_err(MqError::Store),
+        None => Ok(()),
+    }
 }
 
 /// Broker→client requests waiting for the matching response (307 proxy).
@@ -1679,7 +1719,7 @@ async fn handle_command(
                     .apply(&mut resp);
                     return Ok(Some(resp));
                 }
-                if let Some(raft) = &config.raft {
+                if config.raft.is_some() {
                     let command = mq_raft::MessageCommand {
                         topic: msg.topic.clone(),
                         queue_id: msg.queue_id,
@@ -1690,7 +1730,7 @@ async fn handle_command(
                         tx_id: None,
                         tx_kind: None,
                     };
-                    raft.write(command).await.map_err(MqError::Store)?;
+                    raft_write(config, command).await?;
                     tracing::debug!(msg_id = %msg.msg_id, "raft write committed");
                     if std::env::var("MQ_SEND_WAIT_APPLIED").as_deref() == Ok("0") {
                         msg
@@ -4365,14 +4405,14 @@ async fn wait_applied(store: &BrokerStore, msg_id: &str) -> Option<StoredMessage
     // poll put a multi-millisecond floor on every clustered send; wait on the
     // notification instead and only fall back to a timed wait.
     for _ in 0..200 {
+        // Register the notification before looking for the message: the Raft
+        // apply thread may append between the check and the await, and
+        // notify_waiters drops notifications that have no waiter yet.
+        let notified = store.notified();
         if let Some(msg) = store.message_by_id(msg_id) {
             return Some(msg);
         }
-        let _ = tokio::time::timeout(
-            std::time::Duration::from_millis(20),
-            store.wait_for_message(),
-        )
-        .await;
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(20), notified).await;
     }
     None
 }

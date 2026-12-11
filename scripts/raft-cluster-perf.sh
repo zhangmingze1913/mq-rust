@@ -26,7 +26,8 @@ METRICS_BASE=$((BASE + 400))
 PEERS="1@127.0.0.1:$((RAFT_BASE + 1)),2@127.0.0.1:$((RAFT_BASE + 2)),3@127.0.0.1:$((RAFT_BASE + 3))"
 
 cd "$ROOT" || exit 1
-cargo build -q -p mq-namesrv -p mq-broker -p mq-loadgen || exit 1
+cargo build -q -p mq-namesrv -p mq-broker || exit 1
+cargo build -q --release -p mq-loadgen || exit 1
 
 PIDS=()
 cleanup() {

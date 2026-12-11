@@ -181,6 +181,10 @@ pub struct DiskLogStore {
     fsync_lock: Arc<Mutex<()>>,
     written_seq: Arc<std::sync::atomic::AtomicU64>,
     synced_seq: Arc<std::sync::atomic::AtomicU64>,
+    /// When non-zero, appends return after the page-cache write and a background
+    /// thread fsyncs every interval (bounded crash-loss window, like RocketMQ's
+    /// async flush). Zero keeps the default per-commit group commit.
+    fsync_interval_ms: u64,
     _lock: Arc<std::fs::File>,
 }
 
@@ -269,8 +273,38 @@ impl DiskLogStore {
             fsync_lock: Arc::new(Mutex::new(())),
             written_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             synced_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            fsync_interval_ms: std::env::var("MQ_RAFT_FSYNC_INTERVAL_MS")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(0),
             _lock: Arc::new(lock_file),
         })
+    }
+
+    fn ensure_flush_thread(&self) {
+        static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        if STARTED.set(()).is_err() {
+            return;
+        }
+        let path = Arc::clone(&self.path);
+        let lock = Arc::clone(&self.fsync_lock);
+        let written = Arc::clone(&self.written_seq);
+        let synced = Arc::clone(&self.synced_seq);
+        let interval = std::time::Duration::from_millis(self.fsync_interval_ms);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(interval);
+            let guard = lock.lock().unwrap();
+            let covered = written.load(std::sync::atomic::Ordering::SeqCst);
+            if synced.load(std::sync::atomic::Ordering::SeqCst) >= covered {
+                continue;
+            }
+            if let Ok(file) = std::fs::OpenOptions::new().append(true).open(&*path) {
+                let _ = file.sync_data();
+                FSYNC_COUNT.fetch_add(1, Ordering::Relaxed);
+            }
+            synced.store(covered, std::sync::atomic::Ordering::SeqCst);
+            drop(guard);
+        });
     }
 
     fn write_record(&self, record: DiskRecord) {
@@ -312,6 +346,12 @@ impl DiskLogStore {
         // every write that reached the page cache before it started, so writers
         // that arrive while another thread is syncing skip their own fsync.
         if !fsync_enabled() {
+            return;
+        }
+        if self.fsync_interval_ms > 0 {
+            // Async flush mode: a background thread owns durability. Spawn it on
+            // the first append so stores that never write pay nothing.
+            self.ensure_flush_thread();
             return;
         }
         let _sync_guard = self.fsync_lock.lock().unwrap();
