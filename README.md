@@ -8,7 +8,7 @@
 - **验收**：`scripts/acceptance.sh quick|full|docker` 均通过（R947 时复核 R943 结果；full 含 `migrate_100k`，docker 含三节点 Raft 故障切换）
 - **协议**：4.9.8 Remoting（官方 Java SDK 互通）与 5.x gRPC（Simple/Push/PushRetry/PushDlq 冒烟）
 - **性能（release，同批中位）**：异步 17,123 vs RocketMQ 15,049 TPS（R929）；同步 8,065 vs 5,056，p99 约 1/3（R907）；详见 [docs/42](docs/42-整体性能指标.md) §8–§9 与 [docs/39](docs/39-性能对标结果.md)
-- **仓库**：`zhangmingze1913/mq-rust`（`main`），tag `v1.0.0`
+- **仓库**：`zhangmingze1913/mq-rust`（`main`），版本 `1.0.0`（tag 由发布流程创建）
 
 ---
 
