@@ -1,9 +1,14 @@
-//! Minimal RocketMQ-compatible Broker for R1.
+//! Broker request processing: Remoting commands, gRPC-side helpers and admin.
+//! Broker 请求处理：Remoting 命令、gRPC 侧辅助逻辑与管理接口。
 //!
-//! Supported commands: SEND_MESSAGE (10 / 310), PULL_MESSAGE (11),
-//! QUERY_CONSUMER_OFFSET (14), UPDATE_CONSUMER_OFFSET (15),
-//! GET_MAX_OFFSET (30), GET_MIN_OFFSET (31), HEART_BEAT (34),
-//! UNREGISTER_CLIENT (35), CONSUMER_SEND_MSG_BACK (36).
+//! `handle_command` dispatches every inbound request code to the store, the
+//! broker-side Raft writer, the transaction/delay machinery or the admin layer.
+//! The hot send path writes through Raft in cluster mode and appends directly to
+//! CommitLog in single-node mode; both paths then wait for the message to be
+//! applied before answering when `MQ_SEND_WAIT_APPLIED` is not `0`.
+//! `handle_command` 把每个入站请求码分派到存储、Broker 侧 Raft 写入、事务/延时逻辑
+//! 或管理接口。集群模式的发送热路径经 Raft 写入，单机模式直接追加 CommitLog；
+//! 在 `MQ_SEND_WAIT_APPLIED` 不为 0 时，两者都会等待消息 apply 后再响应。
 
 use bytes::BytesMut;
 use mq_common::{MqError, Result as MqResult};
@@ -98,6 +103,8 @@ fn rebalance_lock_ttl_ms() -> i64 {
     })
 }
 
+/// Runtime configuration shared by every connection handler.
+/// 每个连接处理任务共享的运行时配置（监听地址、存储、鉴权、TLS、Raft 等）。
 #[derive(Clone)]
 pub struct BrokerConfig {
     pub listen: SocketAddr,
@@ -142,6 +149,7 @@ pub struct BrokerConfig {
 }
 
 /// One plain SEND waiting to be merged into a batched Raft write.
+/// 一条等待合并进批量 Raft 写入的普通 SEND 请求。
 pub struct RaftPending {
     pub command: mq_raft::MessageCommand,
     pub reply: tokio::sync::oneshot::Sender<Result<(), String>>,
@@ -151,6 +159,9 @@ pub struct RaftPending {
 /// `RaftCommand::Batch` entry when the coalescer is running, which lets a single
 /// log fsync cover many client messages; delayed and transactional commands keep
 /// their per-command path.
+/// 通过 Raft 写入消息。开启合并器时，普通 SEND 会合并为一个
+/// `RaftCommand::Batch`，让一次日志 fsync 覆盖多条客户端消息；延时/事务命令仍走
+/// 单条路径。
 pub async fn raft_write(
     config: &BrokerConfig,
     command: mq_raft::MessageCommand,

@@ -1,8 +1,11 @@
 //! Observability facade. Keep the public API stable while the exporter and
 //! tracing backends evolve.
+//! 可观测性门面：保持公共 API 稳定，同时允许 exporter 与 tracing 后端演进。
 //!
 //! The log filter is wrapped in a `reload` layer so operators can change the
 //! runtime log level through the admin gRPC/HTTP surface without a restart.
+//! 日志过滤器使用 `reload` 层，运维可通过 admin gRPC/HTTP 在运行时调整日志级别，
+//! 无需重启进程。
 
 use std::sync::OnceLock;
 

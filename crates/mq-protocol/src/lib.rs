@@ -1,4 +1,8 @@
-//! RocketMQ Remoting wire protocol.
+//! RocketMQ Remoting wire protocol and gRPC bindings.
+//! RocketMQ Remoting 线协议与 gRPC 绑定。
+//!
+//! Frame layout (all integers big-endian):
+//! 帧格式（整数均为大端）：
 //!
 //! Frame layout (all integers big-endian):
 //!

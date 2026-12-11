@@ -1,5 +1,7 @@
 # MQ-rust
 
+**中文** | [English](README.en.md)
+
 > Rust 实现的消息中间件：兼容 **Apache RocketMQ 4.9.8 Remoting 协议与官方 Java SDK**，
 > 同时提供 **5.x gRPC** 接口；内置 CommitLog/ConsumeQueue 存储、事务/延时/重试/顺序消息、
 > **Broker Raft 三副本复制**、TC（事务协调）三副本、Kubernetes 部署资产与可观测性。
@@ -384,6 +386,7 @@ diagrams/           PlantUML / PNG
 | [53-性能基准与优化](docs/53-性能基准与优化.md) / [54-性能瓶颈复核](docs/54-性能瓶颈复核.md) | 干净环境基准、阶段分解与 A/B |
 | [56-性能漂移与代码审查](docs/56-性能漂移与代码审查.md) | 测量方法、漂移分析与审查结论 |
 | [57-RocketMQ 源码对比](docs/57-RocketMQ源码对比.md) | 4.9.8/5.x 命令、消费、心跳、校验对齐 |
+| [60-核心代码导读](docs/60-核心代码导读.md) | 核心模块地图、关键不变量与中英文注释约定 |
 | [17-运维手册](docs/17-运维手册.md) | 部署、升级、故障处理 |
 
 ## 12. 历史与边界

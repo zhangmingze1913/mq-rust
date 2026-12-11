@@ -1,8 +1,11 @@
 //! RocketMQ 4.9.8 remoting client: producer send + pull consumer.
+//! RocketMQ 4.9.8 Remoting 客户端：生产者发送与拉取消费者。
 //!
 //! The wire format is the standard length-prefixed `RemotingCommand` frame from
 //! `mq-protocol`, so this client talks to a real RocketMQ 4.9.8 broker/namesrv
 //! as well as to mq-rust itself.
+//! 线格式为 `mq-protocol` 的标准 `RemotingCommand` 长度前缀帧，可与真实
+//! RocketMQ 4.9.8 broker/namesrv 以及 mq-rust 互通。
 
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Mutex;

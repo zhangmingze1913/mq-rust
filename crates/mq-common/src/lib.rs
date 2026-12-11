@@ -1,7 +1,9 @@
 //! Common types, configuration and errors shared by all MQ-rust crates.
+//! 所有 MQ-rust crate 共用的类型、配置与错误。
 //!
 //! Keep this crate free of Tokio / network / storage dependencies so it can be
 //! used by clients, servers and tooling alike.
+//! 本 crate 不依赖 Tokio/网络/存储，客户端、服务端与工具均可复用。
 
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};

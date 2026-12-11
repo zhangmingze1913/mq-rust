@@ -1,4 +1,13 @@
-//! Tiny admin HTTP endpoint for R3 transaction status and operator actions.
+//! Admin HTTP endpoints: health/readiness, stats, Raft state, transactions,
+//! checkpoints, index queries, traces and controller/fence actions.
+//! 管理 HTTP 端点：健康/就绪、统计、Raft 状态、事务、checkpoint、索引查询、
+//! 轨迹以及 controller/fence 操作。
+//!
+//! The endpoints are side-effect-light by default; mutating handlers (checkpoint,
+//! abort, fence, transaction intervention) are intended for operators and are
+//! documented in the operations handbook.
+//! 端点默认只读；会改变状态的 handler（checkpoint、abort、fence、事务干预）面向
+//! 运维人员，语义见运维手册。
 //!
 //! `GET  /tx`                    -> JSON array of pending half transactions
 //! `POST /tx/{id}/commit`        -> manually commit a half transaction

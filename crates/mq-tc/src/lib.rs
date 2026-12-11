@@ -1,10 +1,13 @@
-//! MQ-rust Transaction Coordinator (TC) 锟?Raft-backed state machine skeleton.
+//! MQ-rust Transaction Coordinator (TC): a Raft-backed transaction state machine.
+//! MQ-rust 事务协调器（TC）：基于 Raft 的事务状态机。
 //!
-//! This first version runs a **single Raft node** using openraft's in-memory
-//! store. The API is intentionally small: prepare / commit / rollback / status.
-//! The state machine value is a JSON status string inside `ClientRequest.status`.
-//!
-//! Multi-node networking and persistent log storage are the next step.
+//! A TC group keeps the transaction status in a replicated log and exposes a
+//! small API: prepare / commit / rollback / status. The state machine value is a
+//! JSON status string inside `ClientRequest.status`; the broker calls the TC over
+//! HTTP and falls back to its local outbox when the TC is unreachable.
+//! TC 组将事务状态保存在复制日志中，提供 prepare/commit/rollback/status 接口；
+//! 状态机值为 `ClientRequest.status` 中的 JSON 字符串。Broker 通过 HTTP 调用 TC，
+//! TC 不可达时回退到本地 outbox 对账。
 
 pub mod log;
 pub mod state;

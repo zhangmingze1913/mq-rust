@@ -1,9 +1,12 @@
 //! Transaction state machine shared by the broker and the transaction
 //! coordinator.
+//! Broker 与事务协调器共用的事务状态机。
 //!
 //! The WAL / Raft integration lives above this module: it must persist the
 //! transition before the in-memory state is changed. Keeping the transition
 //! rules here makes them property-testable without IO.
+//! WAL/Raft 集成在本模块之上：必须先持久化状态迁移再修改内存状态；把迁移规则
+//! 放在这里可以在无 IO 的情况下做属性测试。
 
 use mq_common::{MqError, Result};
 

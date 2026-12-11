@@ -1,4 +1,13 @@
-//! Broker scaffold. R1 wires this to the Remoting server and store.
+//! mq-broker: RocketMQ-compatible Remoting/gRPC broker, storage and Raft.
+//! mq-broker：兼容 RocketMQ 的 Remoting/gRPC Broker、存储编排与 Raft 复制。
+//!
+//! The Remoting port serves the 4.9.8 protocol, the gRPC port serves 5.x calls,
+//! and the admin/metrics ports expose operational state. In cluster mode writes
+//! go through the broker-local Raft group, apply to CommitLog/ConsumeQueue, and
+//! only the leader registers with the nameserver.
+//! Remoting 端口处理 4.9.8 协议，gRPC 端口处理 5.x 调用，admin/metrics 端口提供
+//! 运维状态；集群模式下写入经本机 Raft 组提交并 apply 到 CommitLog/ConsumeQueue，
+//! 且仅 leader 注册到 nameserver。
 
 #![recursion_limit = "256"]
 

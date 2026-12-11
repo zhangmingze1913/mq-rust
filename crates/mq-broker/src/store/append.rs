@@ -1,4 +1,5 @@
-//! Append and registration paths, including consume-queue writes.
+//! Append and topic-registration paths, including consume-queue writes.
+//! 追加与 topic 注册路径，包括 ConsumeQueue 写入。
 
 use super::*;
 

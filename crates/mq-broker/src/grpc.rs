@@ -1,4 +1,11 @@
-//! gRPC admin service (optional, `--grpc-listen`).
+//! gRPC services: 5.x Messaging API plus admin/telemetry.
+//! gRPC 服务：5.x Messaging API 与管理/遥测接口。
+//!
+//! The same server exposes the RocketMQ 5.x `MessagingService` (send/receive/ack/
+//! offsets/transactions) and the admin RPCs. TLS and the ACL layer are applied at
+//! the transport boundary, matching the Remoting side.
+//! 同一服务同时暴露 RocketMQ 5.x `MessagingService`（发送/接收/ack/位点/事务）与
+//! 管理 RPC；TLS 与 ACL 在传输边界生效，与 Remoting 侧一致。
 
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;

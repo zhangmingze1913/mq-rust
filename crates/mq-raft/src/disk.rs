@@ -1,8 +1,13 @@
-//! Minimal durable Raft log store.
+//! Durable Raft log store backed by append-only segment files.
+//! 基于只追加段文件的持久化 Raft 日志存储。
 //!
-//! New logs are length-prefixed `bincode` records. Legacy JSONL logs are
-//! replayed on open (including membership entries) and rewritten on the next
-//! compaction.
+//! Records are length-prefixed incode; legacy JSONL logs are replayed on open
+//! (including membership entries) and rewritten on the next compaction. Appends
+//! are persisted with group-commit fsync, or with periodic flushing when
+//! MQ_RAFT_FSYNC_INTERVAL_MS is set.
+//! 记录使用长度前缀 incode；旧 JSONL 日志在打开时回放（含成员变更）并在下次
+//! 压缩时重写。追加采用组提交 fsync；设置 MQ_RAFT_FSYNC_INTERVAL_MS 时改为
+//! 周期刷盘。
 
 use std::fmt::Debug;
 use std::io::{self, Write};

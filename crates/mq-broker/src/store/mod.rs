@@ -1,8 +1,15 @@
-//! In-memory topic/queue store for the R1 compatibility milestone.
+//! Broker store orchestration over `mq-store`: topics/queues, CommitLog,
+//! ConsumeQueue, indexes, offsets and Raft apply.
+//! Broker 存储编排（基于 `mq-store`）：topic/queue、CommitLog、ConsumeQueue、
+//! 索引、消费位点与 Raft apply。
 //!
-//! The production store is `mq-store` (CommitLog + ConsumeQueue). R1 keeps the
-//! protocol surface honest first: Java SDK -> broker -> pull -> Java SDK. The
-//! `StoredMessage` shape is already the one the CommitLog will persist.
+//! `BrokerStore` keeps the in-memory topic view, routes appends to the sharded
+//! CommitLog writer, maintains CQ/index entries and persists consumer offsets.
+//! Startup can replay the CommitLog or, in lazy mode, seed lengths from the CQ
+//! files; Raft apply calls the same append/batch paths.
+//! `BrokerStore` 维护内存 topic 视图，把追加写入分片 CommitLog，维护 CQ/索引并
+//! 持久化消费位点。启动时可回放 CommitLog，或在 lazy 模式下从 CQ 恢复长度；
+//! Raft apply 复用同一套 append/批量路径。
 
 use bytes::Bytes;
 use mq_common::{MqError, Result};
@@ -656,6 +663,8 @@ mod lite_subscription_tests;
 #[cfg(test)]
 mod tests;
 
+/// Broker store: topics/queues, CommitLog, ConsumeQueue, indexes and offsets.
+/// Broker 存储：topic/queue 元数据、CommitLog、ConsumeQueue、索引与消费位点。
 pub struct BrokerStore {
     topics: RwLock<HashMap<String, Arc<RwLock<TopicState>>>>,
     /// Per-topic permission bits (R799): 4 = read, 6 = read+write.

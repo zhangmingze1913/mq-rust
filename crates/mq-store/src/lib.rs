@@ -1,8 +1,12 @@
-//! Storage primitives: an append-only CommitLog and a fixed-size ConsumeQueue.
+//! Storage primitives: CommitLog, ConsumeQueue and message indexes.
+//! 存储原语：CommitLog、ConsumeQueue 与消息索引。
 //!
-//! This is the R1 foundation. It deliberately uses plain `std::fs` positioned
-//! IO so it is easy to test on Windows and Linux; the production path will
-//! replace the inner read/write loops with `memmap2` + `positioned-io`.
+//! CommitLog segments are append-only and CRC checked; ConsumeQueue entries are
+//! fixed-size and persisted; the index log backs msgId/key lookups (4.9.8
+//! `index/` files are read with a scan fallback). Mmap and sharded writers keep
+//! the write path off the blocking thread pool.
+//! CommitLog 段只追加并带 CRC；ConsumeQueue 定长持久化；索引日志支撑 msgId/key
+//! 查询（4.9.8 `index/` 走扫描回退）。mmap 与分片写入避免占用阻塞线程池。
 
 use crc32c::crc32c;
 use memmap2::Mmap;
@@ -50,6 +54,8 @@ pub enum RecordFormat {
 
 /// Append-only log with CRC-protected, length-prefixed records.
 /// Records are rotated across segment files (`<base>`, `<base>.1`, ...).
+/// Append-only CommitLog over preallocated, CRC-checked segment files.
+/// 基于预分配、CRC 校验段文件的只追加 CommitLog。
 pub struct CommitLog {
     path: PathBuf,
     segments: Vec<CommitSegment>,

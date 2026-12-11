@@ -1,4 +1,13 @@
 //! Nameserver routing table.
+//! NameServer 路由表。
+//!
+//! Brokers register through REGISTER_BROKER (which doubles as the 30s heartbeat)
+//! and are removed with UNREGISTER_BROKER; GET_ROUTEINFO_BY_TOPIC answers from
+//! this table. In Raft mode only the leader registers, so a replica cannot appear
+//! as an independent broker and duplicate consumption cannot happen.
+//! Broker 通过 REGISTER_BROKER 注册（同时作为 30s 心跳），通过 UNREGISTER_BROKER
+//! 注销；GET_ROUTEINFO_BY_TOPIC 从该表返回路由。Raft 模式下仅 leader 注册，
+//! 副本不会作为独立 broker 暴露，从而避免重复消费。
 //!
 //! Brokers register through the Remoting protocol (`REGISTER_BROKER`, which in
 //! RocketMQ doubles as the 30s heartbeat), can be removed with

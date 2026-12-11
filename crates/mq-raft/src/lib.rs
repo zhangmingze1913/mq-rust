@@ -1,8 +1,13 @@
-//! Raft-backed message log (prototype for docs/25).
+//! Raft-backed replication for broker messages (docs/25).
+//! Broker 消息复制的 Raft 实现（见 docs/25）。
 //!
-//! The command payload is encoded into `openraft_memstore::ClientRequest.status`;
-//! the state machine decodes it into [`MessageCommand`] and appends to an
-//! in-memory log. Broker persistence integration is a later step.
+//! `MessageRaft` wraps openraft with a file-backed log and snapshots. Client
+//! writes are encoded as `MessageCommand` (single or batch); the state machine
+//! applies them to the broker store. Log writes support group-commit fsync and an
+//! optional interval-flush mode, and RPC connections are pooled per peer/kind.
+//! `MessageRaft` 基于 openraft，使用文件日志与快照；客户端写入编码为
+//! `MessageCommand`（单条/批量），由状态机 apply 到 broker store。日志写入支持
+//! 组提交 fsync 与可选间隔刷盘模式，RPC 连接按 peer/请求类型复用。
 
 use futures::TryStreamExt;
 use openraft::async_runtime::watch::WatchReceiver;
@@ -976,6 +981,8 @@ async fn handle(mut stream: TcpStream, raft: Raft) -> std::io::Result<()> {
     }
 }
 
+/// Raft node that replicates [`MessageCommand`] writes into the broker store.
+/// 将 [`MessageCommand`] 写入复制到 broker store 的 Raft 节点。
 pub struct MessageRaft {
     node_id: u64,
     raft: Raft,
@@ -1306,6 +1313,8 @@ impl MessageRaft {
         None
     }
 
+    /// Append one command through Raft and wait until it is committed.
+    /// 追加一条命令并等待其提交（仅 leader 可写；非 leader 返回错误）。
     pub async fn write(&self, cmd: MessageCommand) -> Result<(), String> {
         let req = ClientRequest {
             client: cmd.msg_id.clone(),
@@ -1315,6 +1324,8 @@ impl MessageRaft {
         self.client_write_or_forward(req).await
     }
 
+    /// Append a batch of commands as one Raft entry and wait for commit.
+    /// 将一批命令作为单个 Raft 条目追加并等待提交。
     pub async fn write_batch(&self, messages: Vec<MessageCommand>) -> Result<(), String> {
         let client = messages
             .first()
