@@ -6,6 +6,7 @@
   tcc*.pids/ids、tcout*.txt、version.jsh），并在 .gitignore 中忽略，避免测试/演练再次弄脏工作区；
 - Raft 发送热路径缓存 MQ_SEND_WAIT_APPLIED（OnceLock），避免每条消息读取环境变量；
   wait_applied 的轮询次数/超时提取为命名常量，并修正过时注释；
+- cargo machete 清理未使用的 	racing 依赖（mq-observability、mq-tc）；
 - 361 tests、clippy、docs 门禁保持通过。
 
 ## 1.0.0 — 2026-12-11（R1002 发布）

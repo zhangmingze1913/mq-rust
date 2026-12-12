@@ -984,7 +984,6 @@ dependencies = [
 name = "mq-observability"
 version = "1.0.0"
 dependencies = [
- "tracing",
  "tracing-subscriber",
 ]
 
@@ -1035,7 +1034,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "tracing",
 ]
 
 [[package]]
