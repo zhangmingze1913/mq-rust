@@ -19,5 +19,8 @@ tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
 
+[dev-dependencies]
+mq-broker = { path = "../mq-broker" }
+
 [build-dependencies]
 tonic-build = "0.12"

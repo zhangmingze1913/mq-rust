@@ -1,0 +1,217 @@
+#![allow(clippy::all)]
+//! End-to-end: 5.x gRPC client -> mqproxy -> real broker gRPC service.
+//!
+//! Covers QueryRoute, SendMessage forwarding, ReceiveMessage streaming (which
+//! allocates an invisible lease and returns a receipt handle), and AckMessage
+//! forwarding. The broker runs in-process with an empty store; mqproxy is the
+//! binary under test.
+
+use std::collections::HashMap;
+use std::net::TcpListener;
+use std::sync::Arc;
+use std::time::Duration;
+
+use mq_broker::metrics::Metrics;
+use mq_broker::store::BrokerStore;
+use tokio::process::Command;
+use tonic::transport::{Channel, Endpoint};
+
+mod pb {
+    tonic::include_proto!("apache.rocketmq.v2");
+}
+
+use pb::messaging_service_client::MessagingServiceClient;
+use pb::receive_message_response::Content;
+use pb::{
+    AckMessageEntry, AckMessageRequest, FilterExpression, FilterType, Message,
+    QueryRouteRequest, ReceiveMessageRequest, Resource, SendMessageRequest, SystemProperties,
+};
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+async fn wait_channel(url: &str) -> Channel {
+    for _ in 0..120 {
+        if let Ok(channel) = Endpoint::from_shared(url.to_string())
+            .unwrap()
+            .connect()
+            .await
+        {
+            return channel;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("channel not ready: {url}");
+}
+
+fn now_timestamp() -> prost_types::Timestamp {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    prost_types::Timestamp {
+        seconds: now.as_secs() as i64,
+        nanos: now.subsec_nanos() as i32,
+    }
+}
+
+fn test_message(topic: &str) -> Message {
+    Message {
+        topic: Some(Resource {
+            resource_namespace: "".into(),
+            name: topic.into(),
+        }),
+        user_properties: HashMap::new(),
+        system_properties: Some(SystemProperties {
+            tag: Some("tagA".into()),
+            keys: Vec::new(),
+            message_id: String::new(),
+            body_digest: None,
+            body_encoding: 0,
+            message_type: 0,
+            born_timestamp: Some(now_timestamp()),
+            born_host: "127.0.0.1".into(),
+            store_timestamp: None,
+            store_host: String::new(),
+            delivery_timestamp: None,
+            receipt_handle: None,
+            queue_id: 0,
+            queue_offset: None,
+            invisible_duration: None,
+            delivery_attempt: None,
+            message_group: None,
+            trace_context: None,
+            orphaned_transaction_recovery_duration: None,
+            dead_letter_queue: None,
+        }),
+        body: b"proxy-pop-body".to_vec(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn proxy_forwards_send_receive_ack() {
+    let broker_port = free_port();
+    let proxy_port = free_port();
+    let broker_addr: std::net::SocketAddr = format!("127.0.0.1:{broker_port}").parse().unwrap();
+    let broker_url = format!("http://127.0.0.1:{broker_port}");
+    let proxy_url = format!("http://127.0.0.1:{proxy_port}");
+
+    let store = Arc::new(BrokerStore::new(4));
+    let metrics = Arc::new(Metrics::default());
+    let advertise = Arc::new(format!("127.0.0.1:{broker_port}"));
+    tokio::spawn(async move {
+        let _ = mq_broker::grpc::serve(
+            broker_addr,
+            store,
+            metrics,
+            None,
+            advertise,
+            None,
+            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(Vec::new()),
+        )
+        .await;
+    });
+
+    let _ = wait_channel(&broker_url).await;
+    let child = Command::new(env!("CARGO_BIN_EXE_mqproxy"))
+        .args([
+            "--grpc-listen",
+            &format!("127.0.0.1:{proxy_port}"),
+            "--broker-grpc",
+            &broker_url,
+            "--broker-name",
+            "proxy-e2e",
+            "--queues",
+            "2",
+        ])
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn mqproxy");
+    let _guard = child;
+
+    let proxy_channel = wait_channel(&proxy_url).await;
+    let mut client = MessagingServiceClient::new(proxy_channel);
+
+    let route = client
+        .query_route(QueryRouteRequest {
+            topic: Some(Resource {
+                resource_namespace: "".into(),
+                name: "ProxyPopTopic".into(),
+            }),
+            endpoints: None,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(route.message_queues.len(), 2);
+
+    let sent = client
+        .send_message(SendMessageRequest {
+            messages: vec![test_message("ProxyPopTopic")],
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(sent.status.unwrap().code, pb::Code::Ok as i32);
+    assert!(!sent.entries[0].message_id.is_empty());
+
+    let queue = route.message_queues[0].clone();
+    let mut stream = client
+        .receive_message(ReceiveMessageRequest {
+            group: Some(Resource {
+                resource_namespace: "".into(),
+                name: "proxy-e2e-group".into(),
+            }),
+            message_queue: Some(queue),
+            filter_expression: Some(FilterExpression {
+                r#type: FilterType::Tag as i32,
+                expression: "*".into(),
+            }),
+            batch_size: 1,
+            invisible_duration: Some(prost_types::Duration {
+                seconds: 10,
+                nanos: 0,
+            }),
+            auto_renew: false,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+
+    let mut delivered = None;
+    while let Some(frame) = stream.message().await.expect("receive frame") {
+        if let Some(Content::Message(message)) = frame.content {
+            delivered = Some(message);
+            break;
+        }
+    }
+    let message = delivered.expect("delivered message");
+    let system = message.system_properties.expect("system properties");
+    let receipt = system.receipt_handle.expect("receipt handle");
+
+    let ack = client
+        .ack_message(AckMessageRequest {
+            group: Some(Resource {
+                resource_namespace: "".into(),
+                name: "proxy-e2e-group".into(),
+            }),
+            topic: Some(Resource {
+                resource_namespace: "".into(),
+                name: "ProxyPopTopic".into(),
+            }),
+            entries: vec![AckMessageEntry {
+                message_id: system.message_id.clone(),
+                receipt_handle: receipt,
+                lite_topic: None,
+            }],
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(ack.status.unwrap().code, pb::Code::Ok as i32);
+}
