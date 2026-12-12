@@ -1114,6 +1114,7 @@ async fn handle_pop_message(
     let invisible = pop_ext_i64(ext, "invisibleTime", 60_000).max(1);
     let poll = pop_ext_i64(ext, "pollTime", 0);
     let attempt = pop_ext(ext, "attemptId");
+    let ordered = pop_ext(ext, "order").eq_ignore_ascii_case("true");
     let pop_time = mq_common::now_ms();
     let mut body = Vec::new();
     let mut delivered = 0usize;
@@ -1137,6 +1138,11 @@ async fn handle_pop_message(
             }
             let key = crate::pop::LeaseKey::new(&group, &topic, queue_id, message.queue_offset);
             if pop_leases().is_invisible(&key, now) {
+                if ordered {
+                    // Ordered POP never skips over an in-flight message.
+                    // 顺序 POP 不允许越过仍在途的消息。
+                    break;
+                }
                 continue;
             }
             pop_leases().reserve(
@@ -1208,11 +1214,14 @@ fn handle_pop_ack(
         );
     };
     let queue_id = pop_ext_i64(ext, "queueId", extra.queue_id as i64) as i32;
+    let attempt = pop_ext(ext, "attemptId");
     let key = crate::pop::LeaseKey::new(&group, &topic, queue_id, extra.msg_offset);
-    pop_leases().ack(&key, std::time::Instant::now());
-    let target = extra.msg_offset.saturating_add(1);
-    if target > config.store.query_offset(&group, &topic, queue_id) {
-        config.store.update_offset(&group, &topic, queue_id, target);
+    let acked = pop_leases().ack_with_attempt(&key, &attempt, std::time::Instant::now());
+    if acked {
+        let target = extra.msg_offset.saturating_add(1);
+        if target > config.store.query_offset(&group, &topic, queue_id) {
+            config.store.update_offset(&group, &topic, queue_id, target);
+        }
     }
     Ok(RemotingCommand::response(response_code::SUCCESS, opaque))
 }

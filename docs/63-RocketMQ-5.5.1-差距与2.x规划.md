@@ -213,6 +213,8 @@
   `CHANGE_MESSAGE_INVISIBLE_TIME(200053)` 延长租约；extraInfo 采用 5.5.1
   `ExtraInfoUtil` 的空格分隔格式并有 roundtrip 单测；POP 支持一次长轮询
   （`pollTime`，上限 `long_poll_max_ms`），并在每次 POP 前回收过期租约；
+  `order=true` 时队头不可见即停止（顺序 POP），`ACK_MESSAGE` 支持 `attemptId`
+  校验（不匹配时保留租约）；
 - 新增 `PopLeaseManager`（内存租约表）：reserve/is_invisible/change_invisible/ack/
   revive_expired/len，覆盖不可见时间、确认与过期回收；单测验证生命周期；
   已接入 Remoting POP 处理器（每次 POP 前清理过期租约）；

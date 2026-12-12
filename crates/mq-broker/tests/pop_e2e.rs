@@ -69,6 +69,15 @@ fn spawn_broker(dir: &std::path::Path, port: u16) -> Child {
 }
 
 fn pop_request(group: &str, topic: &str, max: i32) -> RemotingCommand {
+    pop_request_with_order(group, topic, max, false)
+}
+
+fn pop_request_with_order(
+    group: &str,
+    topic: &str,
+    max: i32,
+    ordered: bool,
+) -> RemotingCommand {
     let mut cmd = RemotingCommand::request(request_code::POP_MESSAGE, 1);
     cmd.put_ext("consumerGroup", group);
     cmd.put_ext("topic", topic);
@@ -77,6 +86,9 @@ fn pop_request(group: &str, topic: &str, max: i32) -> RemotingCommand {
     cmd.put_ext("invisibleTime", "60000");
     cmd.put_ext("pollTime", "0");
     cmd.put_ext("attemptId", "");
+    if ordered {
+        cmd.put_ext("order", "true");
+    }
     cmd
 }
 
@@ -162,6 +174,53 @@ fn remoting_pop_ack_and_change_invisible() {
     let messages = decode_messages(&response.body);
     assert_eq!(messages.len(), 1, "only the third message should be visible");
     assert_eq!(messages[0].queue_offset, 2);
+
+    // Ordered POP must not skip the in-flight head message.
+    // 顺序 POP 不得越过仍在途的队头消息。
+    let ordered_topic = "pop-order-topic";
+    for seq in 0..2 {
+        runtime
+            .block_on(producer.send(Message::new(ordered_topic, format!("ordered-{seq}"))))
+            .unwrap();
+    }
+    let first = runtime
+        .block_on(invoke(
+            &addr,
+            pop_request_with_order("pop-order-group", ordered_topic, 1, true),
+        ))
+        .expect("ordered pop");
+    let first_messages = decode_messages(&first.body);
+    assert_eq!(first_messages.len(), 1);
+    assert_eq!(first_messages[0].queue_offset, 0);
+
+    let blocked = runtime
+        .block_on(invoke(
+            &addr,
+            pop_request_with_order("pop-order-group", ordered_topic, 1, true),
+        ))
+        .expect("ordered pop blocked");
+    assert!(
+        decode_messages(&blocked.body).is_empty(),
+        "ordered POP must block behind the in-flight head"
+    );
+
+    let mut ack = RemotingCommand::request(request_code::ACK_MESSAGE, 4);
+    ack.put_ext("consumerGroup", "pop-order-group");
+    ack.put_ext("topic", ordered_topic);
+    ack.put_ext("queueId", "0");
+    ack.put_ext("extraInfo", extra_info(&first_messages[0]));
+    let ack_response = runtime.block_on(invoke(&addr, ack)).expect("ack ordered");
+    assert_eq!(ack_response.code, response_code::SUCCESS);
+
+    let next = runtime
+        .block_on(invoke(
+            &addr,
+            pop_request_with_order("pop-order-group", ordered_topic, 1, true),
+        ))
+        .expect("ordered pop next");
+    let next_messages = decode_messages(&next.body);
+    assert_eq!(next_messages.len(), 1);
+    assert_eq!(next_messages[0].queue_offset, 1);
 
     let _ = child.kill();
     let _ = child.wait();

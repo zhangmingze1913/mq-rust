@@ -173,19 +173,25 @@ impl PopLeaseManager {
     /// Acknowledge the message, removing its lease. Returns false when the lease
     /// was already gone or expired.
     /// 确认消息并移除租约；租约已不存在或已过期时返回 false。
-    pub(crate) fn ack(&self, key: &LeaseKey, now: Instant) -> bool {
+    /// Acknowledge with attempt-id validation: an empty attempt matches any
+    /// lease, a non-empty one must equal the reserved attempt.
+    /// 带 attempt-id 校验的确认：空 attempt 匹配任意租约，非空时必须与预留值一致。
+    pub(crate) fn ack_with_attempt(&self, key: &LeaseKey, attempt: &str, now: Instant) -> bool {
         let mut leases = self.leases.lock().expect("pop lease lock");
-        match leases.get(key) {
-            Some(lease) if lease.visible_at > now => {
-                leases.remove(key);
-                true
-            }
-            Some(_) => {
-                leases.remove(key);
-                false
-            }
-            None => false,
+        let Some(lease) = leases.get(key) else {
+            return false;
+        };
+        if lease.visible_at <= now {
+            leases.remove(key);
+            return false;
         }
+        if !attempt.is_empty() && lease.attempt_id != attempt {
+            // Wrong attempt: keep the lease so the rightful owner can still ack.
+            // attempt 不匹配：保留租约，合法持有者仍可确认。
+            return false;
+        }
+        leases.remove(key);
+        true
     }
 
     /// Remove and return leases whose invisible window has elapsed, so the caller
@@ -262,9 +268,9 @@ mod tests {
             .change_invisible(&key, Duration::from_secs(30), now)
             .is_some());
         assert!(manager.is_invisible(&key, now + Duration::from_secs(20)));
-        assert!(manager.ack(&key, now + Duration::from_secs(1)));
+        assert!(manager.ack_with_attempt(&key, "", now + Duration::from_secs(1)));
         assert_eq!(manager.len(), 0);
-        assert!(!manager.ack(&key, now));
+        assert!(!manager.ack_with_attempt(&key, "", now));
 
         manager.reserve(key.clone(), Duration::from_secs(5), "attempt-2", now);
         let expired = manager.revive_expired(now + Duration::from_secs(6));
