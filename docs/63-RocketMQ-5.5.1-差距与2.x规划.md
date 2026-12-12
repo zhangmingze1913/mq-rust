@@ -209,7 +209,8 @@
   revive_expired/len，覆盖不可见时间、确认与过期回收；单测验证生命周期
   （当前由 `#![allow(dead_code)]` 暂存，下一步接入 Remoting POP_MESSAGE 处理器）；
 - 新增 Proxy 全链路 e2e：真实 broker gRPC + `mqproxy` + 生成客户端，覆盖
-  QueryRoute→SendMessage→ReceiveMessage（不可见租约+收据）→AckMessage；
+  QueryRoute→SendMessage→ReceiveMessage（不可见租约+收据）→AckMessage；并断言
+  重复 ack 不成功、ack 后不重投（POP 语义正确性）；
 - 新增 Proxy 端到端测试 `crates/mq-proxy/tests/proxy_smoke.rs`：启动 `mqproxy` 二进制，
   通过 gRPC 调用 QueryRoute 断言队列数/broker 端点（上游关闭端口，验证 lazy connect）；
 - 版本保持 `1.0.0`；Proxy 尚未接入 POP/Lite/Timer/Controller/Tiered。
