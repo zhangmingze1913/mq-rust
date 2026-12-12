@@ -69,6 +69,7 @@ Producer / Consumer（RocketMQ Java SDK 4.9.8 / 5.x gRPC）
 | NameServer 动态路由（注册/心跳/路由查询） | ✅ 仅 Raft leader 注册，故障切换即时更新 |
 | 307 请求代理（clientId 定向） | ✅ |
 | 5.x Proxy（`mqproxy`，`crates/mq-proxy`） | ⏳ QueryRoute + 一元/Receive/Pull/Telemetry 转发；POP 待实现 |
+| LiteTopic/LMQ（管理面） | ⏳ `%LMQ%` 命名、订阅注册表、`LITE_SUBSCRIPTION_CTL`/`GET_LITE_GROUP_INFO`；LMQ 存储/分发待实现 |
 | POP 消费（Remoting 基础） | ⏳ `POP_MESSAGE`/`ACK_MESSAGE`/`CHANGE_MESSAGE_INVISIBLE_TIME` 已接入租约、`POP_CK`、顺序 POP、attempt 校验、重投与 DLQ、后台 revive 调度（`MQ_POP_REVIVE_INTERVAL_MS`）、`setConsumeMode`（持久化到 broker-kv） |
 | Rust 客户端 `mq-client` | ✅ 发送/拉取/路由缓存 |
 

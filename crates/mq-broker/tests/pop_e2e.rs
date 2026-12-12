@@ -328,6 +328,81 @@ fn remoting_pop_ack_and_change_invisible() {
     let retry_response = runtime.block_on(invoke(&addr, retry)).expect("retry topic");
     assert_eq!(retry_response.code, response_code::NO_PERMISSION);
 
+    // LiteTopic subscription control: COMPLETE_ADD replaces the set, PARTIAL_REMOVE
+    // drops one entry, COMPLETE_REMOVE clears the group.
+    // LiteTopic 订阅控制：COMPLETE_ADD 替换集合、PARTIAL_REMOVE 删除单个、COMPLETE_REMOVE 清空。
+    let lite_ctl = |action: &str, topics: &[&str]| -> RemotingCommand {
+        let mut cmd = RemotingCommand::request(request_code::LITE_SUBSCRIPTION_CTL, 9);
+        cmd.body = serde_json::to_vec(&serde_json::json!({
+            "subscriptionSet": [{
+                "action": action,
+                "group": "lite-group",
+                "topic": topic,
+                "liteTopicSet": topics,
+            }]
+        }))
+        .unwrap()
+        .into();
+        cmd
+    };
+
+    let ctl = runtime
+        .block_on(invoke(&addr, lite_ctl("COMPLETE_ADD", &["a", "b"])))
+        .expect("lite complete add");
+    assert_eq!(ctl.code, response_code::SUCCESS);
+    let info = runtime
+        .block_on(invoke(&addr, {
+            let mut cmd = RemotingCommand::request(request_code::GET_LITE_GROUP_INFO, 10);
+            cmd.body = serde_json::to_vec(&serde_json::json!({"group": "lite-group"}))
+                .unwrap()
+                .into();
+            cmd
+        }))
+        .expect("lite info");
+    let info: serde_json::Value = serde_json::from_slice(&info.body).unwrap();
+    assert_eq!(
+        info.get("liteTopicSet").unwrap().as_array().unwrap().len(),
+        2
+    );
+
+    runtime
+        .block_on(invoke(&addr, lite_ctl("PARTIAL_REMOVE", &["a"])))
+        .expect("lite partial remove");
+    let info = runtime
+        .block_on(invoke(&addr, {
+            let mut cmd = RemotingCommand::request(request_code::GET_LITE_GROUP_INFO, 11);
+            cmd.body = serde_json::to_vec(&serde_json::json!({"group": "lite-group"}))
+                .unwrap()
+                .into();
+            cmd
+        }))
+        .expect("lite info after remove");
+    let info: serde_json::Value = serde_json::from_slice(&info.body).unwrap();
+    assert_eq!(
+        info.get("liteTopicSet").unwrap().as_array().unwrap(),
+        &vec![serde_json::json!("b")]
+    );
+
+    runtime
+        .block_on(invoke(&addr, lite_ctl("COMPLETE_REMOVE", &[])))
+        .expect("lite complete remove");
+    let info = runtime
+        .block_on(invoke(&addr, {
+            let mut cmd = RemotingCommand::request(request_code::GET_LITE_GROUP_INFO, 12);
+            cmd.body = serde_json::to_vec(&serde_json::json!({"group": "lite-group"}))
+                .unwrap()
+                .into();
+            cmd
+        }))
+        .expect("lite info after clear");
+    let info: serde_json::Value = serde_json::from_slice(&info.body).unwrap();
+    assert!(info
+        .get("liteTopicSet")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .is_empty());
+
     // Restart the broker on the same store root: the mode must be reloaded from
     // broker-kv.json.
     // 使用同一存储目录重启 broker：模式应从 broker-kv.json 恢复。

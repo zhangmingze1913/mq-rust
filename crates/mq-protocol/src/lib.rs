@@ -354,6 +354,10 @@ pub mod request_code {
     // 5.x 消费模式管理（PULL/POP）请求码。
     pub const SET_MESSAGE_REQUEST_MODE: i32 = 401;
     pub const GET_ALL_MESSAGE_REQUEST_MODE: i32 = 402;
+    // 5.x LiteTopic subscription control / info.
+    // 5.x LiteTopic 订阅控制/查询。
+    pub const LITE_SUBSCRIPTION_CTL: i32 = 200071;
+    pub const GET_LITE_GROUP_INFO: i32 = 200078;
     pub const SEND_MESSAGE_V2: i32 = 310;
     pub const SEND_BATCH_MESSAGE: i32 = 320;
     pub const PULL_MESSAGE: i32 = 11;

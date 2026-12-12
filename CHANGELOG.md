@@ -14,6 +14,7 @@
 - POP 重投计数与 DLQ：过期租约按 `MQ_POP_MAX_ATTEMPTS` 移入 `%DLQ%<group>`，e2e 覆盖；
 - 后台 POP reviver（`MQ_POP_REVIVE_INTERVAL_MS`，默认 1000）独立回收过期租约；
 - 新增 `mq-lite`：`%LMQ%` 命名、lite 组元数据、带配额订阅注册表（3 个单测）；
+- LiteTopic 管理面：200071 订阅控制（PARTIAL/COMPLETE ADD/REMOVE）、200078 组信息，e2e 覆盖；
 - 新增 `mq-timer`：5.x TimerWheel（insert/remove/advance，3 个单测）+ TimerLog
   （append/replay/recover_into、尾部截断，3 个单测）；
 - `setConsumeMode`：401 设置 PULL/POP（拒绝 `%RETRY%`）、402 读回，持久化到

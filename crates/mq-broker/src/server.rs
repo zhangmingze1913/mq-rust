@@ -1088,6 +1088,111 @@ fn pull_response(
     resp
 }
 
+/// Process-wide lite subscription registry (5.x LiteTopic).
+/// 进程级 lite 订阅注册表（5.x LiteTopic）。
+fn lite_subscriptions() -> &'static mq_lite::LiteSubscriptionRegistry {
+    static REGISTRY: std::sync::OnceLock<mq_lite::LiteSubscriptionRegistry> =
+        std::sync::OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let quota = std::env::var("MQ_LITE_MAX_SUBSCRIPTIONS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|limit| *limit > 0)
+            .unwrap_or(100_000);
+        mq_lite::LiteSubscriptionRegistry::new(quota)
+    })
+}
+
+/// LITE_SUBSCRIPTION_CTL (200071): apply PARTIAL/COMPLETE ADD/REMOVE for a group.
+/// LITE_SUBSCRIPTION_CTL（200071）：对消费组应用 PARTIAL/COMPLETE ADD/REMOVE。
+fn handle_lite_subscription_ctl(body: &[u8], opaque: i32) -> Result<RemotingCommand, MqError> {
+    let request: serde_json::Value = serde_json::from_slice(body)
+        .map_err(|err| MqError::Protocol(format!("invalid lite ctl body: {err}")))?;
+    let Some(subscriptions) = request
+        .get("subscriptionSet")
+        .and_then(|value| value.as_array())
+    else {
+        return Ok(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("subscriptionSet is required"),
+        );
+    };
+    let registry = lite_subscriptions();
+    for item in subscriptions {
+        let group = item
+            .get("group")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        if group.is_empty() {
+            return Ok(
+                RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                    .with_remark("group is required"),
+            );
+        }
+        let action = item
+            .get("action")
+            .and_then(|value| value.as_str())
+            .unwrap_or("PARTIAL_ADD")
+            .to_ascii_uppercase();
+        let topics: Vec<&str> = item
+            .get("liteTopicSet")
+            .and_then(|value| value.as_array())
+            .map(|set| set.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default();
+        let result = match action.as_str() {
+            "PARTIAL_ADD" => topics
+                .iter()
+                .try_for_each(|topic| registry.subscribe(group, topic).map(|_| ())),
+            "PARTIAL_REMOVE" => {
+                for topic in &topics {
+                    registry.unsubscribe(group, topic);
+                }
+                Ok(())
+            }
+            "COMPLETE_ADD" => {
+                registry.unsubscribe_all(group);
+                topics
+                    .iter()
+                    .try_for_each(|topic| registry.subscribe(group, topic).map(|_| ()))
+            }
+            "COMPLETE_REMOVE" => {
+                registry.unsubscribe_all(group);
+                Ok(())
+            }
+            other => {
+                return Ok(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark(format!("unknown lite action: {other}")),
+                )
+            }
+        };
+        if let Err(err) = result {
+            return Ok(
+                RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                    .with_remark(err.to_string()),
+            );
+        }
+    }
+    Ok(RemotingCommand::response(response_code::SUCCESS, opaque))
+}
+
+/// GET_LITE_GROUP_INFO (200078): JSON `{group, liteTopicSet}` for one group.
+/// GET_LITE_GROUP_INFO（200078）：返回单组的 `{group, liteTopicSet}`。
+fn handle_get_lite_group_info(body: &[u8], opaque: i32) -> RemotingCommand {
+    let request: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    let group = request
+        .get("group")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let payload = serde_json::json!({
+        "group": group,
+        "liteTopicSet": lite_subscriptions().subscriptions(group),
+    });
+    let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+    resp.body = serde_json::to_vec(&payload).unwrap_or_default().into();
+    resp
+}
+
 /// In-memory PULL/POP mode per (topic, group). 5.5.1 persists this in the broker
 /// config; the baseline keeps it in memory and exposes GET_ALL for inspection.
 /// 每个 (topic, group) 的 PULL/POP 模式（内存）；5.5.1 持久化到 broker 配置，
@@ -2357,6 +2462,12 @@ async fn handle_command(
         request_code::SET_MESSAGE_REQUEST_MODE => Ok(Some(handle_set_message_request_mode(
             config, &cmd.body, opaque,
         )?)),
+        request_code::LITE_SUBSCRIPTION_CTL => {
+            Ok(Some(handle_lite_subscription_ctl(&cmd.body, opaque)?))
+        }
+        request_code::GET_LITE_GROUP_INFO => {
+            Ok(Some(handle_get_lite_group_info(&cmd.body, opaque)))
+        }
         request_code::GET_ALL_MESSAGE_REQUEST_MODE => {
             Ok(Some(handle_get_message_request_mode(opaque)))
         }

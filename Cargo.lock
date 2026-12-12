@@ -912,6 +912,7 @@ dependencies = [
  "libc",
  "mq-client",
  "mq-common",
+ "mq-lite",
  "mq-namesrv",
  "mq-observability",
  "mq-protocol",

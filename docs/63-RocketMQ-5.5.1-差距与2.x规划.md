@@ -214,6 +214,9 @@
 - 新增 `crates/mq-lite`（2.x Phase 3 基础）：`%LMQ%` topic 编解码、lite 组元数据、
   带配额的内存订阅注册表（subscribe/unsubscribe/unsubscribe_all），3 个单测；
   LMQ 存储/事件分发、broker 接入与 RocksDB CQ 待下一步；
+- LiteTopic 管理面：`LITE_SUBSCRIPTION_CTL(200071)` 支持 PARTIAL/COMPLETE
+  ADD/REMOVE 并接入 `mq-lite` 注册表（配额 `MQ_LITE_MAX_SUBSCRIPTIONS`），
+  `GET_LITE_GROUP_INFO(200078)` 返回组订阅；e2e 覆盖增删/清空；
 - Remoting POP 基础处理器：`POP_MESSAGE(200050)` 按消费位点取消息、写租约并在消息
   properties 注入 `POP_CK` extraInfo；`ACK_MESSAGE(200051)` 释放租约并推进位点；
   `CHANGE_MESSAGE_INVISIBLE_TIME(200053)` 延长租约；extraInfo 采用 5.5.1
