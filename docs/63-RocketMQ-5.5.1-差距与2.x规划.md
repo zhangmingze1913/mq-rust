@@ -220,6 +220,9 @@
 - lite 事件分发：`mq-lite` 新增 `LiteEventBus`/`LiteEvent`（mpsc 扇出、接收端
   drop 清理），`LITE_SUBSCRIPTION_CTL` 变更后发布事件并唤醒 `delivery_notify`，
   3 个单测；
+- Timer 管理面：`GET_TIMER_CHECK_POINT(60)` 返回 56 字节 TimerCheckpoint 布局，
+  `GET_TIMER_METRICS(61)` 返回 JSON 计数；延迟投递循环每 200ms 更新
+  checkpoint/投递总数；e2e 覆盖；
 - LMQ 存取：`%LMQ%<name>` 写入复用现有 store，`LITE_PULL_MESSAGE(361)` 与
   `PULL_MESSAGE` 共用头部/读取路径，e2e 覆盖写入后按 LMQ topic 读取；
 - LiteTopic 管理面：`LITE_SUBSCRIPTION_CTL(200071)` 支持 PARTIAL/COMPLETE

@@ -1103,6 +1103,55 @@ fn lite_subscriptions() -> &'static mq_lite::LiteSubscriptionRegistry {
     })
 }
 
+/// Last timestamp processed by the delayed-message loop.
+/// 延迟消息循环最近处理的时间戳。
+static TIMER_CHECKPOINT_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// Number of delayed messages delivered since start.
+/// 启动以来投递的延迟消息数。
+static TIMER_DELIVERED_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Record one delayed-delivery pass (called by the broker delayed loop).
+/// 记录一次延迟投递循环（由 broker 延迟循环调用）。
+pub fn record_timer_checkpoint(checkpoint_ms: i64, delivered: u64) {
+    TIMER_CHECKPOINT_MS.store(checkpoint_ms, std::sync::atomic::Ordering::Relaxed);
+    if delivered > 0 {
+        TIMER_DELIVERED_TOTAL.fetch_add(delivered, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// GET_TIMER_CHECK_POINT (60): 56-byte TimerCheckpoint layout
+/// (lastReadTimeMs, lastTimerLogFlushPos, lastTimerQueueOffset, masterTimerQueueOffset).
+/// GET_TIMER_CHECK_POINT（60）：56 字节 TimerCheckpoint 布局。
+fn handle_timer_checkpoint(opaque: i32) -> RemotingCommand {
+    // 5.5.1 TimerCheckpoint.encode allocates 56 bytes (4 longs + version tail).
+    // 5.5.1 TimerCheckpoint.encode 固定 56 字节（4 个 long + 版本尾部）。
+    let mut body = vec![0u8; 56];
+    body[0..8].copy_from_slice(
+        &TIMER_CHECKPOINT_MS
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .to_be_bytes(),
+    );
+    body[8..16].copy_from_slice(&0i64.to_be_bytes());
+    body[16..24].copy_from_slice(&0i64.to_be_bytes());
+    body[24..32].copy_from_slice(&0i64.to_be_bytes());
+    let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+    resp.body = bytes::Bytes::from(body);
+    resp
+}
+
+/// GET_TIMER_METRICS (61): JSON timing counters.
+/// GET_TIMER_METRICS（61）：JSON 计数。
+fn handle_timer_metrics(opaque: i32) -> RemotingCommand {
+    let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+    resp.body = serde_json::to_vec(&serde_json::json!({
+        "timerDeliverTotal": TIMER_DELIVERED_TOTAL.load(std::sync::atomic::Ordering::Relaxed),
+        "lastReadTimeMs": TIMER_CHECKPOINT_MS.load(std::sync::atomic::Ordering::Relaxed),
+    }))
+    .unwrap_or_default()
+    .into();
+    resp
+}
+
 /// Process-wide lite event bus (subscription changes wake POP_LITE waiters).
 /// 进程级 lite 事件总线（订阅变更唤醒 POP_LITE 等待者）。
 fn lite_events() -> &'static mq_lite::LiteEventBus {
@@ -2573,6 +2622,8 @@ async fn handle_command(
             );
             Ok(Some(resp))
         }
+        request_code::GET_TIMER_CHECK_POINT => Ok(Some(handle_timer_checkpoint(opaque))),
+        request_code::GET_TIMER_METRICS => Ok(Some(handle_timer_metrics(opaque))),
         request_code::SET_MESSAGE_REQUEST_MODE => Ok(Some(handle_set_message_request_mode(
             config, &cmd.body, opaque,
         )?)),

@@ -360,6 +360,10 @@ pub mod request_code {
     // 5.x lite pull shares the PULL_MESSAGE layout on a dedicated code.
     // 5.x lite pull 使用独立请求码，头部与 PULL_MESSAGE 相同。
     pub const LITE_PULL_MESSAGE: i32 = 361;
+    // 5.x timer admin: checkpoint and metrics.
+    // 5.x 定时器管理：checkpoint 与 metrics。
+    pub const GET_TIMER_CHECK_POINT: i32 = 60;
+    pub const GET_TIMER_METRICS: i32 = 61;
     // 5.x lite POP: no queueId, the broker fans out over the group's lite topics.
     // 5.x lite POP：无 queueId，broker 按该组订阅的 lite topic 展开。
     pub const POP_LITE_MESSAGE: i32 = 200070;

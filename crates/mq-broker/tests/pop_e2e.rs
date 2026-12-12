@@ -508,6 +508,28 @@ fn remoting_pop_ack_and_change_invisible() {
     assert_eq!(lmq_messages.len(), 1);
     assert_eq!(lmq_messages[0].body.as_ref(), b"lmq-body");
 
+    // Timer admin: checkpoint is the 56-byte TimerCheckpoint layout and metrics
+    // are JSON counters fed by the delayed-delivery loop.
+    // 定时器管理：checkpoint 为 56 字节 TimerCheckpoint 布局，metrics 为 JSON 计数。
+    let checkpoint = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::GET_TIMER_CHECK_POINT, 24),
+        ))
+        .expect("timer checkpoint");
+    assert_eq!(checkpoint.code, response_code::SUCCESS);
+    assert_eq!(checkpoint.body.len(), 56);
+    let metrics = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::GET_TIMER_METRICS, 25),
+        ))
+        .expect("timer metrics");
+    assert_eq!(metrics.code, response_code::SUCCESS);
+    let metrics: serde_json::Value = serde_json::from_slice(&metrics.body).unwrap();
+    assert!(metrics.get("timerDeliverTotal").is_some());
+    assert!(metrics.get("lastReadTimeMs").is_some());
+
     // Restart the broker on the same store root: the mode must be reloaded from
     // broker-kv.json.
     // 使用同一存储目录重启 broker：模式应从 broker-kv.json 恢复。

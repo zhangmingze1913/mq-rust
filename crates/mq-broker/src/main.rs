@@ -992,11 +992,15 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            for msg in delay_store.due_delayed(mq_common::now_ms()) {
+            let now_ms = mq_common::now_ms();
+            let due = delay_store.due_delayed(now_ms);
+            let delivered = due.len() as u64;
+            for msg in due {
                 if let Err(err) = delay_store.append(msg) {
                     tracing::warn!(%err, "delayed message append failed");
                 }
             }
+            mq_broker::server::record_timer_checkpoint(now_ms, delivered);
         }
     });
 
