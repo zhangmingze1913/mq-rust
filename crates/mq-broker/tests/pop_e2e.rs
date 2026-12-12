@@ -258,7 +258,20 @@ fn remoting_pop_ack_and_change_invisible() {
         ))
         .expect("pop second attempt");
     assert_eq!(decode_messages(&second.body).len(), 1);
-    std::thread::sleep(Duration::from_millis(120));
+    // No further POP: the background reviver (1s interval) must move the
+    // exhausted lease to the DLQ on its own.
+    // 不再发起 POP：后台 reviver（1s 间隔）应自行把超限消息移入 DLQ。
+    std::thread::sleep(Duration::from_millis(1_300));
+    let consumer = Consumer::new("pop-dlq-probe", vec![]).with_broker(addr.clone());
+    let dlq_messages = runtime
+        .block_on(consumer.pull(&format!("%DLQ%{dlq_group}"), 0, 0, 10))
+        .expect("pull dlq");
+    assert_eq!(dlq_messages.messages.len(), 1);
+    assert_eq!(
+        String::from_utf8_lossy(&dlq_messages.messages[0].body),
+        "dlq-body"
+    );
+
     let exhausted = runtime
         .block_on(invoke(
             &addr,
@@ -268,16 +281,6 @@ fn remoting_pop_ack_and_change_invisible() {
     assert!(
         decode_messages(&exhausted.body).is_empty(),
         "message at the attempt limit must leave the main queue"
-    );
-
-    let consumer = Consumer::new("pop-dlq-probe", vec![]).with_broker(addr.clone());
-    let dlq_messages = runtime
-        .block_on(consumer.pull(&format!("%DLQ%{dlq_group}"), 0, 0, 10))
-        .expect("pull dlq");
-    assert_eq!(dlq_messages.messages.len(), 1);
-    assert_eq!(
-        String::from_utf8_lossy(&dlq_messages.messages[0].body),
-        "dlq-body"
     );
 
     let _ = child.kill();

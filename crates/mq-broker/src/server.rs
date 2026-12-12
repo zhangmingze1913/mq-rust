@@ -667,6 +667,24 @@ pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
         socket.listen(4096)?
     };
     let tls_state = Arc::new(std::sync::RwLock::new(build_tls_acceptor(&config)?));
+    // Background POP lease reviver: expired leases are retried or moved to DLQ
+    // even when no POP request arrives. MQ_POP_REVIVE_INTERVAL_MS=0 disables it.
+    // 后台 POP 租约回收：即使没有 POP 请求到达，过期租约也会重试或进入 DLQ；
+    // MQ_POP_REVIVE_INTERVAL_MS=0 可关闭。
+    let revive_interval_ms = std::env::var("MQ_POP_REVIVE_INTERVAL_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(1_000);
+    if revive_interval_ms > 0 {
+        let store = Arc::clone(&config.store);
+        tokio::spawn(async move {
+            let interval = std::time::Duration::from_millis(revive_interval_ms);
+            loop {
+                tokio::time::sleep(interval).await;
+                revive_pop_leases(&store, std::time::Instant::now());
+            }
+        });
+    }
     if config.tls_reload_ms > 0 {
         if let (Some(cert), Some(key)) = (config.tls_cert.clone(), config.tls_key.clone()) {
             let state = Arc::clone(&tls_state);
@@ -1112,15 +1130,14 @@ fn max_pop_attempts() -> u32 {
 /// Expired leases are either left visible again (retry) or, once the attempt
 /// limit is reached, copied to the group's DLQ topic and the offset advanced.
 /// 过期租约默认重新可见（重试）；达到重投上限后复制到该组的 DLQ topic 并推进位点。
-fn revive_pop_leases(config: &BrokerConfig, now: std::time::Instant) {
+pub fn revive_pop_leases(store: &BrokerStore, now: std::time::Instant) {
     let limit = max_pop_attempts();
     for key in pop_leases().revive_expired(now) {
         let attempts = pop_leases().attempts(&key);
         if attempts < limit {
             continue;
         }
-        let Ok((messages, _, _)) = config.store.read(&key.topic, key.queue_id, key.offset, 1)
-        else {
+        let Ok((messages, _, _)) = store.read(&key.topic, key.queue_id, key.offset, 1) else {
             continue;
         };
         let Some(mut message) = messages.into_iter().next() else {
@@ -1131,19 +1148,13 @@ fn revive_pop_leases(config: &BrokerConfig, now: std::time::Instant) {
         message.reconsume_times = attempts as i32;
         message.queue_offset = 0;
         message.physical_offset = 0;
-        if config.store.append(message).is_err() {
+        if store.append(message).is_err() {
             continue;
         }
         pop_leases().clear_attempts(&key);
         let target = key.offset.saturating_add(1);
-        if target
-            > config
-                .store
-                .query_offset(&key.group, &key.topic, key.queue_id)
-        {
-            config
-                .store
-                .update_offset(&key.group, &key.topic, key.queue_id, target);
+        if target > store.query_offset(&key.group, &key.topic, key.queue_id) {
+            store.update_offset(&key.group, &key.topic, key.queue_id, target);
         }
     }
 }
@@ -1177,7 +1188,7 @@ async fn handle_pop_message(
     // 最多两轮：立即读取 + 一次长轮询等待，对齐 5.x 客户端的 POP suspend 行为。
     for pass in 0..2 {
         let now = std::time::Instant::now();
-        revive_pop_leases(config, now);
+        revive_pop_leases(&config.store, now);
         start_offset = config.store.query_offset(&group, &topic, queue_id);
         let (raw, _, current_max) =
             config
