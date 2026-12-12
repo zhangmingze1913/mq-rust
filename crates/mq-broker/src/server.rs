@@ -1743,7 +1743,7 @@ async fn handle_command(
                     };
                     raft_write(config, command).await?;
                     tracing::debug!(msg_id = %msg.msg_id, "raft write committed");
-                    if std::env::var("MQ_SEND_WAIT_APPLIED").as_deref() == Ok("0") {
+                    if !wait_applied_enabled() {
                         msg
                     } else {
                         wait_applied(&config.store, &msg.msg_id)
@@ -4410,12 +4410,29 @@ fn acl_signature_valid(
     crate::hmac::rocketmq_signature(secret, &values, body).as_bytes() == signature.as_bytes()
 }
 
+/// `MQ_SEND_WAIT_APPLIED=0` disables waiting for the applied message. Read once:
+/// the send path checks it for every Raft write, so a per-message env lookup is
+/// wasted work.
+/// `MQ_SEND_WAIT_APPLIED=0` 关闭等待 apply。只读取一次：Raft 发送热路径每条消息都会
+/// 检查该开关，逐条读取环境变量是浪费。
+fn wait_applied_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("MQ_SEND_WAIT_APPLIED").as_deref() != Ok("0"))
+}
+
+/// Wait for a Raft-applied message: a bounded number of short waits woken by the
+/// store notification.
+/// 等待 Raft apply 的消息：有界次数的短等待，由 store 通知唤醒。
 async fn wait_applied(store: &BrokerStore, msg_id: &str) -> Option<StoredMessage> {
     // Raft applies the entry asynchronously after client_write returns, and the
-    // store notifies waiters once a message is registered. Sleeping 5 ms per
-    // poll put a multi-millisecond floor on every clustered send; wait on the
-    // notification instead and only fall back to a timed wait.
-    for _ in 0..200 {
+    // store notifies waiters once a message is registered. Wait on that
+    // notification with a short timeout as a safety net; do not poll on a fixed
+    // sleep, which put a multi-millisecond floor on every clustered send.
+    // Raft 在 client_write 返回后异步 apply，store 在消息注册时通知等待者。这里等待
+    // 通知并以短超时兜底；不能用固定 sleep 轮询，否则每次集群发送都有数毫秒下限。
+    const MAX_POLLS: usize = 200;
+    const POLL_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(20);
+    for _ in 0..MAX_POLLS {
         // Register the notification before looking for the message: the Raft
         // apply thread may append between the check and the await, and
         // notify_waiters drops notifications that have no waiter yet.
@@ -4423,7 +4440,7 @@ async fn wait_applied(store: &BrokerStore, msg_id: &str) -> Option<StoredMessage
         if let Some(msg) = store.message_by_id(msg_id) {
             return Some(msg);
         }
-        let _ = tokio::time::timeout(std::time::Duration::from_millis(20), notified).await;
+        let _ = tokio::time::timeout(POLL_TIMEOUT, notified).await;
     }
     None
 }

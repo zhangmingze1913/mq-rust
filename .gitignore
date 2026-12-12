@@ -12,3 +12,11 @@ tools/java/out/
 .idea/
 .vscode/
 tools/**/target/
+/recon-msgid.txt
+/sql92-stack.txt
+/tc-cluster.pids.json
+/tcc.pids
+/tcc-ids.txt
+/tcout-ids.txt
+/tcout-restart-ids.txt
+/version.jsh
