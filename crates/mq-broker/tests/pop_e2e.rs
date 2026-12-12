@@ -1,0 +1,169 @@
+//! End-to-end Remoting POP: real broker binary, send then POP/ACK/ChangeInvisible.
+
+use std::net::TcpStream;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use mq_client::{invoke, Producer};
+use mq_common::Message;
+use mq_protocol::message::StoredMessage;
+use mq_protocol::{request_code, response_code, RemotingCommand};
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn temp_dir(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+fn spawn_broker(dir: &std::path::Path, port: u16) -> Child {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mq-broker"))
+        .arg("--listen")
+        .arg(format!("127.0.0.1:{port}"))
+        .arg("--store-root")
+        .arg(dir)
+        .arg("--advertise-addr")
+        .arg(format!("127.0.0.1:{port}"))
+        .arg("--admin-listen")
+        .arg(format!("127.0.0.1:{}", free_port()))
+        .arg("--metrics-listen")
+        .arg(format!("127.0.0.1:{}", free_port()))
+        .arg("--queues")
+        .arg("1")
+        .arg("--register-interval-ms")
+        .arg("0")
+        .arg("--trace-enabled")
+        .arg("false")
+        .arg("--audit-path")
+        .arg(dir.join("audit.log"))
+        .arg("--inbox-path")
+        .arg(dir.join("inbox.log"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn mq-broker");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            return child;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    panic!("broker did not start listening on {port}");
+}
+
+fn pop_request(group: &str, topic: &str, max: i32) -> RemotingCommand {
+    let mut cmd = RemotingCommand::request(request_code::POP_MESSAGE, 1);
+    cmd.put_ext("consumerGroup", group);
+    cmd.put_ext("topic", topic);
+    cmd.put_ext("queueId", "0");
+    cmd.put_ext("maxMsgNums", max.to_string());
+    cmd.put_ext("invisibleTime", "60000");
+    cmd.put_ext("pollTime", "0");
+    cmd.put_ext("attemptId", "");
+    cmd
+}
+
+fn decode_messages(body: &[u8]) -> Vec<StoredMessage> {
+    let mut out = Vec::new();
+    let mut rest = body;
+    while !rest.is_empty() {
+        let (message, used) = StoredMessage::decode(rest).expect("decode pop body");
+        out.push(message);
+        rest = &rest[used..];
+    }
+    out
+}
+
+fn extra_info(message: &StoredMessage) -> String {
+    let mut parts: Vec<String> = message.properties.split('\u{2}').map(str::to_string).collect();
+    parts.retain(|part| !part.is_empty());
+    for part in parts {
+        if let Some((key, value)) = part.split_once('\u{1}') {
+            if key == "POP_CK" {
+                return value.to_string();
+            }
+        }
+    }
+    panic!("POP_CK missing from properties");
+}
+
+#[test]
+fn remoting_pop_ack_and_change_invisible() {
+    let dir = temp_dir("pop-e2e");
+    std::fs::create_dir_all(&dir).unwrap();
+    let port = free_port();
+    let mut child = spawn_broker(&dir, port);
+    let addr = format!("127.0.0.1:{port}");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let topic = "pop-e2e-topic";
+    let producer = Producer::new("pop-e2e-producer", vec![]).with_broker(addr.clone());
+    for seq in 0..3 {
+        runtime
+            .block_on(producer.send(Message::new(topic, format!("pop-{seq}"))))
+            .unwrap();
+    }
+
+    let response = runtime
+        .block_on(invoke(&addr, pop_request("pop-group", topic, 2)))
+        .expect("pop");
+    assert_eq!(response.code, response_code::SUCCESS);
+    assert!(response.ext_fields.as_ref().is_some_and(|f| f.contains_key("popTime")));
+    let messages = decode_messages(&response.body);
+    assert_eq!(messages.len(), 2, "POP batch should honour maxMsgNums");
+    let receipt = extra_info(&messages[0]);
+    assert_eq!(receipt.split(' ').count(), 8, "extraInfo fields");
+
+    // ACK the first message.
+    let mut ack = RemotingCommand::request(request_code::ACK_MESSAGE, 2);
+    ack.put_ext("consumerGroup", "pop-group");
+    ack.put_ext("topic", topic);
+    ack.put_ext("queueId", "0");
+    ack.put_ext("extraInfo", receipt);
+    let ack_response = runtime.block_on(invoke(&addr, ack)).expect("ack");
+    assert_eq!(ack_response.code, response_code::SUCCESS);
+
+    // Extend the second message's invisible window and ensure it is not handed
+    // out again while the third message is.
+    let second = extra_info(&messages[1]);
+    let mut change = RemotingCommand::request(request_code::CHANGE_MESSAGE_INVISIBLE_TIME, 3);
+    change.put_ext("consumerGroup", "pop-group");
+    change.put_ext("topic", topic);
+    change.put_ext("queueId", "0");
+    change.put_ext("extraInfo", second);
+    change.put_ext("invisibleTime", "120000");
+    let change_response = runtime.block_on(invoke(&addr, change)).expect("change");
+    assert_eq!(change_response.code, response_code::SUCCESS);
+
+    let response = runtime
+        .block_on(invoke(&addr, pop_request("pop-group", topic, 2)))
+        .expect("pop again");
+    let messages = decode_messages(&response.body);
+    assert_eq!(messages.len(), 1, "only the third message should be visible");
+    assert_eq!(messages[0].queue_offset, 2);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}

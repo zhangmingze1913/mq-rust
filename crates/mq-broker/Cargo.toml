@@ -44,6 +44,7 @@ tonic-build = "0.12"
 
 [dev-dependencies]
 mq-client = { path = "../mq-client" }
+mq-protocol = { path = "../mq-protocol" }
 mq-namesrv = { path = "../mq-namesrv" }
 
 [target.'cfg(unix)'.dependencies]

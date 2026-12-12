@@ -200,11 +200,14 @@
     `ForwardMessageToDeadLetterQueue`、`GetOffset`、`UpdateOffset`、`QueryOffset`、
     `RecallMessage`、`SyncLiteSubscription` 转发到上游；
   - 流式 `ReceiveMessage`、`PullMessage` 已转发；`Telemetry` 双向流已通过有界 mpsc 中继（客户端帧→上游、上游响应流→客户端）；
-  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **367 passed**。
+  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **368 passed**。
 - POP 基础落地：`mq-protocol` 增加 5.x POP 请求码（POP_MESSAGE 200050、ACK_MESSAGE
   200051、CHANGE_MESSAGE_INVISIBLE_TIME 200053、NOTIFICATION 200054、POLLING_INFO
   200055、BATCH_ACK_MESSAGE 200151）；`mq-broker/src/pop.rs` 统一收据句柄编解码并供
   gRPC/Remoting 复用，含格式校验单测；
+- Remoting POP 端到端测试：真实 broker 二进制 + 原始 Remoting 客户端，验证
+  `POP_MESSAGE` 批量/`POP_CK`、`ACK_MESSAGE` 推进位点、`CHANGE_MESSAGE_INVISIBLE_TIME`
+  延长租约（二次 POP 只返回未租出的第三条）；
 - Remoting POP 基础处理器：`POP_MESSAGE(200050)` 按消费位点取消息、写租约并在消息
   properties 注入 `POP_CK` extraInfo；`ACK_MESSAGE(200051)` 释放租约并推进位点；
   `CHANGE_MESSAGE_INVISIBLE_TIME(200053)` 延长租约；extraInfo 采用 5.5.1
