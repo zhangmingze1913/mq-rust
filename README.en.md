@@ -76,7 +76,7 @@ Design docs: [00-project overview](docs/00-项目总览.md), [06-technical archi
 | gRPC TLS / ACL / long polling / FIFO groups | ✅ |
 | NameServer dynamic routing (register/heartbeat/query) | ✅ leader-only registration, immediate route update on failover |
 | 307 request proxy (clientId targeted) | ✅ |
-| 5.x proxy (`mq-proxy`, Phase 1 scaffold) | ⏳ QueryRoute + unary/Receive/Pull forwarding; Telemetry/POP pending |
+| 5.x proxy (`mq-proxy`, Phase 1 scaffold) | ⏳ QueryRoute + unary/Receive/Pull/Telemetry forwarding; POP pending |
 | Rust client `mq-client` | ✅ send/pull/route cache |
 
 ### 3.2 Message semantics

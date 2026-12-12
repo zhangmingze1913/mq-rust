@@ -199,7 +199,7 @@
     `ChangeInvisibleDuration`、`NotifyClientTermination`、`EndTransaction`、
     `ForwardMessageToDeadLetterQueue`、`GetOffset`、`UpdateOffset`、`QueryOffset`、
     `RecallMessage`、`SyncLiteSubscription` 转发到上游；
-  - 流式 `ReceiveMessage`、`PullMessage` 已转发；`Telemetry` 暂返回 UNIMPLEMENTED（双向帧序/错误语义留到 POP/telemetry 阶段）；
+  - 流式 `ReceiveMessage`、`PullMessage` 已转发；`Telemetry` 双向流已通过有界 mpsc 中继（客户端帧→上游、上游响应流→客户端）；
   - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **362 passed**。
 - 版本保持 `1.0.0`；Proxy 尚未接入 POP/Lite/Timer/Controller/Tiered。
 - 下一步：5.5.x 客户端夹具联调 Proxy（QueryRoute+SendMessage 闭环），

@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 tokio.workspace = true
 tonic.workspace = true
+tokio-stream = { version = "0.1", features = ["sync"] }
 prost.workspace = true
 prost-types = "0.13"
 clap.workspace = true

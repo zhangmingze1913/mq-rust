@@ -192,16 +192,27 @@ impl MessagingService for Proxy {
 
     async fn telemetry(
         &self,
-        _request: Request<tonic::Streaming<TelemetryCommand>>,
+        request: Request<tonic::Streaming<TelemetryCommand>>,
     ) -> Result<Response<Self::TelemetryStream>, Status> {
-        // Bidirectional telemetry needs a framed relay that preserves client
-        // command ordering and upstream errors; do it in the POP/telemetry phase
-        // instead of silently dropping frames now.
-        // 双向 telemetry 需要保留客户端命令顺序与上游错误的转发层，放在 POP/telemetry
-        // 阶段实现，当前不静默丢帧。
-        Err(Status::unimplemented(
-            "mq-proxy Phase 1 does not relay Telemetry yet",
-        ))
+        // Relay client telemetry frames to the upstream broker through a bounded
+        // channel. The upstream response stream is returned unchanged; if either
+        // side closes, the relay task ends and the stream completes.
+        // 通过有界通道把客户端 telemetry 帧转发到上游 broker，上游响应流原样返回；
+        // 任一侧关闭时中继任务结束、流正常完成。
+        let mut inbound = request.into_inner();
+        let (tx, rx) = tokio::sync::mpsc::channel::<TelemetryCommand>(64);
+        tokio::spawn(async move {
+            while let Ok(Some(command)) = inbound.message().await {
+                if tx.send(command).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let mut client = (*self.client).clone();
+        let response = client
+            .telemetry(tokio_stream::wrappers::ReceiverStream::new(rx))
+            .await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     async fn notify_client_termination(
