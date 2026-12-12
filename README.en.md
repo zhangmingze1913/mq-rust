@@ -9,7 +9,7 @@
 > (transaction coordinator), Kubernetes assets and observability.
 
 - **Version**: `1.0.0` (release criteria, evidence and operational notes in [docs/32](docs/32-1.0-checklist.md))
-- **Tests**: `cargo test --workspace` → **392 passed / 0 failed**; fmt/clippy clean
+- **Tests**: `cargo test --workspace` → **395 passed / 0 failed**; fmt/clippy clean
 - **Client matrices**: official 4.9.8 Java client **38/38 scenarios**, official 5.2.2
   client **7/7 scenarios**, stable
 - **Cluster**: three-replica Broker Raft (log/snapshot/group commit/connection pool),
@@ -287,7 +287,7 @@ Admin port (`--admin-listen`) and metrics port (`--metrics-listen`):
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # 392 passed
+cargo test --workspace                 # 395 passed
 
 scripts/acceptance.sh                  # quick: gate + sdk4 + sdk5 + sdk_lazy + admin_smoke
 scripts/acceptance.sh full             # + migrate_100k
@@ -342,7 +342,7 @@ Cluster (3 brokers + namesrv, fixed CPUs, performance mode
 | Scenario | Result |
 |---|---|
 | Java sync send | **419 TPS**, p50 7.4 ms, p99 57 ms, p999 223 ms (R995) |
-| loadgen async | **2,392 TPS** (R995, after the connection pool) |
+| loadgen async | **2,395 TPS** (R995, after the connection pool) |
 | Three ≥600 s runs | 95k/140k/135k messages, failed **0%**, p99 max **181 ms**, p999 237 ms–1.36 s, leader_changes **0**, median TPS 269–398 (R999) |
 | Default durable mode | sync ~70 TPS / async 672 TPS, p50 ~50 ms, p99 ~164 ms, p999 ~273 ms |
 | Diagnostic: `MQ_RAFT_FSYNC=0` | async 3,349 TPS (used only to locate the bottleneck, not a production setting) |

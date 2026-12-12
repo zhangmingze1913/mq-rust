@@ -200,7 +200,7 @@
     `ForwardMessageToDeadLetterQueue`、`GetOffset`、`UpdateOffset`、`QueryOffset`、
     `RecallMessage`、`SyncLiteSubscription` 转发到上游；
   - 流式 `ReceiveMessage`、`PullMessage` 已转发；`Telemetry` 双向流已通过有界 mpsc 中继（客户端帧→上游、上游响应流→客户端）；
-  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **392 passed**。
+  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **395 passed**。
 - POP 基础落地：`mq-protocol` 增加 5.x POP 请求码（POP_MESSAGE 200050、ACK_MESSAGE
   200051、CHANGE_MESSAGE_INVISIBLE_TIME 200053、NOTIFICATION 200054、POLLING_INFO
   200055、BATCH_ACK_MESSAGE 200151）；`mq-broker/src/pop.rs` 统一收据句柄编解码并供
@@ -223,6 +223,9 @@
 - Timer 管理面：`GET_TIMER_CHECK_POINT(60)` 返回 56 字节 TimerCheckpoint 布局，
   `GET_TIMER_METRICS(61)` 返回 JSON 计数；延迟投递循环每 200ms 更新
   checkpoint/投递总数；e2e 覆盖；
+- `mq-tiered` 新增 `TieredManager`：`offload(local segment)→provider+index`、按位点
+  跨段读取、索引快照保存/重载，3 个单测；broker 下沉时机与本地 CommitLog 一致性
+  待接入；
 - LMQ 存取：`%LMQ%<name>` 写入复用现有 store，`LITE_PULL_MESSAGE(361)` 与
   `PULL_MESSAGE` 共用头部/读取路径，e2e 覆盖写入后按 LMQ topic 读取；
 - LiteTopic 管理面：`LITE_SUBSCRIPTION_CTL(200071)` 支持 PARTIAL/COMPLETE

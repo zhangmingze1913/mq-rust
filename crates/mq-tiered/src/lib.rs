@@ -10,6 +10,7 @@
 //! 在后续步骤完成。
 
 pub mod index;
+pub mod manager;
 
 use std::io;
 use std::path::{Path, PathBuf};
