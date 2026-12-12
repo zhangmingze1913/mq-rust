@@ -357,6 +357,9 @@ pub mod request_code {
     // 5.x LiteTopic subscription control / info.
     // 5.x LiteTopic 订阅控制/查询。
     pub const LITE_SUBSCRIPTION_CTL: i32 = 200071;
+    // 5.x lite pull shares the PULL_MESSAGE layout on a dedicated code.
+    // 5.x lite pull 使用独立请求码，头部与 PULL_MESSAGE 相同。
+    pub const LITE_PULL_MESSAGE: i32 = 361;
     pub const GET_LITE_GROUP_INFO: i32 = 200078;
     pub const SEND_MESSAGE_V2: i32 = 310;
     pub const SEND_BATCH_MESSAGE: i32 = 320;

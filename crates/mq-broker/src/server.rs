@@ -2476,7 +2476,7 @@ async fn handle_command(
         request_code::CHANGE_MESSAGE_INVISIBLE_TIME => {
             Ok(Some(handle_pop_change_invisible(config, ext, opaque)?))
         }
-        request_code::PULL_MESSAGE => {
+        request_code::PULL_MESSAGE | request_code::LITE_PULL_MESSAGE => {
             let req = PullMessageRequest::from_ext(ext)?;
             // 4.9.8 answers TopIC_NOT_EXIST when the topic has no config; it does
             // not auto-create a topic from a pull.

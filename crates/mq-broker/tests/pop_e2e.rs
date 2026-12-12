@@ -403,6 +403,32 @@ fn remoting_pop_ack_and_change_invisible() {
         .unwrap()
         .is_empty());
 
+    // LMQ storage/read: a write to %LMQ%<name> is visible through the dedicated
+    // LITE_PULL_MESSAGE code (same header layout as PULL_MESSAGE).
+    // LMQ 存取：写入 %LMQ%<name> 后可通过 LITE_PULL_MESSAGE 读取（头部与 PULL 相同）。
+    let lmq_topic = "%LMQ%lite-a";
+    runtime
+        .block_on(producer.send(Message::new(lmq_topic, "lmq-body")))
+        .unwrap();
+    let mut lite_pull = RemotingCommand::request(request_code::LITE_PULL_MESSAGE, 14);
+    lite_pull.put_ext("consumerGroup", "lite-pull-group");
+    lite_pull.put_ext("topic", lmq_topic);
+    lite_pull.put_ext("queueId", "0");
+    lite_pull.put_ext("queueOffset", "0");
+    lite_pull.put_ext("maxMsgNums", "10");
+    lite_pull.put_ext("sysFlag", "0");
+    lite_pull.put_ext("commitOffset", "0");
+    lite_pull.put_ext("suspendTimeoutMillis", "0");
+    lite_pull.put_ext("subscription", "*");
+    lite_pull.put_ext("expressionType", "TAG");
+    let pulled = runtime
+        .block_on(invoke(&addr, lite_pull))
+        .expect("lite pull");
+    assert_eq!(pulled.code, response_code::SUCCESS);
+    let lmq_messages = decode_messages(&pulled.body);
+    assert_eq!(lmq_messages.len(), 1);
+    assert_eq!(lmq_messages[0].body.as_ref(), b"lmq-body");
+
     // Restart the broker on the same store root: the mode must be reloaded from
     // broker-kv.json.
     // 使用同一存储目录重启 broker：模式应从 broker-kv.json 恢复。
