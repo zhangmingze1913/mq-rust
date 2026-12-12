@@ -13,7 +13,8 @@
 - 顺序 POP（order 队头阻塞）与 ACK attemptId 校验，扩展 Remoting POP e2e；
 - POP 重投计数与 DLQ：过期租约按 `MQ_POP_MAX_ATTEMPTS` 移入 `%DLQ%<group>`，e2e 覆盖；
 - 后台 POP reviver（`MQ_POP_REVIVE_INTERVAL_MS`，默认 1000）独立回收过期租约；
-- `setConsumeMode` 基础：401 设置 PULL/POP（拒绝 `%RETRY%`）、402 读回，e2e 覆盖；
+- `setConsumeMode`：401 设置 PULL/POP（拒绝 `%RETRY%`）、402 读回，持久化到
+  `broker-kv.json` 并支持重启恢复，e2e 覆盖；
 - Proxy POP 语义 e2e：重复 ack 不成功、ack 后不重投（真实 broker + mqproxy）。
 - 新增 [docs/63 RocketMQ 5.5.1 差距与 2.x 规划](docs/63-RocketMQ-5.5.1-差距与2.x规划.md)（Proxy/POP/Lite/Timer/Tiered/Controller 差距矩阵与六阶段计划，未改运行时行为）；
 - 368 tests、clippy、docs 门禁保持通过。

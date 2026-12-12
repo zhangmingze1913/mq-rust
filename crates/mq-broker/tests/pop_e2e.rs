@@ -328,6 +328,28 @@ fn remoting_pop_ack_and_change_invisible() {
     let retry_response = runtime.block_on(invoke(&addr, retry)).expect("retry topic");
     assert_eq!(retry_response.code, response_code::NO_PERMISSION);
 
+    // Restart the broker on the same store root: the mode must be reloaded from
+    // broker-kv.json.
+    // 使用同一存储目录重启 broker：模式应从 broker-kv.json 恢复。
+    let _ = child.kill();
+    let _ = child.wait();
+    child = spawn_broker(&dir, port);
+    let reloaded = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::GET_ALL_MESSAGE_REQUEST_MODE, 8),
+        ))
+        .expect("get modes after restart");
+    assert_eq!(reloaded.code, response_code::SUCCESS);
+    let modes: serde_json::Value = serde_json::from_slice(&reloaded.body).unwrap();
+    assert!(
+        modes.as_array().expect("mode array").iter().any(|entry| {
+            entry.get("consumerGroup").and_then(|v| v.as_str()) == Some("pop-group")
+                && entry.get("mode").and_then(|v| v.as_str()) == Some("POP")
+        }),
+        "consume mode must survive a broker restart"
+    );
+
     let _ = child.kill();
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);

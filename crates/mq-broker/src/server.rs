@@ -283,7 +283,7 @@ pub fn broker_config_overrides_snapshot() -> std::collections::BTreeMap<String, 
 }
 
 /// Persist the broker KV table so PUT/DELETE survive a restart.
-fn save_broker_kv(root: &std::path::Path) {
+pub(crate) fn save_broker_kv(root: &std::path::Path) {
     let entries: Vec<(String, String, String)> = broker_kv()
         .lock()
         .unwrap()
@@ -1097,7 +1097,25 @@ fn message_request_modes(
     static MODES: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<(String, String), serde_json::Value>>,
     > = std::sync::OnceLock::new();
-    MODES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+    MODES.get_or_init(|| {
+        let mut modes = std::collections::HashMap::new();
+        if let Ok(kv) = broker_kv().lock() {
+            for ((namespace, _key), value) in kv.iter() {
+                if namespace != "consumeMode" {
+                    continue;
+                }
+                let Ok(entry) = serde_json::from_str::<serde_json::Value>(value) else {
+                    continue;
+                };
+                let topic = entry.get("topic").and_then(|v| v.as_str());
+                let group = entry.get("consumerGroup").and_then(|v| v.as_str());
+                if let (Some(topic), Some(group)) = (topic, group) {
+                    modes.insert((topic.to_string(), group.to_string()), entry);
+                }
+            }
+        }
+        std::sync::Mutex::new(modes)
+    })
 }
 
 fn handle_set_message_request_mode(
@@ -1152,10 +1170,15 @@ fn handle_set_message_request_mode(
         "mode": mode,
         "popShareQueueNum": request.get("popShareQueueNum").and_then(|v| v.as_i64()).unwrap_or(0),
     });
+    let key = format!("{topic}\u{1}{group}");
     message_request_modes()
         .lock()
         .expect("request mode lock")
-        .insert((topic, group), stored);
+        .insert((topic, group), stored.clone());
+    if let Ok(mut kv) = broker_kv().lock() {
+        kv.insert(("consumeMode".to_string(), key), stored.to_string());
+    }
+    save_broker_kv(config.store.root());
     Ok(RemotingCommand::response(response_code::SUCCESS, opaque))
 }
 
