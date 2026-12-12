@@ -10,6 +10,8 @@
 //! 表示、固定 queue 0；lite 消费组绑定父 topic 并订阅有上限的 lite 名称集合。
 //! 本 crate 提供命名与订阅注册表；broker 存储与事件分发在后续步骤完成。
 
+pub mod combine;
+
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 
