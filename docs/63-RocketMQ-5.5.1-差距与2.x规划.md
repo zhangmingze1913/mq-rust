@@ -218,6 +218,9 @@
   `MQ_POP_MAX_ATTEMPTS`（默认 16）后移入 `%DLQ%<group>` 并推进位点；
   POP e2e 覆盖重试两次后进入 DLQ；后台 reviver 按
   `MQ_POP_REVIVE_INTERVAL_MS`（默认 1000）独立回收，不依赖 POP 请求；
+- `setConsumeMode` 基础：`SET_MESSAGE_REQUEST_MODE(401)` 设置 (topic, group) 的
+  PULL/POP 模式并拒绝 `%RETRY%` topic，`GET_ALL_MESSAGE_REQUEST_MODE(402)` 读回；
+  当前为内存态（5.5.1 持久化到 broker 配置），e2e 覆盖设置/读回/重试 topic 拒绝；
 - 新增 `PopLeaseManager`（内存租约表）：reserve/is_invisible/change_invisible/ack/
   revive_expired/len，覆盖不可见时间、确认与过期回收；单测验证生命周期；
   已接入 Remoting POP 处理器（每次 POP 前清理过期租约）；

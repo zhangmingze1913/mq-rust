@@ -350,6 +350,10 @@ pub mod request_code {
     pub const NOTIFICATION: i32 = 200054;
     pub const POLLING_INFO: i32 = 200055;
     pub const BATCH_ACK_MESSAGE: i32 = 200151;
+    // 5.x consume-mode admin (PULL/POP) request codes.
+    // 5.x 消费模式管理（PULL/POP）请求码。
+    pub const SET_MESSAGE_REQUEST_MODE: i32 = 401;
+    pub const GET_ALL_MESSAGE_REQUEST_MODE: i32 = 402;
     pub const SEND_MESSAGE_V2: i32 = 310;
     pub const SEND_BATCH_MESSAGE: i32 = 320;
     pub const PULL_MESSAGE: i32 = 11;

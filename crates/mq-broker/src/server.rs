@@ -1088,6 +1088,90 @@ fn pull_response(
     resp
 }
 
+/// In-memory PULL/POP mode per (topic, group). 5.5.1 persists this in the broker
+/// config; the baseline keeps it in memory and exposes GET_ALL for inspection.
+/// 每个 (topic, group) 的 PULL/POP 模式（内存）；5.5.1 持久化到 broker 配置，
+/// 当前基线为内存并通过 GET_ALL 暴露。
+fn message_request_modes(
+) -> &'static std::sync::Mutex<std::collections::HashMap<(String, String), serde_json::Value>> {
+    static MODES: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<(String, String), serde_json::Value>>,
+    > = std::sync::OnceLock::new();
+    MODES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn handle_set_message_request_mode(
+    config: &BrokerConfig,
+    body: &[u8],
+    opaque: i32,
+) -> Result<RemotingCommand, MqError> {
+    let request: serde_json::Value = serde_json::from_slice(body)
+        .map_err(|err| MqError::Protocol(format!("invalid set-mode body: {err}")))?;
+    let topic = request
+        .get("topic")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let group = request
+        .get("consumerGroup")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default()
+        .to_string();
+    if topic.is_empty() || group.is_empty() {
+        return Ok(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("topic and consumerGroup are required"),
+        );
+    }
+    if topic.starts_with("%RETRY%") {
+        return Ok(
+            RemotingCommand::response(response_code::NO_PERMISSION, opaque)
+                .with_remark("retry topic is not allowed to set mode"),
+        );
+    }
+    if !config.store.topic_exists(&topic) {
+        return Ok(
+            RemotingCommand::response(response_code::TOPIC_NOT_EXIST, opaque)
+                .with_remark(format!("topic[{topic}] not exist")),
+        );
+    }
+    let mode = request
+        .get("mode")
+        .and_then(|value| value.as_str())
+        .unwrap_or("PULL")
+        .to_ascii_uppercase();
+    if mode != "PULL" && mode != "POP" {
+        return Ok(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("mode must be PULL or POP"),
+        );
+    }
+    let stored = serde_json::json!({
+        "topic": topic,
+        "consumerGroup": group,
+        "mode": mode,
+        "popShareQueueNum": request.get("popShareQueueNum").and_then(|v| v.as_i64()).unwrap_or(0),
+    });
+    message_request_modes()
+        .lock()
+        .expect("request mode lock")
+        .insert((topic, group), stored);
+    Ok(RemotingCommand::response(response_code::SUCCESS, opaque))
+}
+
+fn handle_get_message_request_mode(opaque: i32) -> RemotingCommand {
+    let modes = message_request_modes()
+        .lock()
+        .expect("request mode lock")
+        .values()
+        .cloned()
+        .collect::<Vec<_>>();
+    let body = serde_json::to_vec(&modes).unwrap_or_default();
+    let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+    resp.body = bytes::Bytes::from(body);
+    resp
+}
+
 /// Per-process POP lease table (5.x invisible-time semantics).
 /// 进程级 POP 租约表（5.x 不可见时间语义）。
 fn pop_leases() -> &'static crate::pop::PopLeaseManager {
@@ -2246,6 +2330,12 @@ async fn handle_command(
                 "query message served"
             );
             Ok(Some(resp))
+        }
+        request_code::SET_MESSAGE_REQUEST_MODE => Ok(Some(handle_set_message_request_mode(
+            config, &cmd.body, opaque,
+        )?)),
+        request_code::GET_ALL_MESSAGE_REQUEST_MODE => {
+            Ok(Some(handle_get_message_request_mode(opaque)))
         }
         request_code::POP_MESSAGE => Ok(Some(handle_pop_message(config, ext, opaque).await?)),
         request_code::ACK_MESSAGE => Ok(Some(handle_pop_ack(config, ext, opaque)?)),

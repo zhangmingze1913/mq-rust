@@ -84,12 +84,7 @@ fn pop_request_with_invisible(
     cmd
 }
 
-fn pop_request_with_order(
-    group: &str,
-    topic: &str,
-    max: i32,
-    ordered: bool,
-) -> RemotingCommand {
+fn pop_request_with_order(group: &str, topic: &str, max: i32, ordered: bool) -> RemotingCommand {
     let mut cmd = RemotingCommand::request(request_code::POP_MESSAGE, 1);
     cmd.put_ext("consumerGroup", group);
     cmd.put_ext("topic", topic);
@@ -116,7 +111,11 @@ fn decode_messages(body: &[u8]) -> Vec<StoredMessage> {
 }
 
 fn extra_info(message: &StoredMessage) -> String {
-    let mut parts: Vec<String> = message.properties.split('\u{2}').map(str::to_string).collect();
+    let mut parts: Vec<String> = message
+        .properties
+        .split('\u{2}')
+        .map(str::to_string)
+        .collect();
     parts.retain(|part| !part.is_empty());
     for part in parts {
         if let Some((key, value)) = part.split_once('\u{1}') {
@@ -153,7 +152,10 @@ fn remoting_pop_ack_and_change_invisible() {
         .block_on(invoke(&addr, pop_request("pop-group", topic, 2)))
         .expect("pop");
     assert_eq!(response.code, response_code::SUCCESS);
-    assert!(response.ext_fields.as_ref().is_some_and(|f| f.contains_key("popTime")));
+    assert!(response
+        .ext_fields
+        .as_ref()
+        .is_some_and(|f| f.contains_key("popTime")));
     let messages = decode_messages(&response.body);
     assert_eq!(messages.len(), 2, "POP batch should honour maxMsgNums");
     let receipt = extra_info(&messages[0]);
@@ -184,7 +186,11 @@ fn remoting_pop_ack_and_change_invisible() {
         .block_on(invoke(&addr, pop_request("pop-group", topic, 2)))
         .expect("pop again");
     let messages = decode_messages(&response.body);
-    assert_eq!(messages.len(), 1, "only the third message should be visible");
+    assert_eq!(
+        messages.len(),
+        1,
+        "only the third message should be visible"
+    );
     assert_eq!(messages[0].queue_offset, 2);
 
     // Ordered POP must not skip the in-flight head message.
@@ -282,6 +288,45 @@ fn remoting_pop_ack_and_change_invisible() {
         decode_messages(&exhausted.body).is_empty(),
         "message at the attempt limit must leave the main queue"
     );
+
+    // setConsumeMode admin: set POP for (topic, group) then read it back.
+    // setConsumeMode 管理：设置 (topic, group) 为 POP 并读回。
+    let mut set_mode = RemotingCommand::request(request_code::SET_MESSAGE_REQUEST_MODE, 5);
+    set_mode.body = serde_json::to_vec(&serde_json::json!({
+        "topic": topic,
+        "consumerGroup": "pop-group",
+        "mode": "POP",
+        "popShareQueueNum": 2,
+    }))
+    .unwrap()
+    .into();
+    let set_response = runtime.block_on(invoke(&addr, set_mode)).expect("set mode");
+    assert_eq!(set_response.code, response_code::SUCCESS);
+
+    let get_response = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::GET_ALL_MESSAGE_REQUEST_MODE, 6),
+        ))
+        .expect("get modes");
+    assert_eq!(get_response.code, response_code::SUCCESS);
+    let modes: serde_json::Value = serde_json::from_slice(&get_response.body).unwrap();
+    let modes = modes.as_array().expect("mode array");
+    assert!(modes.iter().any(|entry| {
+        entry.get("consumerGroup").and_then(|v| v.as_str()) == Some("pop-group")
+            && entry.get("mode").and_then(|v| v.as_str()) == Some("POP")
+    }));
+
+    let mut retry = RemotingCommand::request(request_code::SET_MESSAGE_REQUEST_MODE, 7);
+    retry.body = serde_json::to_vec(&serde_json::json!({
+        "topic": "%RETRY%pop-group",
+        "consumerGroup": "pop-group",
+        "mode": "POP",
+    }))
+    .unwrap()
+    .into();
+    let retry_response = runtime.block_on(invoke(&addr, retry)).expect("retry topic");
+    assert_eq!(retry_response.code, response_code::NO_PERMISSION);
 
     let _ = child.kill();
     let _ = child.wait();
