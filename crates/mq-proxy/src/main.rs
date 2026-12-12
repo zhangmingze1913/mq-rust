@@ -95,12 +95,6 @@ impl Proxy {
         }
     }
 
-    fn unimplemented<T>(method: &str) -> Result<Response<T>, Status> {
-        Err(Status::unimplemented(format!(
-            "mq-proxy Phase 1 does not forward {method} yet"
-        )))
-    }
-
     fn broker(&self) -> Broker {
         Broker {
             name: self.broker_name.clone(),
@@ -136,9 +130,11 @@ impl MessagingService for Proxy {
 
     async fn receive_message(
         &self,
-        _request: Request<ReceiveMessageRequest>,
+        request: Request<ReceiveMessageRequest>,
     ) -> Result<Response<Self::ReceiveMessageStream>, Status> {
-        Self::unimplemented("ReceiveMessage")
+        let mut client = (*self.client).clone();
+        let response = client.receive_message(request).await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     async fn ack_message(
@@ -198,7 +194,14 @@ impl MessagingService for Proxy {
         &self,
         _request: Request<tonic::Streaming<TelemetryCommand>>,
     ) -> Result<Response<Self::TelemetryStream>, Status> {
-        Self::unimplemented("Telemetry")
+        // Bidirectional telemetry needs a framed relay that preserves client
+        // command ordering and upstream errors; do it in the POP/telemetry phase
+        // instead of silently dropping frames now.
+        // 双向 telemetry 需要保留客户端命令顺序与上游错误的转发层，放在 POP/telemetry
+        // 阶段实现，当前不静默丢帧。
+        Err(Status::unimplemented(
+            "mq-proxy Phase 1 does not relay Telemetry yet",
+        ))
     }
 
     async fn notify_client_termination(
@@ -251,9 +254,11 @@ impl MessagingService for Proxy {
 
     async fn pull_message(
         &self,
-        _request: Request<PullMessageRequest>,
+        request: Request<PullMessageRequest>,
     ) -> Result<Response<Self::PullMessageStream>, Status> {
-        Self::unimplemented("PullMessage")
+        let mut client = (*self.client).clone();
+        let response = client.pull_message(request).await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     async fn recall_message(

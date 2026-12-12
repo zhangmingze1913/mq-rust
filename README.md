@@ -68,7 +68,7 @@ Producer / Consumer（RocketMQ Java SDK 4.9.8 / 5.x gRPC）
 | gRPC TLS / ACL / 长轮询 / FIFO 组 | ✅ |
 | NameServer 动态路由（注册/心跳/路由查询） | ✅ 仅 Raft leader 注册，故障切换即时更新 |
 | 307 请求代理（clientId 定向） | ✅ |
-| 5.x Proxy（`mq-proxy`，Phase 1 骨架） | ⏳ QueryRoute + 一元转发；流式/POP 待实现 |
+| 5.x Proxy（`mq-proxy`，Phase 1 骨架） | ⏳ QueryRoute + 一元/Receive/Pull 转发；Telemetry/POP 待实现 |
 | Rust 客户端 `mq-client` | ✅ 发送/拉取/路由缓存 |
 
 ### 3.2 消息语义
