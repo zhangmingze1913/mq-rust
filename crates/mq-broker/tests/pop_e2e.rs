@@ -328,6 +328,37 @@ fn remoting_pop_ack_and_change_invisible() {
     let retry_response = runtime.block_on(invoke(&addr, retry)).expect("retry topic");
     assert_eq!(retry_response.code, response_code::NO_PERMISSION);
 
+    // GET_LITE_CLIENT_INFO reads the snapshot recorded from the ctl clientId.
+    // GET_LITE_CLIENT_INFO 读取 ctl 中 clientId 记录的订阅快照。
+    let mut ctl = RemotingCommand::request(request_code::LITE_SUBSCRIPTION_CTL, 30);
+    ctl.body = serde_json::to_vec(&serde_json::json!({
+        "subscriptionSet": [{
+            "action": "COMPLETE_ADD",
+            "clientId": "client-1",
+            "group": "lite-client-group",
+            "topic": topic,
+            "liteTopicSet": ["c-lite"],
+        }]
+    }))
+    .unwrap()
+    .into();
+    runtime.block_on(invoke(&addr, ctl)).expect("client ctl");
+    let mut info = RemotingCommand::request(request_code::GET_LITE_CLIENT_INFO, 31);
+    info.body = serde_json::to_vec(&serde_json::json!({"clientId": "client-1"}))
+        .unwrap()
+        .into();
+    let info = runtime.block_on(invoke(&addr, info)).expect("client info");
+    assert_eq!(info.code, response_code::SUCCESS);
+    let info: serde_json::Value = serde_json::from_slice(&info.body).unwrap();
+    assert_eq!(
+        info.get("group").unwrap().as_str(),
+        Some("lite-client-group")
+    );
+    assert_eq!(
+        info.get("liteTopicSet").unwrap().as_array().unwrap(),
+        &vec![serde_json::json!("c-lite")]
+    );
+
     // LiteTopic subscription control: COMPLETE_ADD replaces the set, PARTIAL_REMOVE
     // drops one entry, COMPLETE_REMOVE clears the group.
     // LiteTopic 订阅控制：COMPLETE_ADD 替换集合、PARTIAL_REMOVE 删除单个、COMPLETE_REMOVE 清空。

@@ -1243,8 +1243,52 @@ fn handle_lite_subscription_ctl(
             lite_topics: topics.iter().map(|topic| topic.to_string()).collect(),
         });
         config.delivery_notify.notify_waiters();
+        let client_id = item
+            .get("clientId")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        if !client_id.is_empty() {
+            lite_clients().lock().expect("lite client lock").insert(
+                client_id.to_string(),
+                serde_json::json!({
+                    "clientId": client_id,
+                    "group": group,
+                    "topic": item.get("topic").and_then(|value| value.as_str()).unwrap_or_default(),
+                    "liteTopicSet": lite_subscriptions().subscriptions(group),
+                }),
+            );
+        }
     }
     Ok(RemotingCommand::response(response_code::SUCCESS, opaque))
+}
+
+/// Client id -> last applied subscription snapshot (for GET_LITE_CLIENT_INFO).
+/// clientId -> 最近一次订阅快照（供 GET_LITE_CLIENT_INFO 使用）。
+fn lite_clients() -> &'static std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>
+{
+    static CLIENTS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, serde_json::Value>>,
+    > = std::sync::OnceLock::new();
+    CLIENTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// GET_LITE_CLIENT_INFO (200077): JSON snapshot for one client id.
+/// GET_LITE_CLIENT_INFO（200077）：返回单个客户端 id 的订阅快照。
+fn handle_get_lite_client_info(body: &[u8], opaque: i32) -> RemotingCommand {
+    let request: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    let client_id = request
+        .get("clientId")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let snapshot = lite_clients()
+        .lock()
+        .expect("lite client lock")
+        .get(client_id)
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({"clientId": client_id, "liteTopicSet": []}));
+    let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+    resp.body = serde_json::to_vec(&snapshot).unwrap_or_default().into();
+    resp
 }
 
 /// GET_LITE_GROUP_INFO (200078): JSON `{group, liteTopicSet}` for one group.
@@ -2632,6 +2676,9 @@ async fn handle_command(
         )?)),
         request_code::GET_LITE_GROUP_INFO => {
             Ok(Some(handle_get_lite_group_info(&cmd.body, opaque)))
+        }
+        request_code::GET_LITE_CLIENT_INFO => {
+            Ok(Some(handle_get_lite_client_info(&cmd.body, opaque)))
         }
         request_code::GET_ALL_MESSAGE_REQUEST_MODE => {
             Ok(Some(handle_get_message_request_mode(opaque)))

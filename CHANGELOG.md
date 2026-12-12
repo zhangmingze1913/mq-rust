@@ -20,7 +20,8 @@
 - 后台 POP reviver（`MQ_POP_REVIVE_INTERVAL_MS`，默认 1000）独立回收过期租约；
 - 新增 `mq-lite`：`%LMQ%` 命名、lite 组元数据、带配额订阅注册表（3 个单测）；
 - `mq-lite` 新增 CombineConsumeQueue 内存模型（合并位点/read/ack，3 个单测）；
-- LiteTopic 管理面：200071 订阅控制（PARTIAL/COMPLETE ADD/REMOVE）、200078 组信息，e2e 覆盖；
+- LiteTopic 管理面：200071 订阅控制（PARTIAL/COMPLETE ADD/REMOVE）、200078 组信息、
+  200077 客户端快照，e2e 覆盖；
 - LMQ 存取：`%LMQ%<name>` 写入 + 361 `LITE_PULL_MESSAGE` 读取，e2e 覆盖；
 - Timer 管理面：60 checkpoint（56 字节）+ 61 metrics（JSON），延迟循环更新，e2e 覆盖；
 - lite 事件分发：LiteEventBus（mpsc 扇出）+ 订阅变更唤醒 delivery_notify（3 个单测）；
