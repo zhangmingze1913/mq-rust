@@ -14,6 +14,7 @@ members = [
     "crates/mq-proxy",
     "crates/mq-timer",
     "crates/mq-lite",
+    "crates/mq-tiered",
     "tools/mq-loadgen",
 ]
 
