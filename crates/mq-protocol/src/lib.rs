@@ -360,6 +360,9 @@ pub mod request_code {
     // 5.x lite pull shares the PULL_MESSAGE layout on a dedicated code.
     // 5.x lite pull 使用独立请求码，头部与 PULL_MESSAGE 相同。
     pub const LITE_PULL_MESSAGE: i32 = 361;
+    // 5.x lite POP: no queueId, the broker fans out over the group's lite topics.
+    // 5.x lite POP：无 queueId，broker 按该组订阅的 lite topic 展开。
+    pub const POP_LITE_MESSAGE: i32 = 200070;
     pub const GET_LITE_GROUP_INFO: i32 = 200078;
     pub const SEND_MESSAGE_V2: i32 = 310;
     pub const SEND_BATCH_MESSAGE: i32 = 320;

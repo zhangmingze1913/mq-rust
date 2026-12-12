@@ -1474,6 +1474,88 @@ async fn handle_pop_message(
     Ok(resp)
 }
 
+/// POP_LITE_MESSAGE (200070): fan out over the group's subscribed lite topics and
+/// lease messages from their `%LMQ%<name>` queues.
+/// POP_LITE_MESSAGE（200070）：按组订阅的 lite topic 逐个从 `%LMQ%<name>` 队列租出消息。
+async fn handle_pop_lite_message(
+    config: &BrokerConfig,
+    ext: Option<&std::collections::BTreeMap<String, String>>,
+    opaque: i32,
+) -> Result<RemotingCommand, MqError> {
+    let group = pop_ext(ext, "consumerGroup");
+    let max = pop_ext_i64(ext, "maxMsgNum", 32).clamp(1, 1024) as usize;
+    let invisible = pop_ext_i64(ext, "invisibleTime", 60_000).max(1);
+    let attempt = pop_ext(ext, "attemptId");
+    let poll = pop_ext_i64(ext, "pollTime", 0);
+    let now = std::time::Instant::now();
+    let pop_time = mq_common::now_ms();
+    revive_pop_leases(&config.store, now);
+    let lite_topics = lite_subscriptions().subscriptions(&group);
+    let mut body = Vec::new();
+    let mut delivered = 0usize;
+    for lite in &lite_topics {
+        if delivered >= max {
+            break;
+        }
+        let topic = mq_lite::encode_lmq_topic(lite);
+        let offset = config.store.query_offset(&group, &topic, 0);
+        let remaining = max - delivered;
+        let Ok((messages, _, _)) = config.store.read(&topic, 0, offset, remaining) else {
+            continue;
+        };
+        for mut message in messages {
+            let key = crate::pop::LeaseKey::new(&group, &topic, 0, message.queue_offset);
+            if pop_leases().is_invisible(&key, now) {
+                continue;
+            }
+            pop_leases().reserve(
+                key.clone(),
+                std::time::Duration::from_millis(invisible as u64),
+                &attempt,
+                now,
+            );
+            let retry = pop_leases().attempts(&key).saturating_sub(1);
+            let extra = crate::pop::PopExtraInfo {
+                ck_offset: offset,
+                pop_time,
+                invisible_time: invisible,
+                revive_qid: 0,
+                retry: retry.to_string(),
+                broker_name: config.broker_name.clone(),
+                queue_id: 0,
+                msg_offset: message.queue_offset,
+            };
+            let mut properties = message.properties.clone();
+            if !properties.ends_with(mq_protocol::message::PROPERTY_SEPARATOR) {
+                properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
+            }
+            properties.push_str("POP_CK\u{1}");
+            properties.push_str(&crate::pop::build_extra_info(&extra));
+            properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
+            message.properties = properties;
+            body.extend_from_slice(&message.encode());
+            delivered += 1;
+        }
+    }
+    if delivered == 0 && poll > 0 {
+        let wait = poll_wait_ms(poll, long_poll_max_ms());
+        let _ = timeout(
+            Duration::from_millis(wait),
+            config.delivery_notify.notified(),
+        )
+        .await;
+    }
+    let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+    resp.put_ext("popTime", pop_time.to_string());
+    resp.put_ext("invisibleTime", invisible.to_string());
+    resp.put_ext("reviveQid", "0");
+    resp.put_ext("restNum", "0");
+    resp.put_ext("startOffsetInfo", String::new());
+    resp.put_ext("msgOffsetInfo", String::new());
+    resp.body = bytes::Bytes::from(body);
+    Ok(resp)
+}
+
 /// Remoting ACK_MESSAGE: release the lease and advance the consumer offset.
 /// Remoting ACK_MESSAGE：释放租约并推进消费位点。
 fn handle_pop_ack(
@@ -2472,6 +2554,9 @@ async fn handle_command(
             Ok(Some(handle_get_message_request_mode(opaque)))
         }
         request_code::POP_MESSAGE => Ok(Some(handle_pop_message(config, ext, opaque).await?)),
+        request_code::POP_LITE_MESSAGE => {
+            Ok(Some(handle_pop_lite_message(config, ext, opaque).await?))
+        }
         request_code::ACK_MESSAGE => Ok(Some(handle_pop_ack(config, ext, opaque)?)),
         request_code::CHANGE_MESSAGE_INVISIBLE_TIME => {
             Ok(Some(handle_pop_change_invisible(config, ext, opaque)?))

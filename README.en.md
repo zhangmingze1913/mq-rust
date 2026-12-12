@@ -77,7 +77,7 @@ Design docs: [00-project overview](docs/00-项目总览.md), [06-technical archi
 | NameServer dynamic routing (register/heartbeat/query) | ✅ leader-only registration, immediate route update on failover |
 | 307 request proxy (clientId targeted) | ✅ |
 | 5.x proxy (`mqproxy`, `crates/mq-proxy`) | ⏳ QueryRoute + unary/Receive/Pull/Telemetry forwarding; POP pending |
-| LiteTopic/LMQ | ⏳ `%LMQ%` naming, subscription registry, LITE_SUBSCRIPTION_CTL/GET_LITE_GROUP_INFO, LMQ write/LITE_PULL read; event dispatch pending |
+| LiteTopic/LMQ | ⏳ `%LMQ%` naming, subscription registry, LITE_SUBSCRIPTION_CTL/GET_LITE_GROUP_INFO, LMQ write/LITE_PULL read, POP_LITE fan-out; event dispatch pending |
 | POP consumption (Remoting baseline) | ⏳ POP_MESSAGE/ACK/ChangeInvisible wired to leases, POP_CK, ordered pop, attempt checks, retry/DLQ, a background reviver (`MQ_POP_REVIVE_INTERVAL_MS`) and setConsumeMode (persisted in broker-kv) |
 | Rust client `mq-client` | ✅ send/pull/route cache |
 

@@ -403,6 +403,41 @@ fn remoting_pop_ack_and_change_invisible() {
         .unwrap()
         .is_empty());
 
+    // POP_LITE_MESSAGE: fan out over the group's subscribed lite topics.
+    // POP_LITE_MESSAGE：按组订阅的 lite topic 展开投递。
+    runtime
+        .block_on(invoke(&addr, {
+            let mut cmd = RemotingCommand::request(request_code::LITE_SUBSCRIPTION_CTL, 20);
+            cmd.body = serde_json::to_vec(&serde_json::json!({
+                "subscriptionSet": [{
+                    "action": "COMPLETE_ADD",
+                    "group": "lite-pop-group",
+                    "topic": topic,
+                    "liteTopicSet": ["lite-pop-a"],
+                }]
+            }))
+            .unwrap()
+            .into();
+            cmd
+        }))
+        .expect("lite pop subscribe");
+    runtime
+        .block_on(producer.send(Message::new("%LMQ%lite-pop-a", "lite-pop-body")))
+        .unwrap();
+    let mut pop_lite = RemotingCommand::request(request_code::POP_LITE_MESSAGE, 21);
+    pop_lite.put_ext("clientId", "lite-client");
+    pop_lite.put_ext("consumerGroup", "lite-pop-group");
+    pop_lite.put_ext("topic", topic);
+    pop_lite.put_ext("maxMsgNum", "10");
+    pop_lite.put_ext("invisibleTime", "60000");
+    pop_lite.put_ext("pollTime", "0");
+    pop_lite.put_ext("attemptId", "");
+    let popped = runtime.block_on(invoke(&addr, pop_lite)).expect("pop lite");
+    assert_eq!(popped.code, response_code::SUCCESS);
+    let lite_messages = decode_messages(&popped.body);
+    assert_eq!(lite_messages.len(), 1);
+    assert_eq!(lite_messages[0].body.as_ref(), b"lite-pop-body");
+
     // LMQ storage/read: a write to %LMQ%<name> is visible through the dedicated
     // LITE_PULL_MESSAGE code (same header layout as PULL_MESSAGE).
     // LMQ 存取：写入 %LMQ%<name> 后可通过 LITE_PULL_MESSAGE 读取（头部与 PULL 相同）。
