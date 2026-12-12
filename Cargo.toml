@@ -13,6 +13,7 @@ members = [
     "crates/mq-raft",
     "crates/mq-proxy",
     "crates/mq-timer",
+    "crates/mq-lite",
     "tools/mq-loadgen",
 ]
 

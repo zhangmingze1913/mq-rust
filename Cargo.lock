@@ -954,6 +954,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mq-lite"
+version = "1.0.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "mq-loadgen"
 version = "1.0.0"
 dependencies = [
