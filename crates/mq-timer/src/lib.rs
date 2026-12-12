@@ -9,6 +9,8 @@
 //! `deliver_at_ms` 分桶，`advance(now_ms)` 返回所有到期 id；持久化（TimerLog）与
 //! broker 接入在后续步骤完成。
 
+pub mod log;
+
 use std::collections::HashMap;
 
 /// One scheduled message.
