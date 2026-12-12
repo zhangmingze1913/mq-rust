@@ -11,6 +11,8 @@
 //! 本 crate 提供命名与订阅注册表；broker 存储与事件分发在后续步骤完成。
 
 pub mod combine;
+pub mod events;
+pub use events::{LiteEvent, LiteEventBus};
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;

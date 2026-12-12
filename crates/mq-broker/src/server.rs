@@ -1103,9 +1103,20 @@ fn lite_subscriptions() -> &'static mq_lite::LiteSubscriptionRegistry {
     })
 }
 
+/// Process-wide lite event bus (subscription changes wake POP_LITE waiters).
+/// 进程级 lite 事件总线（订阅变更唤醒 POP_LITE 等待者）。
+fn lite_events() -> &'static mq_lite::LiteEventBus {
+    static BUS: std::sync::OnceLock<mq_lite::LiteEventBus> = std::sync::OnceLock::new();
+    BUS.get_or_init(mq_lite::LiteEventBus::new)
+}
+
 /// LITE_SUBSCRIPTION_CTL (200071): apply PARTIAL/COMPLETE ADD/REMOVE for a group.
 /// LITE_SUBSCRIPTION_CTL（200071）：对消费组应用 PARTIAL/COMPLETE ADD/REMOVE。
-fn handle_lite_subscription_ctl(body: &[u8], opaque: i32) -> Result<RemotingCommand, MqError> {
+fn handle_lite_subscription_ctl(
+    config: &BrokerConfig,
+    body: &[u8],
+    opaque: i32,
+) -> Result<RemotingCommand, MqError> {
     let request: serde_json::Value = serde_json::from_slice(body)
         .map_err(|err| MqError::Protocol(format!("invalid lite ctl body: {err}")))?;
     let Some(subscriptions) = request
@@ -1172,6 +1183,17 @@ fn handle_lite_subscription_ctl(body: &[u8], opaque: i32) -> Result<RemotingComm
                     .with_remark(err.to_string()),
             );
         }
+        lite_events().publish(mq_lite::LiteEvent {
+            group: group.to_string(),
+            topic: item
+                .get("topic")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            action,
+            lite_topics: topics.iter().map(|topic| topic.to_string()).collect(),
+        });
+        config.delivery_notify.notify_waiters();
     }
     Ok(RemotingCommand::response(response_code::SUCCESS, opaque))
 }
@@ -2554,9 +2576,9 @@ async fn handle_command(
         request_code::SET_MESSAGE_REQUEST_MODE => Ok(Some(handle_set_message_request_mode(
             config, &cmd.body, opaque,
         )?)),
-        request_code::LITE_SUBSCRIPTION_CTL => {
-            Ok(Some(handle_lite_subscription_ctl(&cmd.body, opaque)?))
-        }
+        request_code::LITE_SUBSCRIPTION_CTL => Ok(Some(handle_lite_subscription_ctl(
+            config, &cmd.body, opaque,
+        )?)),
         request_code::GET_LITE_GROUP_INFO => {
             Ok(Some(handle_get_lite_group_info(&cmd.body, opaque)))
         }
