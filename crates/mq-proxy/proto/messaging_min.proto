@@ -1,0 +1,824 @@
+// Minimal subset of apache/rocketmq-apis v2 (definition.proto + service.proto)
+// used by the first gRPC data-plane service. Field numbers and names match the
+// upstream protos so generated clients interoperate.
+syntax = "proto3";
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+package apache.rocketmq.v2;
+
+enum Code {
+  CODE_UNSPECIFIED = 0;
+  OK = 20000;
+  MULTIPLE_RESULTS = 30000;
+  BAD_REQUEST = 40000;
+  ILLEGAL_TOPIC = 40002;
+  ILLEGAL_MESSAGE_ID = 40009;
+  MESSAGE_BODY_TOO_LARGE = 41301;
+  NOT_FOUND = 40400;
+  MESSAGE_NOT_FOUND = 40401;
+  INTERNAL_ERROR = 50000;
+  INTERNAL_SERVER_ERROR = 50001;
+  HA_NOT_AVAILABLE = 50002;
+}
+
+message Status {
+  Code code = 1;
+  string message = 2;
+}
+
+message Resource {
+  string resource_namespace = 1;
+  string name = 2;
+}
+
+enum DigestType {
+  DIGEST_TYPE_UNSPECIFIED = 0;
+  CRC32 = 1;
+  MD5 = 2;
+  SHA1 = 3;
+}
+
+message Digest {
+  DigestType type = 1;
+  string checksum = 2;
+}
+
+enum Encoding {
+  ENCODING_UNSPECIFIED = 0;
+  IDENTITY = 1;
+  GZIP = 2;
+}
+
+enum MessageType {
+  MESSAGE_TYPE_UNSPECIFIED = 0;
+  NORMAL = 1;
+  FIFO = 2;
+  DELAY = 3;
+  TRANSACTION = 4;
+}
+
+message DeadLetterQueue {
+  string topic = 1;
+  string message_id = 2;
+}
+
+message SystemProperties {
+  optional string tag = 1;
+  repeated string keys = 2;
+  string message_id = 3;
+  Digest body_digest = 4;
+  Encoding body_encoding = 5;
+  MessageType message_type = 6;
+  google.protobuf.Timestamp born_timestamp = 7;
+  string born_host = 8;
+  optional google.protobuf.Timestamp store_timestamp = 9;
+  string store_host = 10;
+  optional google.protobuf.Timestamp delivery_timestamp = 11;
+  optional string receipt_handle = 12;
+  int32 queue_id = 13;
+  optional int64 queue_offset = 14;
+  optional google.protobuf.Duration invisible_duration = 15;
+  optional int32 delivery_attempt = 16;
+  optional string message_group = 17;
+  optional string trace_context = 18;
+  optional google.protobuf.Duration orphaned_transaction_recovery_duration = 19;
+  optional DeadLetterQueue dead_letter_queue = 20;
+}
+
+message Message {
+  Resource topic = 1;
+  map<string, string> user_properties = 2;
+  SystemProperties system_properties = 3;
+  bytes body = 4;
+}
+
+message SendMessageRequest {
+  repeated Message messages = 1;
+}
+
+message SendResultEntry {
+  Status status = 1;
+  string message_id = 2;
+  string transaction_id = 3;
+  int64 offset = 4;
+  // Unique handle to identify a message to recall (delay messages only).
+  string recall_handle = 5;
+}
+
+message SendMessageResponse {
+  Status status = 1;
+  repeated SendResultEntry entries = 2;
+}
+
+enum AddressScheme {
+  ADDRESS_SCHEME_UNSPECIFIED = 0;
+  IPv4 = 1;
+  IPv6 = 2;
+  DOMAIN_NAME = 3;
+}
+
+message Address {
+  string host = 1;
+  int32 port = 2;
+}
+
+message Endpoints {
+  AddressScheme scheme = 1;
+  repeated Address addresses = 2;
+}
+
+enum Permission {
+  PERMISSION_UNSPECIFIED = 0;
+  NONE = 1;
+  READ = 2;
+  WRITE = 3;
+  READ_WRITE = 4;
+}
+
+message Broker {
+  string name = 1;
+  int32 id = 2;
+  Endpoints endpoints = 3;
+}
+
+enum ClientType {
+  CLIENT_TYPE_UNSPECIFIED = 0;
+  PRODUCER = 1;
+  PUSH_CONSUMER = 2;
+  SIMPLE_CONSUMER = 3;
+}
+
+message MessageQueue {
+  Resource topic = 1;
+  int32 id = 2;
+  Permission permission = 3;
+  Broker broker = 4;
+  repeated MessageType accept_message_types = 5;
+}
+
+message Assignment {
+  MessageQueue message_queue = 1;
+}
+
+message QueryRouteRequest {
+  Resource topic = 1;
+  Endpoints endpoints = 2;
+}
+
+message QueryRouteResponse {
+  Status status = 1;
+  repeated MessageQueue message_queues = 2;
+}
+
+message QueryAssignmentRequest {
+  Resource topic = 1;
+  Resource group = 2;
+  Endpoints endpoints = 3;
+}
+
+message QueryAssignmentResponse {
+  Status status = 1;
+  repeated Assignment assignments = 2;
+}
+
+message HeartbeatRequest {
+  optional Resource group = 1;
+  ClientType client_type = 2;
+}
+
+message HeartbeatResponse {
+  Status status = 1;
+}
+
+enum FilterType {
+  FILTER_TYPE_UNSPECIFIED = 0;
+  TAG = 1;
+  SQL = 2;
+}
+
+message FilterExpression {
+  FilterType type = 1;
+  string expression = 2;
+}
+
+message ReceiveMessageRequest {
+  Resource group = 1;
+  MessageQueue message_queue = 2;
+  FilterExpression filter_expression = 3;
+  int32 batch_size = 4;
+  optional google.protobuf.Duration invisible_duration = 5;
+  bool auto_renew = 6;
+}
+
+message ReceiveMessageResponse {
+  oneof content {
+    Status status = 1;
+    Message message = 2;
+    google.protobuf.Timestamp delivery_timestamp = 3;
+  }
+}
+
+message AckMessageEntry {
+  string message_id = 1;
+  string receipt_handle = 2;
+  optional string lite_topic = 3;
+}
+
+message AckMessageRequest {
+  Resource group = 1;
+  Resource topic = 2;
+  repeated AckMessageEntry entries = 3;
+}
+
+message AckMessageResultEntry {
+  string message_id = 1;
+  string receipt_handle = 2;
+  Status status = 3;
+}
+
+message AckMessageResponse {
+  Status status = 1;
+  repeated AckMessageResultEntry entries = 2;
+}
+
+message ChangeInvisibleDurationRequest {
+  Resource group = 1;
+  Resource topic = 2;
+  string receipt_handle = 3;
+  google.protobuf.Duration invisible_duration = 4;
+  string message_id = 5;
+  optional string lite_topic = 6;
+}
+
+message ChangeInvisibleDurationResponse {
+  Status status = 1;
+  string receipt_handle = 2;
+}
+
+message NotifyClientTerminationRequest {
+  optional Resource group = 1;
+}
+
+message NotifyClientTerminationResponse {
+  Status status = 1;
+}
+
+enum Language {
+  LANGUAGE_UNSPECIFIED = 0;
+  JAVA = 1;
+  CPP = 2;
+  DOT_NET = 3;
+  GOLANG = 4;
+  RUST = 5;
+  PYTHON = 6;
+  PHP = 7;
+  NODE_JS = 8;
+  RUBY = 9;
+  OBJECTIVE_C = 10;
+  DART = 11;
+  KOTLIN = 12;
+}
+
+message UA {
+  Language language = 1;
+  string version = 2;
+}
+
+message SubscriptionEntry {
+  Resource topic = 1;
+  FilterExpression expression = 2;
+}
+
+message ExponentialBackoff {
+  google.protobuf.Duration initial = 1;
+  google.protobuf.Duration max = 2;
+  float multiplier = 3;
+}
+
+message CustomizedBackoff {
+  repeated google.protobuf.Duration next = 1;
+}
+
+message RetryPolicy {
+  int32 max_attempts = 1;
+  oneof strategy {
+    ExponentialBackoff exponential_backoff = 2;
+    CustomizedBackoff customized_backoff = 3;
+  }
+}
+
+message Publishing {
+  repeated Resource topics = 1;
+  int32 max_body_size = 2;
+  bool validate_message_type = 3;
+}
+
+message Subscription {
+  optional Resource group = 1;
+  repeated SubscriptionEntry subscriptions = 2;
+  optional bool fifo = 3;
+  optional int32 receive_batch_size = 4;
+  optional google.protobuf.Duration long_polling_timeout = 5;
+  optional int32 lite_subscription_quota = 6;
+  optional int32 max_lite_topic_size = 7;
+}
+
+message Metric {
+  bool on = 1;
+  optional Endpoints endpoints = 2;
+}
+
+message Settings {
+  optional ClientType client_type = 1;
+  optional Endpoints access_point = 2;
+  optional RetryPolicy backoff_policy = 3;
+  optional google.protobuf.Duration request_timeout = 4;
+  oneof pub_sub {
+    Publishing publishing = 5;
+    Subscription subscription = 6;
+  }
+  UA user_agent = 7;
+  Metric metric = 8;
+  map<string, string> client_properties = 9;
+}
+
+message TelemetryCommand {
+  optional Status status = 1;
+  oneof command {
+    Settings settings = 2;
+  }
+}
+
+enum TransactionResolution {
+  TRANSACTION_RESOLUTION_UNSPECIFIED = 0;
+  COMMIT = 1;
+  ROLLBACK = 2;
+}
+
+enum TransactionSource {
+  SOURCE_UNSPECIFIED = 0;
+  SOURCE_CLIENT = 1;
+  SOURCE_SERVER_CHECK = 2;
+}
+
+message EndTransactionRequest {
+  Resource topic = 1;
+  string message_id = 2;
+  string transaction_id = 3;
+  TransactionResolution resolution = 4;
+  TransactionSource source = 5;
+  string trace_context = 6;
+}
+
+message EndTransactionResponse {
+  Status status = 1;
+}
+
+enum MessageModel {
+  MESSAGE_MODEL_UNSPECIFIED = 0;
+  CLUSTERING = 1;
+  BROADCASTING = 2;
+  LITE_SELECTIVE = 3;
+}
+
+message AdminSendMessageRequest {
+  optional string deployment_name = 1;
+  Resource topic = 2;
+  optional string tag = 3;
+  optional string key = 4;
+  bytes body = 5;
+  map<string, string> user_properties = 6;
+  optional SystemProperties system_properties = 7;
+  map<string, string> ext_info = 8;
+}
+
+message AdminSendMessageResponse {
+  Status status = 1;
+  string message_id = 2;
+}
+
+message DescribeTopicStatusRequest {
+  optional string deployment_name = 1;
+  Resource topic = 2;
+}
+
+message DescribeTopicStatusResponse {
+  Status status = 1;
+  MessageType topic_message_type = 2;
+  optional string description = 3;
+  optional google.protobuf.Timestamp create_timestamp = 4;
+  map<string, string> tags = 5;
+}
+
+message SubscriptionInfo {
+  Resource group = 1;
+  Resource topic = 2;
+  FilterExpression expression = 3;
+  bool online = 4;
+  google.protobuf.Timestamp last_update_timestamp = 5;
+  MessageModel message_model = 6;
+  bool subscription_consistency = 7;
+}
+
+message ListSubscriptionRequest {
+  optional string deployment_name = 1;
+  optional Resource topic = 2;
+  optional Resource group = 3;
+}
+
+message ListSubscriptionResponse {
+  Status status = 1;
+  repeated SubscriptionInfo subscription_info = 2;
+}
+
+message DescribeGroupAccumulationRequest {
+  optional string deployment_name = 1;
+  Resource group = 2;
+  repeated Resource topics = 3;
+  optional string lite_topic = 4;
+}
+
+message DescribeGroupAccumulationResponse {
+  message GroupAccumulation {
+    int64 inflight_messages = 1;
+    int64 ready_messages = 2;
+    int64 accumulation = 3;
+    google.protobuf.Duration deliver_delay_time = 4;
+    int64 last_consume_timestamp = 5;
+  }
+  Status status = 1;
+  GroupAccumulation accumulation = 2;
+  map<string, GroupAccumulation> topic_accumulation = 3;
+  map<string, GroupAccumulation> lite_topic_accumulation = 4;
+}
+
+message ClientInfo {
+  string client_id = 1;
+  string version = 2;
+  string language = 3;
+  string hostname = 4;
+  string egress_ip = 5;
+  MessageModel message_model = 6;
+}
+
+message ProcessQueueInfo {
+  int64 commit_offset = 1;
+  int64 cached_msg_min_offset = 2;
+  int64 cached_msg_max_offset = 3;
+  int32 cached_msg_count = 4;
+  int32 cached_msg_size_in_mib = 5;
+  bool locked = 9;
+  int64 try_unlock_times = 10;
+  int64 last_lock_timestamp = 11;
+  bool dropped = 12;
+  int64 last_pull_timestamp = 13;
+  int64 last_consume_timestamp = 14;
+}
+
+message MessageQueueItem {
+  MessageQueue message_queue = 1;
+  ProcessQueueInfo process_queue_info = 2;
+}
+
+message ConsumeStatus {
+  double receive_rt = 1;
+  double receive_tps = 2;
+  double consume_rt = 3;
+  double consume_ok_tps = 4;
+  double consume_failed_tps = 5;
+  int64 consume_failed_msgs = 6;
+}
+
+message ConsumerRunningInfo {
+  map<string, string> properties = 1;
+  map<string, FilterExpression> subscriptions = 2;
+  repeated MessageQueueItem message_queue_table = 3;
+  map<string, ConsumeStatus> consume_status_table = 4;
+}
+
+message ListConsumerConnectionRequest {
+  optional string deployment_name = 1;
+  Resource group = 2;
+  optional Resource topic = 3;
+  optional string liteTopic = 4;
+}
+
+message ListConsumerConnectionResponse {
+  Status status = 1;
+  repeated ClientInfo client_info = 2;
+}
+
+message GetConsumerRunningInfoRequest {
+  optional string deployment_name = 1;
+  Resource group = 2;
+  string client_id = 3;
+}
+
+message GetConsumerRunningInfoResponse {
+  Status status = 1;
+  ConsumerRunningInfo consumer_running_info = 2;
+}
+
+message DescribeSubscriptionRequest {
+  optional string deployment_name = 1;
+  optional Resource topic = 2;
+  optional Resource group = 3;
+}
+
+message DescribeSubscriptionResponse {
+  message ClientSubscriptionInfo {
+    ClientInfo client_info = 1;
+    SubscriptionInfo subscription_info = 2;
+  }
+  Status status = 1;
+  repeated ClientSubscriptionInfo client_subscription_info = 2;
+}
+
+message DeleteSubscriptionRequest {
+  optional string deployment_name = 1;
+  Resource topic = 2;
+  Resource group = 3;
+  FilterExpression expression = 4;
+}
+
+message DeleteSubscriptionResponse {
+  Status status = 1;
+}
+
+message QueryTimeSpanRequest {
+  optional string deployment_name = 1;
+  Resource group = 2;
+  repeated Resource topics = 3;
+}
+
+message QueryTimeSpanResponse {
+  message QueueTimeSpan {
+    MessageQueue message_queue = 1;
+    int64 min_timestamp = 2;
+    int64 max_timestamp = 3;
+    int64 consume_timestamp = 4;
+    int64 delay_time_ms = 5;
+  }
+  Status status = 1;
+  repeated QueueTimeSpan queue_time_span_list = 2;
+}
+
+message PrintThreadStackTraceRequest {
+  optional string deployment_name = 1;
+  string client_id = 2;
+  Resource group = 3;
+}
+
+message PrintThreadStackTraceResponse {
+  Status status = 1;
+  optional string thread_stack_trace = 2;
+}
+
+message VerifyMessageRequest {
+  optional string deployment_name = 1;
+  string client_id = 2;
+  Resource group = 3;
+  Resource topic = 4;
+  string message_id = 5;
+}
+
+message VerifyMessageResponse {
+  Status status = 1;
+}
+
+message ChangeLogLevelRequest {
+  enum Level {
+    TRACE = 0;
+    DEBUG = 1;
+    INFO = 2;
+    WARN = 3;
+    ERROR = 4;
+  }
+  Level level = 1;
+}
+
+message ChangeLogLevelResponse {
+  string remark = 1;
+}
+
+message ListMessageRequest {
+  optional string deployment_name = 1;
+  Resource topic = 2;
+  int32 max_message_nums = 3;
+  google.protobuf.Timestamp begin_timestamp = 4;
+  google.protobuf.Timestamp end_timestamp = 5;
+  oneof search_key {
+    string message_id = 6;
+    string message_key = 7;
+    string subscription = 8;
+    string lite_topic = 14;
+  }
+  optional string scroll_id = 9;
+  optional int32 page_num = 10;
+  optional int32 page_size = 11;
+  optional string broker_name = 12;
+  optional int32 queue_id = 13;
+}
+
+message ListMessageResponse {
+  Status status = 1;
+  repeated Message messages = 2;
+  string scroll_id = 3;
+}
+
+message ResetGroupOffsetRequest {
+  optional string deployment_name = 1;
+  Resource group = 2;
+  Resource topic = 3;
+  google.protobuf.Timestamp reset_timestamp = 4;
+}
+
+message ResetGroupOffsetResponse {
+  Status status = 1;
+}
+
+message GetTopicRouteRequest {
+  enum NetworkType {
+    INTERNAL = 0;
+    INTERNET = 1;
+    INTRANET = 2;
+  }
+  optional string deployment_name = 1;
+  Resource topic = 2;
+  NetworkType network_type = 3;
+  string protocol_type = 4;
+  bool stream_request_type = 5;
+  string client_address = 6;
+}
+
+message GetTopicRouteResponse {
+  Status status = 1;
+  string topic_route_data = 2;
+}
+
+message GetProxyRuntimeStatsRequest {}
+
+message GetProxyRuntimeStatsResponse {
+  Status status = 1;
+  string proxy_name = 2;
+  string version = 3;
+  double in_tps = 4;
+  double out_tps = 5;
+  int64 connections = 6;
+  int64 producers = 7;
+  int64 consumers = 8;
+}
+
+service Admin {
+  rpc AdminSendMessage(AdminSendMessageRequest) returns (AdminSendMessageResponse) {}
+  rpc DescribeTopicStatus(DescribeTopicStatusRequest) returns (DescribeTopicStatusResponse) {}
+  rpc GetTopicRoute(GetTopicRouteRequest) returns (GetTopicRouteResponse) {}
+  rpc GetProxyRuntimeStats(GetProxyRuntimeStatsRequest) returns (GetProxyRuntimeStatsResponse) {}
+  rpc ListSubscription(ListSubscriptionRequest) returns (ListSubscriptionResponse) {}
+  rpc DescribeGroupAccumulation(DescribeGroupAccumulationRequest) returns (DescribeGroupAccumulationResponse) {}
+  rpc QueryMessage(ListMessageRequest) returns (ListMessageResponse) {}
+  rpc ChangeLogLevel(ChangeLogLevelRequest) returns (ChangeLogLevelResponse) {}
+  rpc ListConsumerConnection(ListConsumerConnectionRequest) returns (ListConsumerConnectionResponse) {}
+  rpc GetConsumerRunningInfo(GetConsumerRunningInfoRequest) returns (GetConsumerRunningInfoResponse) {}
+  rpc DescribeSubscription(DescribeSubscriptionRequest) returns (DescribeSubscriptionResponse) {}
+  rpc DeleteSubscription(DeleteSubscriptionRequest) returns (DeleteSubscriptionResponse) {}
+  rpc QueryTimeSpan(QueryTimeSpanRequest) returns (QueryTimeSpanResponse) {}
+  rpc PrintThreadStackTrace(PrintThreadStackTraceRequest) returns (PrintThreadStackTraceResponse) {}
+  rpc VerifyMessage(VerifyMessageRequest) returns (VerifyMessageResponse) {}
+  rpc ResetGroupOffset(ResetGroupOffsetRequest) returns (ResetGroupOffsetResponse) {}
+}
+
+enum LiteSubscriptionAction {
+  PARTIAL_ADD = 0;
+  PARTIAL_REMOVE = 1;
+  COMPLETE_ADD = 2;
+  COMPLETE_REMOVE = 3;
+}
+
+message OffsetOption {
+  enum Policy {
+    LAST = 0;
+    MIN = 1;
+    MAX = 2;
+  }
+  oneof offset_type {
+    Policy policy = 1;
+    int64 offset = 2;
+    int64 tail_n = 3;
+    int64 timestamp = 4;
+  }
+}
+
+message RecallMessageRequest {
+  Resource topic = 1;
+  string recall_handle = 2;
+}
+
+message RecallMessageResponse {
+  Status status = 1;
+  string message_id = 2;
+}
+
+message SyncLiteSubscriptionRequest {
+  LiteSubscriptionAction action = 1;
+  Resource topic = 2;
+  Resource group = 3;
+  repeated string lite_topic_set = 4;
+  optional int64 version = 5;
+  OffsetOption offset_option = 6;
+}
+
+message SyncLiteSubscriptionResponse {
+  Status status = 1;
+}
+
+message PullMessageRequest {
+  Resource group = 1;
+  MessageQueue message_queue = 2;
+  int64 offset = 3;
+  int32 batch_size = 4;
+  FilterExpression filter_expression = 5;
+  google.protobuf.Duration long_polling_timeout = 6;
+}
+
+message PullMessageResponse {
+  oneof content {
+    Status status = 1;
+    Message message = 2;
+    int64 next_offset = 3;
+  }
+}
+
+message GetOffsetRequest {
+  Resource group = 1;
+  MessageQueue message_queue = 2;
+}
+
+message GetOffsetResponse {
+  Status status = 1;
+  int64 offset = 2;
+}
+
+message UpdateOffsetRequest {
+  Resource group = 1;
+  MessageQueue message_queue = 2;
+  int64 offset = 3;
+}
+
+message UpdateOffsetResponse {
+  Status status = 1;
+}
+
+enum QueryOffsetPolicy {
+  QUERY_OFFSET_POLICY_UNSPECIFIED = 0;
+  BEGINNING = 1;
+  END = 2;
+  TIMESTAMP = 3;
+}
+
+message QueryOffsetRequest {
+  MessageQueue message_queue = 1;
+  QueryOffsetPolicy query_offset_policy = 2;
+  google.protobuf.Timestamp timestamp = 3;
+}
+
+message QueryOffsetResponse {
+  Status status = 1;
+  int64 offset = 2;
+}
+
+message ForwardMessageToDeadLetterQueueRequest {
+  Resource group = 1;
+  Resource topic = 2;
+  string receipt_handle = 3;
+  string message_id = 4;
+  int32 delivery_attempt = 5;
+  int32 max_delivery_attempts = 6;
+  optional string lite_topic = 7;
+}
+
+message ForwardMessageToDeadLetterQueueResponse {
+  Status status = 1;
+}
+
+service MessagingService {
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse) {}
+  rpc ReceiveMessage(ReceiveMessageRequest) returns (stream ReceiveMessageResponse) {}
+  rpc AckMessage(AckMessageRequest) returns (AckMessageResponse) {}
+  rpc QueryRoute(QueryRouteRequest) returns (QueryRouteResponse) {}
+  rpc QueryAssignment(QueryAssignmentRequest) returns (QueryAssignmentResponse) {}
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse) {}
+  rpc ChangeInvisibleDuration(ChangeInvisibleDurationRequest) returns (ChangeInvisibleDurationResponse) {}
+  rpc Telemetry(stream TelemetryCommand) returns (stream TelemetryCommand) {}
+  rpc NotifyClientTermination(NotifyClientTerminationRequest) returns (NotifyClientTerminationResponse) {}
+  rpc EndTransaction(EndTransactionRequest) returns (EndTransactionResponse) {}
+  rpc ForwardMessageToDeadLetterQueue(ForwardMessageToDeadLetterQueueRequest) returns (ForwardMessageToDeadLetterQueueResponse) {}
+  rpc GetOffset(GetOffsetRequest) returns (GetOffsetResponse) {}
+  rpc UpdateOffset(UpdateOffsetRequest) returns (UpdateOffsetResponse) {}
+  rpc QueryOffset(QueryOffsetRequest) returns (QueryOffsetResponse) {}
+  rpc PullMessage(PullMessageRequest) returns (stream PullMessageResponse) {}
+  rpc RecallMessage(RecallMessageRequest) returns (RecallMessageResponse) {}
+  rpc SyncLiteSubscription(SyncLiteSubscriptionRequest) returns (SyncLiteSubscriptionResponse) {}
+}

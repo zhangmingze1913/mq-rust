@@ -189,7 +189,23 @@
   `CHANGELOG`、`docs/rounds`；
 - 2.0.0 GA 门槛全部通过后改 `Cargo.toml` 主版本并打 tag `v2.0.0`。
 
-## 9. 本轮结论与下一步
+## 9. 实现进展（2026-12-12）
+
+- 新建 `crates/mq-proxy`（Phase 1 骨架）：
+  - 独立进程监听 5.x gRPC（`--grpc-listen`，默认 `0.0.0.0:8080`）；
+  - `--broker-grpc` 上游 broker 端点，**lazy connect**（broker 重启期间代理仍可启动）；
+  - `QueryRoute` 本地应答（静态队列 0..N-1，Broker 端点指向上游）；
+  - 一元数据面 `SendMessage`、`AckMessage`、`Heartbeat`、`QueryAssignment`、
+    `ChangeInvisibleDuration`、`NotifyClientTermination`、`EndTransaction`、
+    `ForwardMessageToDeadLetterQueue`、`GetOffset`、`UpdateOffset`、`QueryOffset`、
+    `RecallMessage`、`SyncLiteSubscription` 转发到上游；
+  - 流式 `ReceiveMessage`、`PullMessage`、`Telemetry` 暂返回 UNIMPLEMENTED（下一阶段）；
+  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **362 passed**。
+- 版本保持 `1.0.0`；Proxy 尚未接入 POP/Lite/Timer/Controller/Tiered。
+- 下一步：5.5.x 客户端夹具联调 Proxy（QueryRoute+SendMessage 闭环），
+  再实现 `ReceiveMessage`/`Telemetry` 流式转发与 POP。
+
+## 10. 本轮结论与下一步
 
 - 已完成 5.5.1 源码/发布说明的模块级差距分析（§1–§2）与 2.x 分阶段计划（§3–§8）；
 - **未改动任何运行时行为，版本保持 1.0.0**；
