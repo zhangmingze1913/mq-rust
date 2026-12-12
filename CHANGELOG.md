@@ -7,6 +7,7 @@
 - Raft 发送热路径缓存 MQ_SEND_WAIT_APPLIED（OnceLock），避免每条消息读取环境变量；
   wait_applied 的轮询次数/超时提取为命名常量，并修正过时注释；
 - cargo machete 清理未使用的 	racing 依赖（mq-observability、mq-tc）；
+- 新增 [docs/63 RocketMQ 5.5.1 差距与 2.x 规划](docs/63-RocketMQ-5.5.1-差距与2.x规划.md)（Proxy/POP/Lite/Timer/Tiered/Controller 差距矩阵与六阶段计划，未改运行时行为）；
 - 361 tests、clippy、docs 门禁保持通过。
 
 ## 1.0.0 — 2026-12-11（R1002 发布）

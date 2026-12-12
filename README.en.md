@@ -401,6 +401,7 @@ diagrams/           PlantUML / PNG
 | [56-drift and code review](docs/56-性能漂移与代码审查.md) | measurement drift and review |
 | [57-RocketMQ source comparison](docs/57-RocketMQ源码对比.md) | 4.9.8/5.x commands, consumption, heartbeat, validation |
 | [60-core code guide](docs/60-核心代码导读.md) | module map, invariants and bilingual comment convention |
+| [63-RocketMQ 5.5.1 gap and 2.x plan](docs/63-RocketMQ-5.5.1-差距与2.x规划.md) | 5.5.1 gap matrix and phased 2.x plan |
 | [60-core code guide](docs/60-核心代码导读.md) | module map, invariants and bilingual comment convention |
 | [17-operations handbook](docs/17-运维手册.md) | deployment, upgrade, troubleshooting |
 | [61-1.0 delivery notes](docs/61-1.0-交付说明.md) / [62-release process](docs/62-发布与交付流程.md) | deliverables/verification, release gates/rollback |

@@ -1,0 +1,197 @@
+# RocketMQ 5.5.1 差距分析与 2.x 实施规划
+
+> 目标：以 Apache RocketMQ **rocketmq-all-5.5.1**（tag，2026-08-20 发布）为基准，
+> 梳理 mq-rust 当前能力差距，给出可执行的 **2.x** 实施路线，最终实现 5.5.x 功能对齐。
+>
+> 基准来源：
+> - 源码：<https://github.com/apache/rocketmq/tree/rocketmq-all-5.5.1>（下文路径均相对该 tag）
+> - 发布说明：<https://github.com/apache/rocketmq/releases/tag/rocketmq-all-5.5.1>
+> - 功能文档：`docs/en/Feature.md`、`docs/en/proxy/`、`docs/en/controller/`
+> - 当前 mq-rust 状态：[docs/34](34-5x-RPC覆盖矩阵.md)、[docs/57](57-RocketMQ源码对比.md)、
+>   [README §3/§9](../README.md)、[docs/36](36-最终验收审计.md)
+>
+> 状态：**规划（本轮未开始功能实现）**；1.0.0 行为保持不变，直至 2.x 阶段验收。
+
+---
+
+## 1. 5.5.1 仓库模块地图（源码阅读结论）
+
+| 模块 | 关键内容（5.5.1） | mq-rust 对应 |
+|---|---|---|
+| `proxy/` | 独立 Proxy 进程：`ProxyStartup`、`ProxyMode`、gRPC/Remoting 接入、`processor/{Producer,Consumer,Pop,ReceiptHandle,Transaction,Client}Processor`、`ReceiptHandleProcessor`、`QueueSelector`、`validator/` | **缺失**（当前 broker 内嵌 gRPC，无独立 Proxy） |
+| `broker/` | 请求处理器、POP/定时/事务/Lite 逻辑、消费位点、主从与控制器模式 | 部分（`mq-broker/src/server.rs` 等） |
+| `store/` | CommitLog/ConsumeQueue、RocksDB CQ、`TimerMessageStore`、索引、冷热分离 | 部分（自研 CommitLog/CQ；无 RocksDB/TimerWheel） |
+| `tieredstore/` | `TieredMessageStore`、`MessageStoreConfig`、file/index/metadata/provider、read-ahead cache、memory backpressure | **缺失** |
+| `controller/` | DLedger Controller：选主、副本状态、Broker 身份与epoch | 部分（`mq-raft` 自研 Raft，无 DLedger controller 语义） |
+| `namesrv/` | 路由、注册/心跳、Controller 交互 | 已有（[docs/20](20-交付索引.md)） |
+| `remoting/` | 协议帧、FastCodesHeader、RPC hook、TLS | 已有（`mq-protocol`） |
+| `client/` | 4.9.x Remoting 客户端（历史兼容） | `mq-client` 部分 |
+| `common/` | 配置、Topic/Subscription、消息属性、ACL 模型 | 部分（`mq-common`） |
+| `auth/` | ACL 2.0、认证上下文 | 部分（`mq-broker/src/acl.rs`） |
+| `filter/` | Tag/SQL92/类过滤 | 部分（Tag/SQL92） |
+| `container/` | 容器化/部署辅助 | 部分（`deploy/`） |
+| `tools/` | mqadmin 命令集 | 部分（`mq-broker` admin/gRPC） |
+| `example/` | 4.x/5.x 示例 | 无（仅测试工具） |
+
+> 5.5.1 的重点演进（发布说明）：**Tiered Storage 稳定性/背压/读缓存**、
+> **Lite Mode（LiteTopic/LMQ）**、**Proxy/gRPC**（POP、收据、长轮询、TLS keepalive）、
+> **RocksDB CQ + 原生 CqCompactionFilter**、**Timer 消息 RocksDB 修复**、
+> **DLedger Controller**（legacy broker DLedger 模式弃用）。
+
+## 2. 当前 mq-rust 能力对照
+
+| 领域 | 当前能力 | 5.5.1 要求 | 差距级别 |
+|---|---|---|---|
+| 4.9.8 Remoting | 38/38 Java 客户端矩阵、92 入站命令码 | 兼容保留 | 无（保持） |
+| 5.x gRPC Messaging/Admin | Messaging 17 + Admin 16 已实现，4 类客户端冒烟 | 完整 5.x 语义（POP、收据、Lite、事务、Telemetry） | **P0** |
+| Proxy 进程 | 无；broker 内嵌 gRPC | 独立 `mq-proxy`（gRPC + Remoting 代理、路由/客户端管理） | **P0** |
+| POP 消费 | 无（仅 PULL/Push） | Pop/ack/changeInvisible/revive、顺序 POP、重试/DLQ、收据 | **P0** |
+| LiteTopic / LMQ | 无 | LiteTopic 生命周期、LMQ 存储（CombineConsumeQueue）、事件分发、通配订阅 | **P0** |
+| TimerWheel 定时消息 | 18 级延时 + `__STARTDELIVERTIME` | 5.x 毫秒级定时（TimerMessageStore/RocksDB）、定时取消 | **P0** |
+| Controller/HA | 自研 Raft（3 副本、快照、选主） | DLedger Controller 语义、Broker epoch、副本状态机 | **P1** |
+| Tiered Storage | 无 | Provider（POSIX/S3）、tiered CQ/index、读缓存、内存背压 | **P1** |
+| RocksDB CQ / compaction | 自研 CQ | RocksDB CQ、原生 CqCompactionFilter | **P1** |
+| ACL 2.0 / mTLS | ACL 1.x、Remoting/gRPC TLS | ACL 2.0、认证上下文、mTLS、证书热轮换 | **P1** |
+| 可观测性 | metrics/raft/admin/trace | 5.x metrics、OTel、Proxy 指标、LMQ 指标 | **P2** |
+| 部署/运维 | Docker/kind/PVC | Proxy 独立部署、controller 部署、tiered provider 配置 | **P1** |
+| 客户端兼容 | 4.9.8 Java 38 场景、5.2.2 7 场景 | 5.5.x 官方 gRPC 客户端、Proxy 协议 | **P0/P1** |
+
+### 2.1 关键缺口（P0）
+
+1. **Proxy**：5.x 客户端实际连接 Proxy（gRPC 8080/8081、Remoting 8082），
+   Proxy 负责路由、客户端管理、POP/Lite/Transaction/ReceiptHandle 逻辑；
+   mq-rust 目前把 gRPC 直接放在 broker，缺少 `ProxyMode`（LOCAL/CLUSTER/REMOTE）与
+   独立扩缩能力。
+2. **POP**：`PopMessageProcessor` 的不可见时间、收据（receipt handle）、
+   ack/changeInvisible、revive/retry、顺序 POP、POP 与 PULL 模式切换（`setConsumeMode`）。
+3. **Lite Mode**：LiteTopic（多级 topic）、LMQ（Light Message Queue）存储、
+   `CombineConsumeQueueStore`、通配订阅、事件分发、LMQ 指标。
+4. **TimerWheel**：5.x 定时消息不再依赖 18 级延时；需要 Timer Log + RocksDB CQ、
+    deliverTime 精确投递、取消、读写分离。
+5. **gRPC 完整语义**：Telemetry/EndTransaction/ForwardToDLQ/ChangeInvisible 等
+   （当前 17+16 方法覆盖但语义需逐项对齐 5.5.1）。
+
+## 3. 2.x 目标架构
+
+```text
+                5.x gRPC 客户端 / 5.x Remoting 客户端 / 4.9.8 Java 客户端
+                        │                    │                    │
+                        ▼                    ▼                    ▼
+                 mq-proxy（新）  ── Remoting/gRPC 接入、路由、客户端管理
+                   │  gRPC :8080/:8081     │ Remoting :8082
+                   ▼                       ▼
+                 mq-broker（POP/Lite/Timer/Transaction/Store）
+                   ├─ mq-store：CommitLog/CQ/RocksDB CQ/索引
+                   ├─ mq-timer（新）：TimerWheel/Timer Log/RocksDB CQ
+                   ├─ mq-lite（新）：LMQ/CombineConsumeQueue/LiteTopic
+                   ├─ mq-tiered（新）：TieredMessageStore + provider（POSIX/S3）
+                   └─ mq-raft（现有）+ mq-controller（新）：Controller/HA
+                 mq-namesrv（路由/注册/心跳）
+```
+
+设计原则：
+
+1. **双协议并存**：4.9.8 Remoting 与 5.x gRPC/Proxy 同时可用；不改动已验收的 4.9.8 语义；
+2. **Proxy 可独立部署**：LOCAL（同进程）、CLUSTER（独立进程连 namesrv/broker）、REMOTE；
+3. **存储分层**：本地 CommitLog/CQ 为一级，RocksDB CQ/Tiered Storage 为二级；
+4. **兼容优先**：消息格式、Topic/Group 语义、消费位点与 4.9.8 保持兼容；
+5. **可验证**：每个阶段有官方客户端/协议测试、混沌测试、性能门槛。
+
+## 4. 分阶段实施计划
+
+### Phase 0（准备，1 轮）
+- 引入 5.5.1 官方 gRPC 客户端测试夹具（Java 5.5.x / Go 可选），建立 Proxy/协议回归基线；
+- 固化 5.5.1 源码关键路径笔记（Proxy processor、POP、LMQ、Timer、Tiered）；
+- 定义 2.0 兼容矩阵与性能门槛（见 §6）；
+- 产出：`docs/64-proxy-protocol.md`、`tools/java-matrix5-proxy/`。
+
+### Phase 1（Proxy + gRPC 语义，目标 2.0.0-alpha1）
+1. 新建 `crates/mq-proxy`：监听 gRPC（8080/8081）与 Remoting（8082），实现 `ProxyMode`；
+2. 路由/客户端管理：namesrv 路由缓存、Producer/Consumer 注册、clientId 生命周期；
+3. 迁移/复用 `mq-broker` gRPC 服务到 Proxy（broker 保留内部 gRPC 供 LOCAL 模式）；
+4. 补齐 gRPC 语义：EndTransaction、ForwardToDLQ、ChangeInvisible、Telemetry、
+   长轮询/keepalive/TLS；
+5. 测试：官方 5.5.x Java gRPC 客户端全场景、4.9.8 矩阵回归、Proxy 故障切换；
+6. 验收：Proxy 独立进程跑通 5.x 收发/POP 基础；性能开销 <10%。
+
+### Phase 2（POP 消费，目标 2.0.0-alpha2）
+1. `mq-broker` 新增 POP 存储：不可见时间、收据（handle）、ack/changeInvisible/revive；
+2. 顺序 POP、POP 重试与 DLQ、POP 指标；
+3. `setConsumeMode`（mqadmin/Proxy）切换 PULL/POP；
+4. 测试：POP 并发/重复投递/超时/收据过期、与 4.9.8 消费者隔离；
+5. 验收：POP 吞吐 ≥ PULL 的 80%，不丢不重（at-least-once 语义）。
+
+### Phase 3（Lite Mode + Timer，目标 2.0.0-beta1）
+1. `crates/mq-lite`：LiteTopic 生命周期、LMQ append/read、CombineConsumeQueueStore、
+   通配订阅、事件分发、LMQ 指标；
+2. `crates/mq-timer`：Timer Log + RocksDB CQ、毫秒级 deliverTime、取消、恢复；
+3. Proxy 层接入 LiteTopic 与定时消息；
+4. 测试：LiteTopic 大量 topic、订阅/退订、定时精度/取消、重启恢复；
+5. 验收：LMQ 单 broker 10 万 topic 压测；定时误差 P99 ≤100ms。
+
+### Phase 4（Controller + Tiered Storage/RocksDB，目标 2.0.0-beta2）
+1. `crates/mq-controller`：DLedger Controller 语义（选主、epoch、副本状态、Broker 注册）；
+2. `crates/mq-tiered`：`TieredMessageStore`、provider（本地 POSIX、S3 兼容）、
+   tiered CQ/index、read-ahead cache、内存背压；
+3. RocksDB CQ（可选特性）与 CqCompactionFilter（Rust rocksdb crate）；
+4. 部署清单：Proxy/Controller/Tiered 配置与 K8s 资产；
+5. 测试：controller 故障切换、tiered 冷读/热读/回源、RocksDB 兼容。
+
+### Phase 5（硬化与 GA，目标 2.0.0）
+- 5.5.1 官方客户端全矩阵、Proxy/POP/Lite/Timer/Tiered 端到端；
+- 性能回归与容量基准（单机 17k async 保持、Proxy 开销、POP/LMQ/Timer 基准）；
+- 文档：2.x 迁移指南、兼容矩阵、运维手册；
+- 版本：`Cargo.toml` → `2.0.0`，CHANGELOG/README/docs 同步，tag `v2.0.0`。
+
+### Phase 6（2.1+，后续）
+- S3 tiered provider 生产化、OTel、ACL 2.0 完整、mqadmin 命令全覆盖、Dashboard；
+- 性能优化：RocksDB 调优、Proxy 零拷贝、POP 批量化。
+
+## 5. 代码落点（计划）
+
+| 新/改 | 路径 | 说明 |
+|---|---|---|
+| 新 crate | `crates/mq-proxy/` | Proxy 进程/库、gRPC/Remoting 接入、processor |
+| 新 crate | `crates/mq-lite/` | LMQ、LiteTopic、CombineConsumeQueue |
+| 新 crate | `crates/mq-timer/` | Timer Log/Wheel、RocksDB CQ |
+| 新 crate | `crates/mq-tiered/` | TieredMessageStore、provider、cache |
+| 新 crate | `crates/mq-controller/` | DLedger Controller 语义 |
+| 改 | `crates/mq-broker/src/server.rs` | POP/Lite/Timer 请求分派、消费模式 |
+| 改 | `crates/mq-protocol/` | gRPC proto 扩展、Remoting 代理码 |
+| 改 | `crates/mq-store/` | RocksDB CQ 适配层 |
+| 改 | `deploy/` | Proxy/Controller/Tiered 部署资产 |
+| 测试 | `tools/java-matrix5/`、`tests/compat/` | 5.5.x 客户端与 Proxy 场景 |
+
+## 6. 测试、性能与验收门槛
+
+| 维度 | 门槛 |
+|---|---|
+| 功能 | 5.5.1 官方 gRPC 客户端全场景；4.9.8 矩阵 38/38 不回归；Proxy/POP/Lite/Timer 端到端 |
+| 正确性 | POP 不丢不重（at-least-once）；定时误差 P99 ≤100ms；Controller 选主/追平；Tiered 回源一致 |
+| 性能 | 单机 async ≥17k TPS 保持；Proxy 转发开销 <10%；POP ≥PULL 80%；LMQ 10 万 topic；Timer P99 ≤100ms |
+| 稳定性 | 600s 长跑 failed ≤1%、p99 ≤10s；Proxy/Controller 滚动升级；Tiered 故障降级 |
+| 文档 | docs/32 类门槛、2.x 迁移指南、运维手册、README 中英 |
+| 版本 | 2.0.0 GA 前保持 `2.0.0-*` 预发布；CHANGELOG/README/docs 一致 |
+
+## 7. 风险与依赖
+
+1. **RocksDB 原生依赖**：需 `rocksdb` crate 与 C++ 工具链；Windows 构建需预编译或特性开关；
+2. **S3 provider**：需要对象存储测试环境（MinIO 可本地）；
+3. **Proxy 兼容性**：5.x Remoting/Proxy 协议细节需以 5.5.1 源码与官方客户端为准；
+4. **工作量**：Proxy/POP/Lite/Timer/Tiered/Controller 均为大模块，按 Phase 分多轮交付；
+5. **不破坏 1.0**：2.x 分支保持 4.9.8 行为，所有改动需回归矩阵；
+6. **性能目标**：Proxy 引入额外跳转，需压测确认 <10% 开销。
+
+## 8. 版本与文档计划
+
+- `1.0.0` → `2.0.0-alpha1` → `alpha2` → `beta1` → `beta2` → `2.0.0`；
+- 每阶段更新：`docs/63` 进度、`docs/64` 协议、`docs/20`、`docs/README`、`README(.en)`、
+  `CHANGELOG`、`docs/rounds`；
+- 2.0.0 GA 门槛全部通过后改 `Cargo.toml` 主版本并打 tag `v2.0.0`。
+
+## 9. 本轮结论与下一步
+
+- 已完成 5.5.1 源码/发布说明的模块级差距分析（§1–§2）与 2.x 分阶段计划（§3–§8）；
+- **未改动任何运行时行为，版本保持 1.0.0**；
+- 下一步（Phase 0/1）：搭建 5.5.x 客户端夹具与 `mq-proxy` 骨架，
+  实现 Proxy gRPC 收发最小闭环，再逐步补齐 POP/Lite/Timer/Tiered/Controller。
