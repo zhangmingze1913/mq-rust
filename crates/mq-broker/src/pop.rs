@@ -32,6 +32,53 @@ pub(crate) fn decode_receipt(handle: &str) -> Option<(String, String, i32, i64)>
     Some((group.to_string(), topic.to_string(), queue_id, offset))
 }
 
+/// POP `extraInfo` (space separated, matching 5.5.1 `ExtraInfoUtil`):
+/// ckOffset popTime invisibleTime reviveQid retry brokerName queueId msgOffset.
+/// POP `extraInfo`（空格分隔，对齐 5.5.1 `ExtraInfoUtil`）：
+/// ckOffset popTime invisibleTime reviveQid retry brokerName queueId msgOffset。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PopExtraInfo {
+    pub ck_offset: i64,
+    pub pop_time: i64,
+    pub invisible_time: i64,
+    pub revive_qid: i32,
+    pub retry: String,
+    pub broker_name: String,
+    pub queue_id: i32,
+    pub msg_offset: i64,
+}
+
+pub(crate) fn build_extra_info(extra: &PopExtraInfo) -> String {
+    format!(
+        "{} {} {} {} {} {} {} {}",
+        extra.ck_offset,
+        extra.pop_time,
+        extra.invisible_time,
+        extra.revive_qid,
+        extra.retry,
+        extra.broker_name,
+        extra.queue_id,
+        extra.msg_offset
+    )
+}
+
+pub(crate) fn parse_extra_info(value: &str) -> Option<PopExtraInfo> {
+    let parts: Vec<&str> = value.split(' ').collect();
+    if parts.len() != 8 {
+        return None;
+    }
+    Some(PopExtraInfo {
+        ck_offset: parts[0].parse().ok()?,
+        pop_time: parts[1].parse().ok()?,
+        invisible_time: parts[2].parse().ok()?,
+        revive_qid: parts[3].parse().ok()?,
+        retry: parts[4].to_string(),
+        broker_name: parts[5].to_string(),
+        queue_id: parts[6].parse().ok()?,
+        msg_offset: parts[7].parse().ok()?,
+    })
+}
+
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -177,6 +224,25 @@ mod tests {
         assert_eq!(decode_receipt("\u{1}TopicA\u{1}0\u{1}1"), None);
         assert_eq!(decode_receipt("group\u{1}TopicA\u{1}x\u{1}1"), None);
         assert_eq!(decode_receipt("g\u{1}t\u{1}0\u{1}1\u{1}extra"), None);
+    }
+
+    #[test]
+    fn extra_info_roundtrip() {
+        use super::{build_extra_info, parse_extra_info, PopExtraInfo};
+        let extra = PopExtraInfo {
+            ck_offset: 11,
+            pop_time: 1_700_000_000_000,
+            invisible_time: 60_000,
+            revive_qid: 2,
+            retry: "0".into(),
+            broker_name: "broker-a".into(),
+            queue_id: 3,
+            msg_offset: 99,
+        };
+        let text = build_extra_info(&extra);
+        assert_eq!(parse_extra_info(&text), Some(extra));
+        assert_eq!(parse_extra_info("1 2 3"), None);
+        assert_eq!(parse_extra_info("1 2 3 4 5 6 7 x"), None);
     }
 
     #[test]

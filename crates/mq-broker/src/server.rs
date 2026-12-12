@@ -1070,6 +1070,161 @@ fn pull_response(
     resp
 }
 
+/// Per-process POP lease table (5.x invisible-time semantics).
+/// 进程级 POP 租约表（5.x 不可见时间语义）。
+fn pop_leases() -> &'static crate::pop::PopLeaseManager {
+    static LEASES: std::sync::OnceLock<crate::pop::PopLeaseManager> = std::sync::OnceLock::new();
+    LEASES.get_or_init(crate::pop::PopLeaseManager::new)
+}
+
+fn pop_ext(ext: Option<&std::collections::BTreeMap<String, String>>, key: &str) -> String {
+    ext.and_then(|fields| fields.get(key))
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn pop_ext_i64(
+    ext: Option<&std::collections::BTreeMap<String, String>>,
+    key: &str,
+    default: i64,
+) -> i64 {
+    pop_ext(ext, key).parse().unwrap_or(default)
+}
+
+/// Remoting POP_MESSAGE: pull a batch under invisible leases and return the
+/// RocketMQ message body with each message carrying a `POP_CK` extra-info
+/// property for ACK/ChangeInvisible.
+/// Remoting POP_MESSAGE：在不可见租约下取一批消息，返回 RocketMQ 消息体，并为每条
+/// 消息写入 `POP_CK` extraInfo 属性，供 ACK/ChangeInvisible 使用。
+async fn handle_pop_message(
+    config: &BrokerConfig,
+    ext: Option<&std::collections::BTreeMap<String, String>>,
+    opaque: i32,
+) -> Result<RemotingCommand, MqError> {
+    let group = pop_ext(ext, "consumerGroup");
+    let topic = pop_ext(ext, "topic");
+    if !config.store.topic_exists(&topic) {
+        return Ok(
+            RemotingCommand::response(response_code::TOPIC_NOT_EXIST, opaque)
+                .with_remark(format!("topic[{topic}] not exist, apply first please!")),
+        );
+    }
+    let queue_id = pop_ext_i64(ext, "queueId", 0) as i32;
+    let max = pop_ext_i64(ext, "maxMsgNums", 32).clamp(1, 1024) as usize;
+    let invisible = pop_ext_i64(ext, "invisibleTime", 60_000).max(1);
+    let attempt = pop_ext(ext, "attemptId");
+    let now = std::time::Instant::now();
+    let pop_time = mq_common::now_ms();
+    let offset = config.store.query_offset(&group, &topic, queue_id);
+    let (raw, _, max_offset) = config
+        .store
+        .read(&topic, queue_id, offset, (max * 2).min(64))?;
+    let mut body = Vec::new();
+    let mut delivered = 0usize;
+    for mut message in raw {
+        if delivered >= max {
+            break;
+        }
+        let key = crate::pop::LeaseKey::new(&group, &topic, queue_id, message.queue_offset);
+        if pop_leases().is_invisible(&key, now) {
+            continue;
+        }
+        pop_leases().reserve(
+            key,
+            std::time::Duration::from_millis(invisible as u64),
+            &attempt,
+            now,
+        );
+        let extra = crate::pop::PopExtraInfo {
+            ck_offset: offset,
+            pop_time,
+            invisible_time: invisible,
+            revive_qid: 0,
+            retry: "0".into(),
+            broker_name: config.broker_name.clone(),
+            queue_id,
+            msg_offset: message.queue_offset,
+        };
+        let mut properties = message.properties.clone();
+        if !properties.ends_with(mq_protocol::message::PROPERTY_SEPARATOR) {
+            properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
+        }
+        properties.push_str("POP_CK\u{1}");
+        properties.push_str(&crate::pop::build_extra_info(&extra));
+        properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
+        message.properties = properties;
+        body.extend_from_slice(&message.encode());
+        delivered += 1;
+    }
+    let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+    resp.put_ext("popTime", pop_time.to_string());
+    resp.put_ext("invisibleTime", invisible.to_string());
+    resp.put_ext("reviveQid", "0");
+    resp.put_ext(
+        "restNum",
+        (max_offset - offset - delivered as i64).max(0).to_string(),
+    );
+    resp.put_ext("startOffsetInfo", String::new());
+    resp.put_ext("msgOffsetInfo", String::new());
+    resp.body = bytes::Bytes::from(body);
+    Ok(resp)
+}
+
+/// Remoting ACK_MESSAGE: release the lease and advance the consumer offset.
+/// Remoting ACK_MESSAGE：释放租约并推进消费位点。
+fn handle_pop_ack(
+    config: &BrokerConfig,
+    ext: Option<&std::collections::BTreeMap<String, String>>,
+    opaque: i32,
+) -> Result<RemotingCommand, MqError> {
+    let group = pop_ext(ext, "consumerGroup");
+    let topic = pop_ext(ext, "topic");
+    let Some(extra) = crate::pop::parse_extra_info(&pop_ext(ext, "extraInfo")) else {
+        return Ok(
+            RemotingCommand::response(response_code::REQUEST_CODE_NOT_SUPPORTED, opaque)
+                .with_remark("invalid POP extraInfo"),
+        );
+    };
+    let queue_id = pop_ext_i64(ext, "queueId", extra.queue_id as i64) as i32;
+    let key = crate::pop::LeaseKey::new(&group, &topic, queue_id, extra.msg_offset);
+    pop_leases().ack(&key, std::time::Instant::now());
+    let target = extra.msg_offset.saturating_add(1);
+    if target > config.store.query_offset(&group, &topic, queue_id) {
+        config.store.update_offset(&group, &topic, queue_id, target);
+    }
+    Ok(RemotingCommand::response(response_code::SUCCESS, opaque))
+}
+
+/// Remoting CHANGE_MESSAGE_INVISIBLE_TIME: extend an existing lease.
+/// Remoting CHANGE_MESSAGE_INVISIBLE_TIME：延长既有租约的不可见时间。
+fn handle_pop_change_invisible(
+    _config: &BrokerConfig,
+    ext: Option<&std::collections::BTreeMap<String, String>>,
+    opaque: i32,
+) -> Result<RemotingCommand, MqError> {
+    let group = pop_ext(ext, "consumerGroup");
+    let topic = pop_ext(ext, "topic");
+    let Some(extra) = crate::pop::parse_extra_info(&pop_ext(ext, "extraInfo")) else {
+        return Ok(
+            RemotingCommand::response(response_code::REQUEST_CODE_NOT_SUPPORTED, opaque)
+                .with_remark("invalid POP extraInfo"),
+        );
+    };
+    let invisible = pop_ext_i64(ext, "invisibleTime", extra.invisible_time).max(1);
+    let key = crate::pop::LeaseKey::new(&group, &topic, extra.queue_id, extra.msg_offset);
+    let now = std::time::Instant::now();
+    pop_leases().change_invisible(
+        &key,
+        std::time::Duration::from_millis(invisible as u64),
+        now,
+    );
+    let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+    resp.put_ext("popTime", extra.pop_time.to_string());
+    resp.put_ext("invisibleTime", invisible.to_string());
+    resp.put_ext("reviveQid", extra.revive_qid.to_string());
+    Ok(resp)
+}
+
 /// RocketMQ re-delivers `%RETRY%` messages with `delayLevel = 3 +
 /// reconsumeTimes`; `MQ_RETRY_DELAY_MS` overrides the table for tests and
 /// operational tuning.
@@ -1996,6 +2151,11 @@ async fn handle_command(
                 "query message served"
             );
             Ok(Some(resp))
+        }
+        request_code::POP_MESSAGE => Ok(Some(handle_pop_message(config, ext, opaque).await?)),
+        request_code::ACK_MESSAGE => Ok(Some(handle_pop_ack(config, ext, opaque)?)),
+        request_code::CHANGE_MESSAGE_INVISIBLE_TIME => {
+            Ok(Some(handle_pop_change_invisible(config, ext, opaque)?))
         }
         request_code::PULL_MESSAGE => {
             let req = PullMessageRequest::from_ext(ext)?;

@@ -9,7 +9,7 @@
 > (transaction coordinator), Kubernetes assets and observability.
 
 - **Version**: `1.0.0` (release criteria, evidence and operational notes in [docs/32](docs/32-1.0-checklist.md))
-- **Tests**: `cargo test --workspace` → **366 passed / 0 failed**; fmt/clippy clean
+- **Tests**: `cargo test --workspace` → **367 passed / 0 failed**; fmt/clippy clean
 - **Client matrices**: official 4.9.8 Java client **38/38 scenarios**, official 5.2.2
   client **7/7 scenarios**, stable
 - **Cluster**: three-replica Broker Raft (log/snapshot/group commit/connection pool),
@@ -77,6 +77,7 @@ Design docs: [00-project overview](docs/00-项目总览.md), [06-technical archi
 | NameServer dynamic routing (register/heartbeat/query) | ✅ leader-only registration, immediate route update on failover |
 | 307 request proxy (clientId targeted) | ✅ |
 | 5.x proxy (`mqproxy`, `crates/mq-proxy`) | ⏳ QueryRoute + unary/Receive/Pull/Telemetry forwarding; POP pending |
+| POP consumption (Remoting baseline) | ⏳ POP_MESSAGE/ACK/ChangeInvisible wired to leases and POP_CK; revive/order/retry pending |
 | Rust client `mq-client` | ✅ send/pull/route cache |
 
 ### 3.2 Message semantics
@@ -285,7 +286,7 @@ Admin port (`--admin-listen`) and metrics port (`--metrics-listen`):
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # 366 passed
+cargo test --workspace                 # 367 passed
 
 scripts/acceptance.sh                  # quick: gate + sdk4 + sdk5 + sdk_lazy + admin_smoke
 scripts/acceptance.sh full             # + migrate_100k

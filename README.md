@@ -7,7 +7,7 @@
 > **Broker Raft 三副本复制**、TC（事务协调）三副本、Kubernetes 部署资产与可观测性。
 
 - **版本**：`1.0.0`（发布判定、门槛证据与运维事项见 [docs/32](docs/32-1.0-checklist.md)）
-- **测试**：`cargo test --workspace` → **366 passed / 0 failed**；fmt/clippy 干净
+- **测试**：`cargo test --workspace` → **367 passed / 0 failed**；fmt/clippy 干净
 - **功能矩阵**：官方 4.9.8 Java 客户端 **38/38 场景**、官方 5.2.2 客户端 **7/7 场景** 稳定通过
 - **集群**：Broker Raft 三副本（日志/快照/组提交/连接复用）、仅 leader 注册 namesrv、
   故障切换无已确认消息丢失；kind 三节点 + required anti-affinity + PVC 追平已验证
@@ -69,6 +69,7 @@ Producer / Consumer（RocketMQ Java SDK 4.9.8 / 5.x gRPC）
 | NameServer 动态路由（注册/心跳/路由查询） | ✅ 仅 Raft leader 注册，故障切换即时更新 |
 | 307 请求代理（clientId 定向） | ✅ |
 | 5.x Proxy（`mqproxy`，`crates/mq-proxy`） | ⏳ QueryRoute + 一元/Receive/Pull/Telemetry 转发；POP 待实现 |
+| POP 消费（Remoting 基础） | ⏳ `POP_MESSAGE`/`ACK_MESSAGE`/`CHANGE_MESSAGE_INVISIBLE_TIME` 已接入租约与 `POP_CK`；revive/顺序/重试待实现 |
 | Rust 客户端 `mq-client` | ✅ 发送/拉取/路由缓存 |
 
 ### 3.2 消息语义
@@ -273,7 +274,7 @@ Broker 支持 `--config-file broker.properties` 或命令行参数（完整列�
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # 366 passed
+cargo test --workspace                 # 367 passed
 
 scripts/acceptance.sh                  # quick：gate + sdk4 + sdk5 + sdk_lazy + admin_smoke
 scripts/acceptance.sh full             # + migrate_100k
