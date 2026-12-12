@@ -342,6 +342,14 @@ fn decode_binary_header(header: &[u8]) -> Result<RemotingCommand> {
 /// Request codes copied from RocketMQ 4.9.x `RequestCode`.
 pub mod request_code {
     pub const SEND_MESSAGE: i32 = 10;
+    // RocketMQ 5.x POP (proxy/Remoting) request codes.
+    // RocketMQ 5.x POP（Proxy/Remoting）请求码。
+    pub const POP_MESSAGE: i32 = 200050;
+    pub const ACK_MESSAGE: i32 = 200051;
+    pub const CHANGE_MESSAGE_INVISIBLE_TIME: i32 = 200053;
+    pub const NOTIFICATION: i32 = 200054;
+    pub const POLLING_INFO: i32 = 200055;
+    pub const BATCH_ACK_MESSAGE: i32 = 200151;
     pub const SEND_MESSAGE_V2: i32 = 310;
     pub const SEND_BATCH_MESSAGE: i32 = 320;
     pub const PULL_MESSAGE: i32 = 11;

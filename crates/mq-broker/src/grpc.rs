@@ -16,6 +16,7 @@ use mq_protocol::message::StoredMessage;
 use tonic::{Request, Response, Status};
 
 use crate::metrics::Metrics;
+use crate::pop::{decode_receipt, encode_receipt};
 use crate::store::BrokerStore;
 
 pub mod proto {
@@ -317,25 +318,6 @@ fn parse_properties(properties: &str) -> Vec<(String, String)> {
                 .map(|(key, value)| (key.to_string(), value.to_string()))
         })
         .collect()
-}
-
-/// Receipt handles encode the queue position so AckMessage can advance the
-/// consumer offset without server-side session state.
-fn encode_receipt(group: &str, topic: &str, queue_id: i32, offset: i64) -> String {
-    format!("{group}\u{1}{topic}\u{1}{queue_id}\u{1}{offset}")
-}
-
-fn decode_receipt(handle: &str) -> Option<(String, String, i32, i64)> {
-    let parts: Vec<&str> = handle.split('\u{1}').collect();
-    if parts.len() != 4 {
-        return None;
-    }
-    Some((
-        parts[0].to_string(),
-        parts[1].to_string(),
-        parts[2].parse().ok()?,
-        parts[3].parse().ok()?,
-    ))
 }
 
 /// Delay due time for a message: 5.x encodes delays only through

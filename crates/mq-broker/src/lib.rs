@@ -25,6 +25,7 @@ pub mod grpc_auth;
 pub mod hmac;
 pub mod inbox;
 pub mod metrics;
+pub mod pop;
 pub mod server;
 pub mod store;
 pub mod tc;

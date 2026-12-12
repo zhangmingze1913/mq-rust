@@ -200,7 +200,11 @@
     `ForwardMessageToDeadLetterQueue`、`GetOffset`、`UpdateOffset`、`QueryOffset`、
     `RecallMessage`、`SyncLiteSubscription` 转发到上游；
   - 流式 `ReceiveMessage`、`PullMessage` 已转发；`Telemetry` 双向流已通过有界 mpsc 中继（客户端帧→上游、上游响应流→客户端）；
-  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **363 passed**。
+  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **364 passed**。
+- POP 基础落地：`mq-protocol` 增加 5.x POP 请求码（POP_MESSAGE 200050、ACK_MESSAGE
+  200051、CHANGE_MESSAGE_INVISIBLE_TIME 200053、NOTIFICATION 200054、POLLING_INFO
+  200055、BATCH_ACK_MESSAGE 200151）；`mq-broker/src/pop.rs` 统一收据句柄编解码并供
+  gRPC/Remoting 复用，含格式校验单测；
 - 新增 Proxy 端到端测试 `crates/mq-proxy/tests/proxy_smoke.rs`：启动 `mqproxy` 二进制，
   通过 gRPC 调用 QueryRoute 断言队列数/broker 端点（上游关闭端口，验证 lazy connect）；
 - 版本保持 `1.0.0`；Proxy 尚未接入 POP/Lite/Timer/Controller/Tiered。
