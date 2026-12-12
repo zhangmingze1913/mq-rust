@@ -9,6 +9,8 @@
 //! 定义 provider 边界并提供原子写入的 POSIX 实现；broker 侧下沉策略、索引与读缓存
 //! 在后续步骤完成。
 
+pub mod index;
+
 use std::io;
 use std::path::{Path, PathBuf};
 
