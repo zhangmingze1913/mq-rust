@@ -1,0 +1,169 @@
+//! DLedger Controller semantics foundation for RocketMQ 5.x.
+//! RocketMQ 5.x DLedger Controller 语义基础模块。
+//!
+//! 5.x moves broker leader election out of the broker into a controller quorum:
+//! the controller tracks broker replicas, keeps a monotonic epoch and hands the
+//! leader role to exactly one online replica. This crate models that state
+//! machine; the Raft/network transport and broker registration protocol land in
+//! later steps.
+//! 5.x 将 broker 选主从 broker 内部移到 controller quorum：controller 维护副本、
+//! 单调递增的 epoch，并把 leader 角色授予唯一在线副本。本 crate 建模该状态机；
+//! Raft/网络传输与 broker 注册协议在后续步骤完成。
+
+use std::collections::BTreeMap;
+
+/// Stable identity of one broker replica.
+/// 一个 broker 副本的稳定标识。
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BrokerIdentity {
+    pub cluster: String,
+    pub broker_name: String,
+}
+
+impl BrokerIdentity {
+    pub fn new(cluster: &str, broker_name: &str) -> Self {
+        Self {
+            cluster: cluster.to_string(),
+            broker_name: broker_name.to_string(),
+        }
+    }
+}
+
+/// Replica liveness as reported to the controller.
+/// controller 视角的副本存活状态。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplicaState {
+    Online,
+    Offline,
+}
+
+/// Controller state machine: replicas, epoch and the elected leader.
+/// controller 状态机：副本、epoch 与已选出的 leader。
+#[derive(Debug, Default)]
+pub struct ControllerState {
+    replicas: BTreeMap<BrokerIdentity, ReplicaState>,
+    leader: Option<BrokerIdentity>,
+    epoch: u64,
+}
+
+impl ControllerState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Register or refresh a replica; a new replica starts online.
+    /// 注册或刷新副本；新副本默认为在线。
+    pub fn register(&mut self, broker: BrokerIdentity) {
+        self.replicas.entry(broker).or_insert(ReplicaState::Online);
+    }
+
+    /// Mark a replica online/offline. Returns false for unknown replicas.
+    /// 设置副本在线/离线；未知副本返回 false。
+    pub fn set_state(&mut self, broker: &BrokerIdentity, state: ReplicaState) -> bool {
+        let Some(current) = self.replicas.get_mut(broker) else {
+            return false;
+        };
+        *current = state;
+        true
+    }
+
+    /// Elect `broker` at `epoch`. The epoch must strictly increase, the replica
+    /// must be registered and online. Returns false (state unchanged) otherwise.
+    /// 在 `epoch` 选出 `broker`：epoch 必须严格递增，副本必须已注册且在线；
+    /// 否则返回 false 且状态不变。
+    pub fn elect(&mut self, broker: BrokerIdentity, epoch: u64) -> bool {
+        if epoch <= self.epoch {
+            return false;
+        }
+        match self.replicas.get(&broker) {
+            Some(ReplicaState::Online) => {
+                self.leader = Some(broker);
+                self.epoch = epoch;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn leader(&self) -> Option<&BrokerIdentity> {
+        self.leader.as_ref()
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// True when `broker` is the current leader.
+    /// `broker` 是否为当前 leader。
+    pub fn is_leader(&self, broker: &BrokerIdentity) -> bool {
+        self.leader.as_ref() == Some(broker)
+    }
+
+    /// Online replicas, sorted by identity.
+    /// 在线副本（按标识排序）。
+    pub fn online_replicas(&self) -> Vec<BrokerIdentity> {
+        self.replicas
+            .iter()
+            .filter(|(_, state)| **state == ReplicaState::Online)
+            .map(|(broker, _)| broker.clone())
+            .collect()
+    }
+
+    pub fn replica_count(&self) -> usize {
+        self.replicas.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BrokerIdentity, ControllerState, ReplicaState};
+
+    fn broker(name: &str) -> BrokerIdentity {
+        BrokerIdentity::new("cluster-a", name)
+    }
+
+    #[test]
+    fn election_requires_newer_epoch_and_online_replica() {
+        let mut state = ControllerState::new();
+        state.register(broker("b1"));
+        state.register(broker("b2"));
+
+        assert!(state.elect(broker("b1"), 1));
+        assert_eq!(state.epoch(), 1);
+        assert_eq!(state.leader(), Some(&broker("b1")));
+
+        // Same or older epoch is rejected and leaves the leader in place.
+        assert!(!state.elect(broker("b2"), 1));
+        assert!(state.is_leader(&broker("b1")));
+
+        // Unknown / offline replicas cannot become leader.
+        assert!(!state.elect(broker("unknown"), 2));
+        state.set_state(&broker("b2"), ReplicaState::Offline);
+        assert!(!state.elect(broker("b2"), 2));
+        assert_eq!(state.epoch(), 1);
+    }
+
+    #[test]
+    fn leader_can_move_at_a_new_epoch() {
+        let mut state = ControllerState::new();
+        state.register(broker("b1"));
+        state.register(broker("b2"));
+        assert!(state.elect(broker("b1"), 5));
+        assert!(state.elect(broker("b2"), 6));
+        assert!(state.is_leader(&broker("b2")));
+        assert_eq!(state.epoch(), 6);
+        assert_eq!(state.leader(), Some(&broker("b2")));
+    }
+
+    #[test]
+    fn offline_replica_leaves_online_set() {
+        let mut state = ControllerState::new();
+        state.register(broker("b1"));
+        state.register(broker("b2"));
+        assert_eq!(state.online_replicas(), vec![broker("b1"), broker("b2")]);
+        assert!(state.set_state(&broker("b1"), ReplicaState::Offline));
+        assert_eq!(state.online_replicas(), vec![broker("b2")]);
+        assert_eq!(state.replica_count(), 2);
+        assert!(!state.set_state(&broker("unknown"), ReplicaState::Offline));
+    }
+}

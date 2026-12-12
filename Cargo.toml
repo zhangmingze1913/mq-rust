@@ -15,6 +15,7 @@ members = [
     "crates/mq-timer",
     "crates/mq-lite",
     "crates/mq-tiered",
+    "crates/mq-controller",
     "tools/mq-loadgen",
 ]
 
