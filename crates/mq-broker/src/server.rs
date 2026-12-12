@@ -1491,51 +1491,61 @@ async fn handle_pop_lite_message(
     let pop_time = mq_common::now_ms();
     revive_pop_leases(&config.store, now);
     let lite_topics = lite_subscriptions().subscriptions(&group);
+    // Collect candidates from every subscribed lite queue, then merge by store
+    // timestamp so one busy lite topic cannot starve the others.
+    // 从全部订阅 lite 队列收集候选，再按存储时间合并，避免单个繁忙 lite topic 饿死其他。
+    let mut candidates: Vec<mq_protocol::message::StoredMessage> = Vec::new();
+    for lite in &lite_topics {
+        let topic = mq_lite::encode_lmq_topic(lite);
+        let offset = config.store.query_offset(&group, &topic, 0);
+        if let Ok((messages, _, _)) = config.store.read(&topic, 0, offset, max * 2) {
+            candidates.extend(messages);
+        }
+    }
+    candidates.sort_by(|left, right| {
+        left.store_timestamp
+            .cmp(&right.store_timestamp)
+            .then_with(|| left.topic.cmp(&right.topic))
+            .then_with(|| left.queue_offset.cmp(&right.queue_offset))
+    });
     let mut body = Vec::new();
     let mut delivered = 0usize;
-    for lite in &lite_topics {
+    for mut message in candidates {
         if delivered >= max {
             break;
         }
-        let topic = mq_lite::encode_lmq_topic(lite);
-        let offset = config.store.query_offset(&group, &topic, 0);
-        let remaining = max - delivered;
-        let Ok((messages, _, _)) = config.store.read(&topic, 0, offset, remaining) else {
+        let key = crate::pop::LeaseKey::new(&group, &message.topic, 0, message.queue_offset);
+        if pop_leases().is_invisible(&key, now) {
             continue;
-        };
-        for mut message in messages {
-            let key = crate::pop::LeaseKey::new(&group, &topic, 0, message.queue_offset);
-            if pop_leases().is_invisible(&key, now) {
-                continue;
-            }
-            pop_leases().reserve(
-                key.clone(),
-                std::time::Duration::from_millis(invisible as u64),
-                &attempt,
-                now,
-            );
-            let retry = pop_leases().attempts(&key).saturating_sub(1);
-            let extra = crate::pop::PopExtraInfo {
-                ck_offset: offset,
-                pop_time,
-                invisible_time: invisible,
-                revive_qid: 0,
-                retry: retry.to_string(),
-                broker_name: config.broker_name.clone(),
-                queue_id: 0,
-                msg_offset: message.queue_offset,
-            };
-            let mut properties = message.properties.clone();
-            if !properties.ends_with(mq_protocol::message::PROPERTY_SEPARATOR) {
-                properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
-            }
-            properties.push_str("POP_CK\u{1}");
-            properties.push_str(&crate::pop::build_extra_info(&extra));
-            properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
-            message.properties = properties;
-            body.extend_from_slice(&message.encode());
-            delivered += 1;
         }
+        let offset = config.store.query_offset(&group, &message.topic, 0);
+        pop_leases().reserve(
+            key.clone(),
+            std::time::Duration::from_millis(invisible as u64),
+            &attempt,
+            now,
+        );
+        let retry = pop_leases().attempts(&key).saturating_sub(1);
+        let extra = crate::pop::PopExtraInfo {
+            ck_offset: offset,
+            pop_time,
+            invisible_time: invisible,
+            revive_qid: 0,
+            retry: retry.to_string(),
+            broker_name: config.broker_name.clone(),
+            queue_id: 0,
+            msg_offset: message.queue_offset,
+        };
+        let mut properties = message.properties.clone();
+        if !properties.ends_with(mq_protocol::message::PROPERTY_SEPARATOR) {
+            properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
+        }
+        properties.push_str("POP_CK\u{1}");
+        properties.push_str(&crate::pop::build_extra_info(&extra));
+        properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
+        message.properties = properties;
+        body.extend_from_slice(&message.encode());
+        delivered += 1;
     }
     if delivered == 0 && poll > 0 {
         let wait = poll_wait_ms(poll, long_poll_max_ms());

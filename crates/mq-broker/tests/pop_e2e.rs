@@ -438,6 +438,50 @@ fn remoting_pop_ack_and_change_invisible() {
     assert_eq!(lite_messages.len(), 1);
     assert_eq!(lite_messages[0].body.as_ref(), b"lite-pop-body");
 
+    // Cross-lite merge: candidates from both lite topics are merged by store time,
+    // so one busy topic cannot starve the other.
+    // 跨 lite 合并：两个 lite topic 的候选按存储时间合并，避免单 topic 饥饿。
+    runtime
+        .block_on(invoke(&addr, {
+            let mut cmd = RemotingCommand::request(request_code::LITE_SUBSCRIPTION_CTL, 22);
+            cmd.body = serde_json::to_vec(&serde_json::json!({
+                "subscriptionSet": [{
+                    "action": "COMPLETE_ADD",
+                    "group": "lite-pop-merge",
+                    "topic": topic,
+                    "liteTopicSet": ["lite-merge-a", "lite-merge-b"],
+                }]
+            }))
+            .unwrap()
+            .into();
+            cmd
+        }))
+        .expect("lite merge subscribe");
+    runtime
+        .block_on(producer.send(Message::new("%LMQ%lite-merge-a", "merge-a")))
+        .unwrap();
+    runtime
+        .block_on(producer.send(Message::new("%LMQ%lite-merge-b", "merge-b")))
+        .unwrap();
+    let mut merge_pop = RemotingCommand::request(request_code::POP_LITE_MESSAGE, 23);
+    merge_pop.put_ext("consumerGroup", "lite-pop-merge");
+    merge_pop.put_ext("topic", topic);
+    merge_pop.put_ext("maxMsgNum", "2");
+    merge_pop.put_ext("invisibleTime", "60000");
+    merge_pop.put_ext("pollTime", "0");
+    merge_pop.put_ext("attemptId", "");
+    let merged = runtime
+        .block_on(invoke(&addr, merge_pop))
+        .expect("merged pop lite");
+    let merged_messages = decode_messages(&merged.body);
+    assert_eq!(merged_messages.len(), 2);
+    let bodies: Vec<String> = merged_messages
+        .iter()
+        .map(|message| String::from_utf8_lossy(&message.body).to_string())
+        .collect();
+    assert!(bodies.contains(&"merge-a".to_string()));
+    assert!(bodies.contains(&"merge-b".to_string()));
+
     // LMQ storage/read: a write to %LMQ%<name> is visible through the dedicated
     // LITE_PULL_MESSAGE code (same header layout as PULL_MESSAGE).
     // LMQ 存取：写入 %LMQ%<name> 后可通过 LITE_PULL_MESSAGE 读取（头部与 PULL 相同）。

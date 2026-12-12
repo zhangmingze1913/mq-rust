@@ -214,8 +214,9 @@
 - 新增 `crates/mq-lite`（2.x Phase 3 基础）：`%LMQ%` topic 编解码、lite 组元数据、
   带配额的内存订阅注册表（subscribe/unsubscribe/unsubscribe_all），3 个单测；
   LMQ 存储/事件分发、broker 接入与 RocksDB CQ 待下一步；
-- `POP_LITE_MESSAGE(200070)`：按组订阅的 lite topic 逐个读取 `%LMQ%<name>` 并写
-  租约/`POP_CK`，响应复用 POP 头；e2e 覆盖订阅后投递；
+- `POP_LITE_MESSAGE(200070)`：从组订阅的全部 `%LMQ%<name>` 收集候选，按 store
+  timestamp 合并（避免单 lite topic 饥饿）后写租约/`POP_CK`，响应复用 POP 头；
+  e2e 覆盖订阅投递与双 lite topic 合并；
 - LMQ 存取：`%LMQ%<name>` 写入复用现有 store，`LITE_PULL_MESSAGE(361)` 与
   `PULL_MESSAGE` 共用头部/读取路径，e2e 覆盖写入后按 LMQ topic 读取；
 - LiteTopic 管理面：`LITE_SUBSCRIPTION_CTL(200071)` 支持 PARTIAL/COMPLETE
