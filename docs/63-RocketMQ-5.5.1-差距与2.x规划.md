@@ -191,7 +191,7 @@
 
 ## 9. 实现进展（2026-12-12）
 
-- 新建 `crates/mq-proxy`（Phase 1 骨架）：
+- 新建 `crates/mq-proxy`，二进制 `mqproxy`（Phase 1 骨架）：
   - 独立进程监听 5.x gRPC（`--grpc-listen`，默认 `0.0.0.0:8080`）；
   - `--broker-grpc` 上游 broker 端点，**lazy connect**（broker 重启期间代理仍可启动）；
   - `QueryRoute` 本地应答（静态队列 0..N-1，Broker 端点指向上游）；
@@ -200,7 +200,9 @@
     `ForwardMessageToDeadLetterQueue`、`GetOffset`、`UpdateOffset`、`QueryOffset`、
     `RecallMessage`、`SyncLiteSubscription` 转发到上游；
   - 流式 `ReceiveMessage`、`PullMessage` 已转发；`Telemetry` 双向流已通过有界 mpsc 中继（客户端帧→上游、上游响应流→客户端）；
-  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **362 passed**。
+  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **363 passed**。
+- 新增 Proxy 端到端测试 `crates/mq-proxy/tests/proxy_smoke.rs`：启动 `mqproxy` 二进制，
+  通过 gRPC 调用 QueryRoute 断言队列数/broker 端点（上游关闭端口，验证 lazy connect）；
 - 版本保持 `1.0.0`；Proxy 尚未接入 POP/Lite/Timer/Controller/Tiered。
 - 下一步：5.5.x 客户端夹具联调 Proxy（QueryRoute+SendMessage 闭环），
   再实现 `ReceiveMessage`/`Telemetry` 流式转发与 POP。

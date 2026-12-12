@@ -50,7 +50,7 @@ type StreamOf<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 /// Proxy 进程的命令行参数。
 #[derive(Debug, Parser)]
 #[command(
-    name = "mq-proxy",
+    name = "mqproxy",
     version,
     about = "RocketMQ 5.x gRPC proxy (2.x scaffolding)"
 )]

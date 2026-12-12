@@ -1,0 +1,90 @@
+#![allow(clippy::all)]
+
+//! End-to-end smoke: start the `mq-proxy` binary and query its local route table.
+//!
+//! The upstream broker endpoint intentionally points at a closed port: QueryRoute
+//! is answered locally and the proxy connects lazily, so this verifies startup,
+//! the gRPC server and the route shape without needing a broker.
+
+use std::process::{Child, Command};
+use std::time::Duration;
+
+use tonic::transport::Channel;
+
+mod pb {
+    tonic::include_proto!("apache.rocketmq.v2");
+}
+
+use pb::messaging_service_client::MessagingServiceClient;
+use pb::{QueryRouteRequest, Resource};
+
+fn free_port() -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+    listener.local_addr().expect("local addr").port()
+}
+
+struct KillOnDrop(Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[tokio::test]
+async fn query_route_through_proxy_binary() {
+    let port = free_port();
+    let child = Command::new(env!("CARGO_BIN_EXE_mqproxy"))
+        .args([
+            "--grpc-listen",
+            &format!("127.0.0.1:{port}"),
+            "--broker-grpc",
+            "http://127.0.0.1:1",
+            "--broker-name",
+            "proxy-test",
+            "--queues",
+            "3",
+        ])
+        .spawn()
+        .expect("spawn mqproxy");
+    let _guard = KillOnDrop(child);
+
+    let endpoint = format!("http://127.0.0.1:{port}");
+    let mut channel = None;
+    for _ in 0..80 {
+        if let Ok(c) = Channel::from_shared(endpoint.clone())
+            .expect("endpoint")
+            .connect()
+            .await
+        {
+            channel = Some(c);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let channel = channel.expect("proxy should accept connections");
+    let mut client = MessagingServiceClient::new(channel);
+    let response = client
+        .query_route(QueryRouteRequest {
+            topic: Some(Resource {
+                resource_namespace: "".into(),
+                name: "ProxyTestTopic".into(),
+            }),
+            endpoints: None,
+        })
+        .await
+        .expect("query route")
+        .into_inner();
+    assert_eq!(
+        response.status.as_ref().map(|s| s.code),
+        Some(pb::Code::Ok as i32)
+    );
+    assert_eq!(response.message_queues.len(), 3);
+    let broker = response.message_queues[0]
+        .broker
+        .as_ref()
+        .expect("broker in queue");
+    assert_eq!(broker.name, "proxy-test");
+    assert_eq!(broker.endpoints.as_ref().unwrap().addresses[0].port, 1);
+}
