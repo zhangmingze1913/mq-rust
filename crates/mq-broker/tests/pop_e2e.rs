@@ -52,6 +52,7 @@ fn spawn_broker(dir: &std::path::Path, port: u16) -> Child {
         .arg(dir.join("audit.log"))
         .arg("--inbox-path")
         .arg(dir.join("inbox.log"))
+        .env("MQ_POP_MAX_ATTEMPTS", "2")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -70,6 +71,17 @@ fn spawn_broker(dir: &std::path::Path, port: u16) -> Child {
 
 fn pop_request(group: &str, topic: &str, max: i32) -> RemotingCommand {
     pop_request_with_order(group, topic, max, false)
+}
+
+fn pop_request_with_invisible(
+    group: &str,
+    topic: &str,
+    max: i32,
+    invisible_ms: i64,
+) -> RemotingCommand {
+    let mut cmd = pop_request(group, topic, max);
+    cmd.put_ext("invisibleTime", invisible_ms.to_string());
+    cmd
 }
 
 fn pop_request_with_order(
@@ -221,6 +233,52 @@ fn remoting_pop_ack_and_change_invisible() {
     let next_messages = decode_messages(&next.body);
     assert_eq!(next_messages.len(), 1);
     assert_eq!(next_messages[0].queue_offset, 1);
+
+    // POP retry/DLQ: two failed attempts hit MQ_POP_MAX_ATTEMPTS=2 and the
+    // message moves to %DLQ%<group>.
+    // POP 重试/DLQ：两次未 ack 达到 MQ_POP_MAX_ATTEMPTS=2，消息进入 %DLQ%<group>。
+    use mq_client::Consumer;
+    let dlq_topic = "pop-dlq-topic";
+    let dlq_group = "pop-dlq-group";
+    runtime
+        .block_on(producer.send(Message::new(dlq_topic, "dlq-body")))
+        .unwrap();
+    let first = runtime
+        .block_on(invoke(
+            &addr,
+            pop_request_with_invisible(dlq_group, dlq_topic, 1, 50),
+        ))
+        .expect("pop first attempt");
+    assert_eq!(decode_messages(&first.body).len(), 1);
+    std::thread::sleep(Duration::from_millis(120));
+    let second = runtime
+        .block_on(invoke(
+            &addr,
+            pop_request_with_invisible(dlq_group, dlq_topic, 1, 50),
+        ))
+        .expect("pop second attempt");
+    assert_eq!(decode_messages(&second.body).len(), 1);
+    std::thread::sleep(Duration::from_millis(120));
+    let exhausted = runtime
+        .block_on(invoke(
+            &addr,
+            pop_request_with_invisible(dlq_group, dlq_topic, 1, 50),
+        ))
+        .expect("pop exhausted");
+    assert!(
+        decode_messages(&exhausted.body).is_empty(),
+        "message at the attempt limit must leave the main queue"
+    );
+
+    let consumer = Consumer::new("pop-dlq-probe", vec![]).with_broker(addr.clone());
+    let dlq_messages = runtime
+        .block_on(consumer.pull(&format!("%DLQ%{dlq_group}"), 0, 0, 10))
+        .expect("pull dlq");
+    assert_eq!(dlq_messages.messages.len(), 1);
+    assert_eq!(
+        String::from_utf8_lossy(&dlq_messages.messages[0].body),
+        "dlq-body"
+    );
 
     let _ = child.kill();
     let _ = child.wait();

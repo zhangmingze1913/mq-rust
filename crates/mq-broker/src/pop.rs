@@ -118,6 +118,10 @@ pub(crate) struct Lease {
 #[derive(Default)]
 pub(crate) struct PopLeaseManager {
     leases: Mutex<HashMap<LeaseKey, Lease>>,
+    /// Redelivery attempts per message; kept across lease expiry so retry/DLQ
+    /// decisions survive a revive, and cleared on a successful ack.
+    /// 每条消息的重投次数；租约过期后保留以支撑重试/DLQ 判定，ack 成功时清除。
+    attempts: Mutex<HashMap<LeaseKey, u32>>,
 }
 
 impl PopLeaseManager {
@@ -139,11 +143,32 @@ impl PopLeaseManager {
             visible_at: now + invisible,
             attempt_id: attempt_id.to_string(),
         };
+        {
+            let mut attempts = self.attempts.lock().expect("pop attempts lock");
+            *attempts.entry(key.clone()).or_insert(0) += 1;
+        }
         self.leases
             .lock()
             .expect("pop lease lock")
             .insert(key, lease.clone());
         lease
+    }
+
+    /// Redelivery attempt count for a message (1 after the first reserve).
+    /// 消息的重投次数（首次预留后为 1）。
+    pub(crate) fn attempts(&self, key: &LeaseKey) -> u32 {
+        self.attempts
+            .lock()
+            .expect("pop attempts lock")
+            .get(key)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Forget the attempt counter after the message reached DLQ or was acked.
+    /// 消息进入 DLQ 或确认后清除重投计数。
+    pub(crate) fn clear_attempts(&self, key: &LeaseKey) {
+        self.attempts.lock().expect("pop attempts lock").remove(key);
     }
 
     /// True while the lease has not expired.
@@ -191,6 +216,7 @@ impl PopLeaseManager {
             return false;
         }
         leases.remove(key);
+        self.clear_attempts(key);
         true
     }
 
@@ -261,6 +287,7 @@ mod tests {
         let key = LeaseKey::new("g", "TopicA", 1, 9);
         let manager = PopLeaseManager::new();
         manager.reserve(key.clone(), Duration::from_secs(10), "attempt-1", now);
+        assert_eq!(manager.attempts(&key), 1);
         assert!(manager.is_invisible(&key, now + Duration::from_secs(9)));
         assert!(!manager.is_invisible(&key, now + Duration::from_secs(10)));
 

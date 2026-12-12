@@ -77,7 +77,7 @@ Design docs: [00-project overview](docs/00-项目总览.md), [06-technical archi
 | NameServer dynamic routing (register/heartbeat/query) | ✅ leader-only registration, immediate route update on failover |
 | 307 request proxy (clientId targeted) | ✅ |
 | 5.x proxy (`mqproxy`, `crates/mq-proxy`) | ⏳ QueryRoute + unary/Receive/Pull/Telemetry forwarding; POP pending |
-| POP consumption (Remoting baseline) | ⏳ POP_MESSAGE/ACK/ChangeInvisible wired to leases and POP_CK; revive/order/retry pending |
+| POP consumption (Remoting baseline) | ⏳ POP_MESSAGE/ACK/ChangeInvisible wired to leases, POP_CK, ordered pop, attempt checks, retry and DLQ; scheduled revive pending |
 | Rust client `mq-client` | ✅ send/pull/route cache |
 
 ### 3.2 Message semantics

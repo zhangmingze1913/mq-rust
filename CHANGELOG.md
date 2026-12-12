@@ -11,6 +11,7 @@
   Receive/Pull 与 Telemetry 双向转发；POP 待实现；工作区测试 368 passed）；
 - Remoting POP：POP_MESSAGE/ACK/ChangeInvisible + POP_CK、一次长轮询与过期租约回收；
 - 顺序 POP（order 队头阻塞）与 ACK attemptId 校验，扩展 Remoting POP e2e；
+- POP 重投计数与 DLQ：过期租约按 `MQ_POP_MAX_ATTEMPTS` 移入 `%DLQ%<group>`，e2e 覆盖；
 - Proxy POP 语义 e2e：重复 ack 不成功、ack 后不重投（真实 broker + mqproxy）。
 - 新增 [docs/63 RocketMQ 5.5.1 差距与 2.x 规划](docs/63-RocketMQ-5.5.1-差距与2.x规划.md)（Proxy/POP/Lite/Timer/Tiered/Controller 差距矩阵与六阶段计划，未改运行时行为）；
 - 368 tests、clippy、docs 门禁保持通过。

@@ -1096,6 +1096,58 @@ fn pop_ext_i64(
 /// property for ACK/ChangeInvisible.
 /// Remoting POP_MESSAGE：在不可见租约下取一批消息，返回 RocketMQ 消息体，并为每条
 /// 消息写入 `POP_CK` extraInfo 属性，供 ACK/ChangeInvisible 使用。
+/// POP redelivery limit before a message is moved to `%DLQ%<group>`.
+/// POP 重投上限，超过后移入 `%DLQ%<group>`。
+fn max_pop_attempts() -> u32 {
+    static LIMIT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        std::env::var("MQ_POP_MAX_ATTEMPTS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .filter(|limit| *limit > 0)
+            .unwrap_or(16)
+    })
+}
+
+/// Expired leases are either left visible again (retry) or, once the attempt
+/// limit is reached, copied to the group's DLQ topic and the offset advanced.
+/// 过期租约默认重新可见（重试）；达到重投上限后复制到该组的 DLQ topic 并推进位点。
+fn revive_pop_leases(config: &BrokerConfig, now: std::time::Instant) {
+    let limit = max_pop_attempts();
+    for key in pop_leases().revive_expired(now) {
+        let attempts = pop_leases().attempts(&key);
+        if attempts < limit {
+            continue;
+        }
+        let Ok((messages, _, _)) = config.store.read(&key.topic, key.queue_id, key.offset, 1)
+        else {
+            continue;
+        };
+        let Some(mut message) = messages.into_iter().next() else {
+            continue;
+        };
+        message.topic = format!("%DLQ%{}", key.group);
+        message.msg_id = mq_protocol::message::new_msg_id();
+        message.reconsume_times = attempts as i32;
+        message.queue_offset = 0;
+        message.physical_offset = 0;
+        if config.store.append(message).is_err() {
+            continue;
+        }
+        pop_leases().clear_attempts(&key);
+        let target = key.offset.saturating_add(1);
+        if target
+            > config
+                .store
+                .query_offset(&key.group, &key.topic, key.queue_id)
+        {
+            config
+                .store
+                .update_offset(&key.group, &key.topic, key.queue_id, target);
+        }
+    }
+}
+
 async fn handle_pop_message(
     config: &BrokerConfig,
     ext: Option<&std::collections::BTreeMap<String, String>>,
@@ -1125,7 +1177,7 @@ async fn handle_pop_message(
     // 最多两轮：立即读取 + 一次长轮询等待，对齐 5.x 客户端的 POP suspend 行为。
     for pass in 0..2 {
         let now = std::time::Instant::now();
-        pop_leases().revive_expired(now);
+        revive_pop_leases(config, now);
         start_offset = config.store.query_offset(&group, &topic, queue_id);
         let (raw, _, current_max) =
             config
@@ -1146,17 +1198,18 @@ async fn handle_pop_message(
                 continue;
             }
             pop_leases().reserve(
-                key,
+                key.clone(),
                 std::time::Duration::from_millis(invisible as u64),
                 &attempt,
                 now,
             );
+            let retry = pop_leases().attempts(&key).saturating_sub(1);
             let extra = crate::pop::PopExtraInfo {
                 ck_offset: start_offset,
                 pop_time,
                 invisible_time: invisible,
                 revive_qid: 0,
-                retry: "0".into(),
+                retry: retry.to_string(),
                 broker_name: config.broker_name.clone(),
                 queue_id,
                 msg_offset: message.queue_offset,
