@@ -1112,49 +1112,69 @@ async fn handle_pop_message(
     let queue_id = pop_ext_i64(ext, "queueId", 0) as i32;
     let max = pop_ext_i64(ext, "maxMsgNums", 32).clamp(1, 1024) as usize;
     let invisible = pop_ext_i64(ext, "invisibleTime", 60_000).max(1);
+    let poll = pop_ext_i64(ext, "pollTime", 0);
     let attempt = pop_ext(ext, "attemptId");
-    let now = std::time::Instant::now();
     let pop_time = mq_common::now_ms();
-    let offset = config.store.query_offset(&group, &topic, queue_id);
-    let (raw, _, max_offset) = config
-        .store
-        .read(&topic, queue_id, offset, (max * 2).min(64))?;
     let mut body = Vec::new();
     let mut delivered = 0usize;
-    for mut message in raw {
-        if delivered >= max {
+    let mut max_offset = 0i64;
+    let mut start_offset = 0i64;
+    // Two passes at most: one immediate read plus one long-poll wait, matching
+    // the POP suspend behaviour used by 5.x clients.
+    // 最多两轮：立即读取 + 一次长轮询等待，对齐 5.x 客户端的 POP suspend 行为。
+    for pass in 0..2 {
+        let now = std::time::Instant::now();
+        pop_leases().revive_expired(now);
+        start_offset = config.store.query_offset(&group, &topic, queue_id);
+        let (raw, _, current_max) =
+            config
+                .store
+                .read(&topic, queue_id, start_offset, (max * 2).min(64))?;
+        max_offset = current_max;
+        for mut message in raw {
+            if delivered >= max {
+                break;
+            }
+            let key = crate::pop::LeaseKey::new(&group, &topic, queue_id, message.queue_offset);
+            if pop_leases().is_invisible(&key, now) {
+                continue;
+            }
+            pop_leases().reserve(
+                key,
+                std::time::Duration::from_millis(invisible as u64),
+                &attempt,
+                now,
+            );
+            let extra = crate::pop::PopExtraInfo {
+                ck_offset: start_offset,
+                pop_time,
+                invisible_time: invisible,
+                revive_qid: 0,
+                retry: "0".into(),
+                broker_name: config.broker_name.clone(),
+                queue_id,
+                msg_offset: message.queue_offset,
+            };
+            let mut properties = message.properties.clone();
+            if !properties.ends_with(mq_protocol::message::PROPERTY_SEPARATOR) {
+                properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
+            }
+            properties.push_str("POP_CK\u{1}");
+            properties.push_str(&crate::pop::build_extra_info(&extra));
+            properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
+            message.properties = properties;
+            body.extend_from_slice(&message.encode());
+            delivered += 1;
+        }
+        if delivered > 0 || poll <= 0 || pass == 1 {
             break;
         }
-        let key = crate::pop::LeaseKey::new(&group, &topic, queue_id, message.queue_offset);
-        if pop_leases().is_invisible(&key, now) {
-            continue;
-        }
-        pop_leases().reserve(
-            key,
-            std::time::Duration::from_millis(invisible as u64),
-            &attempt,
-            now,
-        );
-        let extra = crate::pop::PopExtraInfo {
-            ck_offset: offset,
-            pop_time,
-            invisible_time: invisible,
-            revive_qid: 0,
-            retry: "0".into(),
-            broker_name: config.broker_name.clone(),
-            queue_id,
-            msg_offset: message.queue_offset,
-        };
-        let mut properties = message.properties.clone();
-        if !properties.ends_with(mq_protocol::message::PROPERTY_SEPARATOR) {
-            properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
-        }
-        properties.push_str("POP_CK\u{1}");
-        properties.push_str(&crate::pop::build_extra_info(&extra));
-        properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
-        message.properties = properties;
-        body.extend_from_slice(&message.encode());
-        delivered += 1;
+        let wait = poll_wait_ms(poll, long_poll_max_ms());
+        let _ = timeout(
+            Duration::from_millis(wait),
+            config.delivery_notify.notified(),
+        )
+        .await;
     }
     let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
     resp.put_ext("popTime", pop_time.to_string());
@@ -1162,7 +1182,9 @@ async fn handle_pop_message(
     resp.put_ext("reviveQid", "0");
     resp.put_ext(
         "restNum",
-        (max_offset - offset - delivered as i64).max(0).to_string(),
+        (max_offset - start_offset - delivered as i64)
+            .max(0)
+            .to_string(),
     );
     resp.put_ext("startOffsetInfo", String::new());
     resp.put_ext("msgOffsetInfo", String::new());

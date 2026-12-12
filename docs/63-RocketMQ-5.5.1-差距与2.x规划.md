@@ -208,10 +208,11 @@
 - Remoting POP 基础处理器：`POP_MESSAGE(200050)` 按消费位点取消息、写租约并在消息
   properties 注入 `POP_CK` extraInfo；`ACK_MESSAGE(200051)` 释放租约并推进位点；
   `CHANGE_MESSAGE_INVISIBLE_TIME(200053)` 延长租约；extraInfo 采用 5.5.1
-  `ExtraInfoUtil` 的空格分隔格式并有 roundtrip 单测；
+  `ExtraInfoUtil` 的空格分隔格式并有 roundtrip 单测；POP 支持一次长轮询
+  （`pollTime`，上限 `long_poll_max_ms`），并在每次 POP 前回收过期租约；
 - 新增 `PopLeaseManager`（内存租约表）：reserve/is_invisible/change_invisible/ack/
-  revive_expired/len，覆盖不可见时间、确认与过期回收；单测验证生命周期
-  （当前由 `#![allow(dead_code)]` 暂存，下一步接入 Remoting POP_MESSAGE 处理器）；
+  revive_expired/len，覆盖不可见时间、确认与过期回收；单测验证生命周期；
+  已接入 Remoting POP 处理器（每次 POP 前清理过期租约）；
 - 新增 Proxy 全链路 e2e：真实 broker gRPC + `mqproxy` + 生成客户端，覆盖
   QueryRoute→SendMessage→ReceiveMessage（不可见租约+收据）→AckMessage；并断言
   重复 ack 不成功、ack 后不重投（POP 语义正确性）；

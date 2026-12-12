@@ -9,9 +9,6 @@
 //! 请求无需服务端会话即可校验。RocketMQ 5.x 的 Remoting POP 使用同一思路；本模块
 //! 统一维护该线格式。
 
-// Lease manager is wired into the Remoting POP handler in the next step.
-#![allow(dead_code)]
-
 /// Encode a POP receipt handle (`group \u{1} topic \u{1} queue \u{1} offset`).
 /// 编码 POP 收据句柄（`group \u{1} topic \u{1} queue \u{1} offset`）。
 pub(crate) fn encode_receipt(group: &str, topic: &str, queue_id: i32, offset: i64) -> String {
@@ -110,6 +107,9 @@ impl LeaseKey {
 #[derive(Clone, Debug)]
 pub(crate) struct Lease {
     pub visible_at: Instant,
+    /// Kept for ordered POP/revive attempt matching in the next step.
+    /// 预留给下一步的顺序 POP/revive 尝试匹配。
+    #[allow(dead_code)]
     pub attempt_id: String,
 }
 
@@ -204,6 +204,7 @@ impl PopLeaseManager {
         expired
     }
 
+    #[allow(dead_code)]
     pub(crate) fn len(&self) -> usize {
         self.leases.lock().expect("pop lease lock").len()
     }
