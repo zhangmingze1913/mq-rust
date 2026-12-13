@@ -10,6 +10,8 @@ clippy/docs 门禁通过；2.0.0-beta.1 复测官方 4.9.8 客户端矩阵 38/38
 仍未完成（GA 阻塞）：RocksDB CQ/CqCompactionFilter、RocksDB timer timeline、
 mTLS 身份上下文、DLedger/controller Raft 复制、完整 5.5.1 Proxy/RPC 语义。
 详见 [docs/65](docs/65-2.0.0-beta.1-发布说明.md)。
+GA 门槛与 beta.2 计划见 [docs/66](docs/66-2.0-GA门槛与beta2计划.md)：RocksDB CQ/timeline、
+DLedger wire protocol、Proxy Admin RPC 仍是明确阻塞项。
 
 性能基线（单机 release，1024B）：beta.1 复测 async 18,567/20,653 TPS（两次，
 50k/0 failed），同步 8,091 TPS（20k/0 failed，p99 5.9ms）；与 alpha.1 的
