@@ -162,9 +162,27 @@ impl Admin for Proxy {
 
     async fn get_topic_route(
         &self,
-        _request: Request<GetTopicRouteRequest>,
+        request: Request<GetTopicRouteRequest>,
     ) -> Result<Response<GetTopicRouteResponse>, Status> {
-        Err(Status::unimplemented("GetTopicRoute is not implemented"))
+        let topic = request
+            .into_inner()
+            .topic
+            .map(|resource| resource.name)
+            .unwrap_or_default();
+        let route = format!(
+            r#"{{"brokerDatas":[{{"cluster":"default","brokerName":"{}","brokerAddrs":{{"0":"{}:{}"}}}}],"queueDatas":[{{"brokerName":"{}","readQueueNums":{},"writeQueueNums":{},"perm":6,"topicSysFlag":0,"topic":"{}"}}]}}"#,
+            self.broker_name,
+            self.broker_host,
+            self.broker_port,
+            self.broker_name,
+            self.queues,
+            self.queues,
+            topic,
+        );
+        Ok(Response::new(GetTopicRouteResponse {
+            status: Some(Self::ok()),
+            topic_route_data: route,
+        }))
     }
 
     async fn list_subscription(

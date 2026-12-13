@@ -17,7 +17,7 @@ mod pb {
 
 use pb::admin_client::AdminClient;
 use pb::messaging_service_client::MessagingServiceClient;
-use pb::{GetProxyRuntimeStatsRequest, QueryRouteRequest, Resource};
+use pb::{GetProxyRuntimeStatsRequest, GetTopicRouteRequest, QueryRouteRequest, Resource};
 
 fn free_port() -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
@@ -76,6 +76,23 @@ async fn query_route_through_proxy_binary() {
         Some(pb::Code::Ok as i32)
     );
     assert_eq!(stats.version, env!("CARGO_PKG_VERSION"));
+    let route = admin
+        .get_topic_route(GetTopicRouteRequest {
+            topic: Some(Resource {
+                resource_namespace: "".into(),
+                name: "AdminRouteTopic".into(),
+            }),
+            ..Default::default()
+        })
+        .await
+        .expect("admin topic route")
+        .into_inner();
+    assert_eq!(
+        route.status.as_ref().map(|s| s.code),
+        Some(pb::Code::Ok as i32)
+    );
+    assert!(route.topic_route_data.contains("proxy-test"));
+    assert!(route.topic_route_data.contains("AdminRouteTopic"));
     let mut client = MessagingServiceClient::new(channel);
     let response = client
         .query_route(QueryRouteRequest {
