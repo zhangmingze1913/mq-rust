@@ -451,6 +451,23 @@ async fn handle(
                 serde_json::json!({"error": err}).to_string(),
             ),
         }
+    } else if path == "/tiered/list" {
+        match tiered_list(&store_root) {
+            Ok(report) => ("200 OK", report.to_string()),
+            Err(err) => (
+                "500 Internal Server Error",
+                serde_json::json!({"error": err}).to_string(),
+            ),
+        }
+    } else if path == "/tiered/restore" && method == "POST" {
+        let body = request.split("\r\n\r\n").nth(1).unwrap_or_default();
+        match tiered_restore(&store_root, body) {
+            Ok(report) => ("200 OK", report.to_string()),
+            Err(err) => (
+                "400 Bad Request",
+                serde_json::json!({"error": err}).to_string(),
+            ),
+        }
     } else if path == "/tiered/stat" {
         match tiered_stat(&store_root) {
             Ok(report) => ("200 OK", report.to_string()),
@@ -1049,7 +1066,61 @@ fn tiered_offload(store_root: &str) -> Result<serde_json::Value, String> {
     }))
 }
 
-/// Tiered store statistics (segment count and bytes).
+/// List tiered segments with sizes.
+/// 列出分层存储段及大小。
+fn tiered_list(store_root: &str) -> Result<serde_json::Value, String> {
+    let root = tiered_root(store_root);
+    let mut keys = Vec::new();
+    if root.exists() {
+        for entry in std::fs::read_dir(&root).map_err(|err| err.to_string())? {
+            let entry = entry.map_err(|err| err.to_string())?;
+            if !entry.path().is_file() {
+                continue;
+            }
+            keys.push(serde_json::json!({
+                "key": entry.file_name().to_string_lossy(),
+                "bytes": entry.metadata().map(|meta| meta.len()).unwrap_or(0),
+            }));
+        }
+    }
+    Ok(serde_json::json!({ "keys": keys }))
+}
+
+/// Restore one `commitlog-<shard>-<name>` segment back into `<store>/commitlog-<shard>/<name>`.
+/// 将一个 `commitlog-<shard>-<name>` 段恢复到本地 commitlog 目录。
+fn tiered_restore(store_root: &str, body: &str) -> Result<serde_json::Value, String> {
+    use mq_tiered::{PosixTieredStore, TieredStore};
+    let request: serde_json::Value = serde_json::from_str(body).map_err(|err| err.to_string())?;
+    let key = request
+        .get("key")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let rest = key
+        .strip_prefix("commitlog-")
+        .ok_or_else(|| "key must start with commitlog-".to_string())?;
+    let (shard, name) = rest
+        .split_once('-')
+        .ok_or_else(|| "key must be commitlog-<shard>-<name>".to_string())?;
+    if shard.parse::<u32>().is_err() || name.parse::<u64>().is_err() {
+        return Err("shard/name must be numeric".to_string());
+    }
+    let store = PosixTieredStore::new(tiered_root(store_root)).map_err(|err| err.to_string())?;
+    let data = store.get(key).map_err(|err| err.to_string())?;
+    let dir = std::path::Path::new(store_root).join(format!("commitlog-{shard}"));
+    std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    let path = dir.join(name);
+    let tmp = path.with_extension("restore.tmp");
+    std::fs::write(&tmp, &data).map_err(|err| err.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|err| err.to_string())?;
+    Ok(serde_json::json!({
+        "restored": true,
+        "key": key,
+        "path": path.to_string_lossy(),
+        "bytes": data.len(),
+    }))
+}
+
+/// Tiered store statistics (segment count and bytes)./// Tiered store statistics (segment count and bytes).
 /// 分层存储统计（段数与字节数）。
 fn tiered_stat(store_root: &str) -> Result<serde_json::Value, String> {
     let root = tiered_root(store_root);

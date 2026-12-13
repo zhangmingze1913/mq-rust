@@ -238,7 +238,9 @@
   `GET_LITE_TOPIC_INFO(200076)` 反查某 lite topic 的订阅组；e2e 覆盖；
 - Tiered 管理面：`POST /tiered/offload` 把 `commitlog-*` 段快照复制到
   `MQ_TIERED_ROOT`（默认 `<store>/tiered`），幂等跳过已下沉段；
-  `GET /tiered/stat` 返回段数/字节数；e2e 覆盖；读回源/删除本地仍待实现；
+  `GET /tiered/stat` 返回段数/字节数，`GET /tiered/list` 列出段，
+  `POST /tiered/restore` 把段恢复到本地 commitlog；e2e 覆盖 offload/list/restore；
+  消息冷读回源/本地淘汰仍待实现；
 - Timer 管理面：`GET_TIMER_CHECK_POINT(60)` 返回 56 字节 TimerCheckpoint 布局，
   `GET_TIMER_METRICS(61)` 返回 JSON 计数；延迟投递循环每 200ms 更新
   checkpoint/投递总数；e2e 覆盖到期前不可见、到期后投递、metrics 递增；

@@ -138,4 +138,37 @@ fn tiered_offload_and_stat() {
     let stat: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert!(stat["segments"].as_u64().unwrap_or(0) >= 1, "stat: {body}");
     assert!(stat["bytes"].as_u64().unwrap_or(0) >= 1, "stat: {body}");
+
+    // Restore roundtrip: move the local segment aside, restore it from tiered.
+    let (status, body) = http(admin, "GET", "/tiered/list");
+    assert!(status.contains("200"), "{status} {body}");
+    let list: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let key = list["keys"][0]["key"].as_str().unwrap().to_string();
+    let rest = key.strip_prefix("commitlog-").unwrap();
+    let (shard, name) = rest.split_once('-').unwrap();
+    let local = dir.join(format!("commitlog-{shard}")).join(name);
+    assert!(local.exists(), "local segment missing: {}", local.display());
+    let backup = local.with_extension("bak");
+    std::fs::rename(&local, &backup).unwrap();
+
+    let mut stream = TcpStream::connect(("127.0.0.1", admin)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let payload = serde_json::json!({"key": key}).to_string();
+    write!(
+        stream,
+        "POST /tiered/restore HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        payload.len(),
+        payload
+    )
+    .unwrap();
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).unwrap();
+    let text = String::from_utf8_lossy(&raw).to_string();
+    assert!(text.starts_with("HTTP/1.1 200"), "{text}");
+    assert!(text.contains("\"restored\":true"), "{text}");
+    assert!(local.exists(), "restored segment missing");
+    assert!(std::fs::metadata(&local).unwrap().len() > 0);
+    let _ = std::fs::remove_file(&backup);
 }
