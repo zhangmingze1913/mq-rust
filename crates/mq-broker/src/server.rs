@@ -4182,6 +4182,7 @@ async fn handle_command(
                 .map(String::as_str)
                 .unwrap_or("memory");
             *config.commitlog_read_mode.write().unwrap() = mode.to_string();
+            mq_store::set_read_mode_file(mode == "file");
             Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
         }
         request_code::CONTROLLER_GET_REPLICA_INFO => {

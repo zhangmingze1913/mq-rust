@@ -809,6 +809,10 @@ impl CommitLog {
 
     /// Read one record starting at `offset`.
     pub fn read_at(&mut self, offset: u64) -> Result<Vec<u8>> {
+        self.read_at_mode(offset, !read_mode_is_file())
+    }
+
+    pub fn read_at_mode(&mut self, offset: u64, use_map: bool) -> Result<Vec<u8>> {
         if self.format == RecordFormat::RocketMq {
             return self.read_at_rocketmq(offset);
         }
@@ -822,11 +826,12 @@ impl CommitLog {
             .ok_or_else(|| MqError::Store(format!("offset not in any segment: {offset}")))?;
         let relative = offset - segment.base;
         let mut header = [0u8; RECORD_HEADER_LEN];
-        let header_in_map = segment
-            .map
-            .as_ref()
-            .map(|map| relative + RECORD_HEADER_LEN as u64 <= map.len() as u64)
-            .unwrap_or(false);
+        let header_in_map = use_map
+            && segment
+                .map
+                .as_ref()
+                .map(|map| relative + RECORD_HEADER_LEN as u64 <= map.len() as u64)
+                .unwrap_or(false);
         if header_in_map {
             let map = segment.map.as_ref().unwrap();
             header.copy_from_slice(&map[relative as usize..relative as usize + RECORD_HEADER_LEN]);
@@ -846,17 +851,24 @@ impl CommitLog {
         }
         let expected_crc = u32::from_be_bytes(header[8..12].try_into().unwrap());
         let needed = relative + RECORD_HEADER_LEN as u64 + len as u64;
-        let needs_map = segment
-            .map
-            .as_ref()
-            .map(|map| needed > map.len() as u64)
-            .unwrap_or(true);
-        if needs_map {
-            segment.map = Some(unsafe { Mmap::map(&segment.file)? });
-        }
-        let payload = {
+        let payload = if use_map {
+            let needs_map = segment
+                .map
+                .as_ref()
+                .map(|map| needed > map.len() as u64)
+                .unwrap_or(true);
+            if needs_map {
+                segment.map = Some(unsafe { Mmap::map(&segment.file)? });
+            }
             let map = segment.map.as_ref().unwrap();
             map[relative as usize + RECORD_HEADER_LEN..needed as usize].to_vec()
+        } else {
+            let mut payload = vec![0u8; len];
+            segment
+                .file
+                .seek(SeekFrom::Start(relative + RECORD_HEADER_LEN as u64))?;
+            segment.file.read_exact(&mut payload)?;
+            payload
         };
         let actual_crc = crc32c(&payload);
         if actual_crc != expected_crc {
@@ -1145,6 +1157,18 @@ pub struct CqEntry {
     pub commitlog_offset: i64,
     pub msg_size: i32,
     pub tag_hash: i64,
+}
+
+/// When true, commitlog reads bypass mmap and use file I/O.
+static READ_MODE_FILE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set the commitlog read mode.
+pub fn set_read_mode_file(file: bool) {
+    READ_MODE_FILE.store(file, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn read_mode_is_file() -> bool {
+    READ_MODE_FILE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Fixed 20-byte index entries pointing into the CommitLog.
