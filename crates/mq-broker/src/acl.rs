@@ -218,6 +218,22 @@ impl AclPolicy {
         self.accounts.insert(access_key.to_string(), account);
     }
 
+    /// Replace an account's permissions (5.5.1 Auth ACL create/update).
+    /// 替换账户权限（5.5.1 Auth ACL 创建/更新）。
+    pub fn set_permissions(&mut self, access_key: &str, permissions: Vec<AclPermission>) -> bool {
+        let Some(account) = self.accounts.get_mut(access_key) else {
+            return false;
+        };
+        account.permissions = permissions;
+        true
+    }
+
+    /// Clear all permissions of an account (5.5.1 Auth ACL delete).
+    /// 清空账户权限（5.5.1 Auth ACL 删除）。
+    pub fn clear_permissions(&mut self, access_key: &str) -> bool {
+        self.set_permissions(access_key, Vec::new())
+    }
+
     /// Remove an account at runtime (`DELETE_ACL_CONFIG` 51).
     pub fn remove_account(&mut self, access_key: &str) -> bool {
         self.accounts.remove(access_key).is_some()

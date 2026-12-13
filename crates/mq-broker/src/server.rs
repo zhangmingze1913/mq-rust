@@ -4022,6 +4022,69 @@ async fn handle_command(
                 )),
             }
         }
+        request_code::AUTH_CREATE_ACL | request_code::AUTH_UPDATE_ACL => {
+            let target = ext
+                .and_then(|fields| fields.get("accessKey"))
+                .map(String::as_str)
+                .unwrap_or_default();
+            let topic = ext
+                .and_then(|fields| fields.get("topic"))
+                .map(String::as_str)
+                .unwrap_or("*");
+            let group = ext
+                .and_then(|fields| fields.get("group"))
+                .map(String::as_str)
+                .unwrap_or("*");
+            let perm = ext
+                .and_then(|fields| fields.get("perm"))
+                .map(String::as_str)
+                .unwrap_or("R");
+            match &config.acl_policy {
+                Some(policy) if !target.is_empty() => {
+                    let updated = policy.write().unwrap().set_permissions(
+                        target,
+                        vec![crate::acl::AclPermission {
+                            topic: topic.to_string(),
+                            group: group.to_string(),
+                            perm: perm.to_string(),
+                        }],
+                    );
+                    persist_acl_runtime(config);
+                    Ok(Some(if updated {
+                        RemotingCommand::response(response_code::SUCCESS, opaque)
+                    } else {
+                        RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                            .with_remark("user not found")
+                    }))
+                }
+                _ => Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("acl policy and accessKey are required"),
+                )),
+            }
+        }
+        request_code::AUTH_DELETE_ACL => {
+            let target = ext
+                .and_then(|fields| fields.get("accessKey"))
+                .map(String::as_str)
+                .unwrap_or_default();
+            match &config.acl_policy {
+                Some(policy) if !target.is_empty() => {
+                    let cleared = policy.write().unwrap().clear_permissions(target);
+                    persist_acl_runtime(config);
+                    Ok(Some(if cleared {
+                        RemotingCommand::response(response_code::SUCCESS, opaque)
+                    } else {
+                        RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                            .with_remark("user not found")
+                    }))
+                }
+                _ => Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("acl policy and accessKey are required"),
+                )),
+            }
+        }
         request_code::AUTH_LIST_USER
         | request_code::AUTH_GET_USER
         | request_code::AUTH_GET_ACL

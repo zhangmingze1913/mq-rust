@@ -231,6 +231,35 @@ fn admin_commands_require_an_admin_account() {
     let listed = call(&mut stream, signed(3005, 13, "admin-key", "admin-secret"));
     assert!(!String::from_utf8_lossy(&listed.body).contains("new-key"));
 
+    // ACL create/delete for an existing user.
+    let acl = call(
+        &mut stream,
+        signed_extra(
+            3006,
+            14,
+            "admin-key",
+            "admin-secret",
+            &[
+                ("accessKey", "user-key"),
+                ("topic", "acl-topic"),
+                ("group", "*"),
+                ("perm", "R"),
+            ],
+        ),
+    );
+    assert_eq!(acl.code, response_code::SUCCESS, "acl: {acl:?}");
+    let acl = call(
+        &mut stream,
+        signed_extra(
+            3008,
+            15,
+            "admin-key",
+            "admin-secret",
+            &[("accessKey", "user-key")],
+        ),
+    );
+    assert_eq!(acl.code, response_code::SUCCESS, "acl delete: {acl:?}");
+
     // Heartbeat (34) must not be admin-gated: consumers/producers use it.
     let beat = call(&mut stream, signed(34, 20, "user-key", "user-secret"));
     assert_eq!(beat.code, response_code::SUCCESS, "heartbeat: {beat:?}");
