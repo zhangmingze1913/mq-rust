@@ -1890,6 +1890,76 @@ fn handle_pop_ack(
     Ok(RemotingCommand::response(response_code::SUCCESS, opaque))
 }
 
+/// BATCH_ACK_MESSAGE (200151): acknowledge a bitset of POP offsets per
+/// {consumerGroup, topic, queueId, startOffset}. Accepts the Java BitSet as
+/// {"words":[...]} or a raw word array.
+/// BATCH_ACK_MESSAGE（200151）：按 {consumerGroup, topic, queueId, startOffset} 的
+/// 位图批量确认 POP 位点；BitSet 接受 {"words":[...]} 或裸字数组。
+fn handle_batch_ack(
+    config: &BrokerConfig,
+    body: &[u8],
+    opaque: i32,
+) -> Result<RemotingCommand, MqError> {
+    let request: serde_json::Value = serde_json::from_slice(body)
+        .map_err(|err| MqError::Protocol(format!("invalid batch ack body: {err}")))?;
+    let Some(acks) = request.get("acks").and_then(|value| value.as_array()) else {
+        return Ok(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("acks is required"),
+        );
+    };
+    let now = std::time::Instant::now();
+    for ack in acks {
+        let group = ack
+            .get("consumerGroup")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        let topic = ack
+            .get("topic")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        let queue_id = ack
+            .get("queueId")
+            .and_then(|value| value.as_i64())
+            .unwrap_or(0) as i32;
+        let start = ack
+            .get("startOffset")
+            .and_then(|value| value.as_i64())
+            .unwrap_or(0);
+        let words = ack
+            .get("bitSet")
+            .and_then(|bitset| bitset.get("words").or(Some(bitset)))
+            .and_then(|words| words.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let mut highest = None;
+        for (word_index, word) in words.iter().enumerate() {
+            let Some(word) = word.as_u64() else {
+                continue;
+            };
+            if word == 0 {
+                continue;
+            }
+            for bit in 0..64u32 {
+                if word & (1u64 << bit) == 0 {
+                    continue;
+                }
+                let offset = start + (word_index as i64) * 64 + bit as i64;
+                let key = crate::pop::LeaseKey::new(group, topic, queue_id, offset);
+                pop_leases().ack_with_attempt(&key, "", now);
+                highest = Some(highest.map_or(offset, |current: i64| current.max(offset)));
+            }
+        }
+        if let Some(highest) = highest {
+            let target = highest.saturating_add(1);
+            if target > config.store.query_offset(group, topic, queue_id) {
+                config.store.update_offset(group, topic, queue_id, target);
+            }
+        }
+    }
+    Ok(RemotingCommand::response(response_code::SUCCESS, opaque))
+}
+
 /// Remoting CHANGE_MESSAGE_INVISIBLE_TIME: extend an existing lease.
 /// Remoting CHANGE_MESSAGE_INVISIBLE_TIME：延长既有租约的不可见时间。
 fn handle_pop_change_invisible(
@@ -2896,6 +2966,7 @@ async fn handle_command(
         request_code::ACK_LITE_MESSAGE => Ok(Some(handle_ack_lite_message(config, ext, opaque)?)),
         request_code::RECALL_MESSAGE => Ok(Some(handle_recall_message(config, ext, opaque)?)),
         request_code::ACK_MESSAGE => Ok(Some(handle_pop_ack(config, ext, opaque)?)),
+        request_code::BATCH_ACK_MESSAGE => Ok(Some(handle_batch_ack(config, &cmd.body, opaque)?)),
         request_code::CHANGE_MESSAGE_INVISIBLE_TIME => {
             Ok(Some(handle_pop_change_invisible(config, ext, opaque)?))
         }

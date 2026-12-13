@@ -26,6 +26,7 @@ ACL 2.0 策略模型与 broker 强制。当前 408 个测试通过，clippy 与 
 - `mq-controller` 新增 ControllerService（register/offline/elect/leader JSON 处理，3 个单测）；
 - 新增 `mq-controller`：ControllerState 副本/epoch/选主状态机（3 个单测）；
 - 新增 `mq-tiered`：TieredStore provider + POSIX 原子写实现（3 个单测）；
+- `BATCH_ACK_MESSAGE(200151)`：BitSet 批量确认 POP 位点，e2e 覆盖；
 - Remoting POP：POP_MESSAGE/ACK/ChangeInvisible + POP_CK、一次长轮询与过期租约回收；
 - 顺序 POP（order 队头阻塞）与 ACK attemptId 校验，扩展 Remoting POP e2e；
 - POP 重投计数与 DLQ：过期租约按 `MQ_POP_MAX_ATTEMPTS` 移入 `%DLQ%<group>`，e2e 覆盖；

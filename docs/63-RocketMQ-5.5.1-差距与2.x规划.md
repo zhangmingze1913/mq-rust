@@ -271,6 +271,8 @@
   broker 注册协议待下一步；
 - `mq-tiered` 新增段索引 `TieredIndex`：有序不重叠 `[start,end)`、`lookup(offset)`
   二分定位、拒绝空/重叠区间、JSON 原子保存/加载（3 个单测）；broker 接入待下一步；
+- `BATCH_ACK_MESSAGE(200151)`：解析 `{brokerName,acks:[{consumerGroup,topic,queueId,
+  startOffset,bitSet.words}]}`，按位图批量释放租约并推进位点；e2e 覆盖一次确认 3 个；
 - Remoting POP 基础处理器：`POP_MESSAGE(200050)` 按消费位点取消息、写租约并在消息
   properties 注入 `POP_CK` extraInfo；`ACK_MESSAGE(200051)` 释放租约并推进位点；
   `CHANGE_MESSAGE_INVISIBLE_TIME(200053)` 延长租约；extraInfo 采用 5.5.1

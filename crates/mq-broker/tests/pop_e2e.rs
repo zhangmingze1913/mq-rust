@@ -716,6 +716,47 @@ fn remoting_pop_ack_and_change_invisible() {
         "recalled delayed message must not be delivered"
     );
 
+    // BATCH_ACK_MESSAGE: ack three POP offsets with one word (bits 0..2).
+    // BATCH_ACK_MESSAGE：用一个 word 的 bit0..2 批量确认 3 个 POP 位点。
+    let batch_topic = "batch-ack-topic";
+    for seq in 0..3 {
+        runtime
+            .block_on(producer.send(Message::new(batch_topic, format!("batch-{seq}"))))
+            .unwrap();
+    }
+    let popped = runtime
+        .block_on(invoke(
+            &addr,
+            pop_request("batch-ack-group", batch_topic, 3),
+        ))
+        .expect("batch pop");
+    assert_eq!(decode_messages(&popped.body).len(), 3);
+    let mut batch = RemotingCommand::request(request_code::BATCH_ACK_MESSAGE, 40);
+    batch.body = serde_json::to_vec(&serde_json::json!({
+        "brokerName": "mq-broker",
+        "acks": [{
+            "consumerGroup": "batch-ack-group",
+            "topic": batch_topic,
+            "queueId": 0,
+            "startOffset": 0,
+            "bitSet": {"words": [7u64]},
+        }]
+    }))
+    .unwrap()
+    .into();
+    let batch = runtime.block_on(invoke(&addr, batch)).expect("batch ack");
+    assert_eq!(batch.code, response_code::SUCCESS);
+    let after = runtime
+        .block_on(invoke(
+            &addr,
+            pop_request("batch-ack-group", batch_topic, 3),
+        ))
+        .expect("pop after batch ack");
+    assert!(
+        decode_messages(&after.body).is_empty(),
+        "batch acked offsets must not be redelivered"
+    );
+
     // Restart the broker on the same store root: the mode must be reloaded from
     // broker-kv.json.
     // 使用同一存储目录重启 broker：模式应从 broker-kv.json 恢复。
