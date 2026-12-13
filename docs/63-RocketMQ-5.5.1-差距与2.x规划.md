@@ -272,7 +272,7 @@
   mq-store/mq-broker 各 1 个测试；RocksDB CQ/CqCompactionFilter 仍待实现；
 - CQ 自动压缩基础：`BrokerStore::compact_cq_tail/compact_all_cqs` 删除 commitlog
   位点越界的 CQ 尾部；`POST /cq/compact?topic=&queue=` 暴露；集成测试注入
-  悬空条目后压缩并验证读取；RocksDB CQ 仍待实现；
+  悬空条目后压缩并验证读取；`MQ_CQ_COMPACT_MS` 可启用后台周期压缩；RocksDB CQ 仍待实现；
 - Timer 管理面：`GET_TIMER_CHECK_POINT(60)` 返回 56 字节 TimerCheckpoint 布局，
   `GET_TIMER_METRICS(61)` 返回 JSON 计数；延迟投递循环每 200ms 更新
   checkpoint/投递总数；e2e 覆盖到期前不可见、到期后投递、metrics 递增；

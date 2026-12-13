@@ -44,7 +44,7 @@ ACL 2.0 策略模型与 broker 强制。当前 416 个测试通过，clippy 与 
 - `SWITCH_TIMER_ENGINE(5001)`：E_T=F 切换/确认文件时间轮、E_T=R 拒绝，e2e 覆盖；
 - Timer 管理面：60 checkpoint（56 字节）+ 61 metrics（JSON），延迟循环更新，e2e 覆盖；
 - 新增 `mq-auth`：ACL 2.0 授权模型（Resource/Action/Policy/evaluate，3 个单测）；
-- CQ 自动压缩：compact_cq_tail/compact_all_cqs + /cq/compact，悬空尾条目清理测试；
+- CQ 自动压缩：compact_cq_tail/compact_all_cqs + /cq/compact，MQ_CQ_COMPACT_MS 周期执行；
 - CQ 压缩基础：ConsumeQueue::truncate_to + BrokerStore::truncate_cq + /cq/truncate，2 个测试；
 - ACL 2.0 Admin 动作：Cluster/Any Admin 规则对非发布/订阅请求生效，e2e 覆盖；
 - ACL 2.0 组级 Subscribe 校验（topic+consumerGroup），e2e 覆盖 allowed/blocked；

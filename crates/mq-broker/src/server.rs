@@ -746,6 +746,30 @@ pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
             }
         });
     }
+    // Optional periodic CQ compaction: drop dangling CQ tails after crashes.
+    // MQ_CQ_COMPACT_MS=0 disables. 可选 CQ 周期压缩：清理崩溃后的悬空尾部。
+    let cq_compact_ms = std::env::var("MQ_CQ_COMPACT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    if cq_compact_ms > 0 {
+        let store = Arc::clone(&config.store);
+        tokio::spawn(async move {
+            let interval = std::time::Duration::from_millis(cq_compact_ms);
+            loop {
+                tokio::time::sleep(interval).await;
+                let store = Arc::clone(&store);
+                let _ = tokio::task::spawn_blocking(move || match store.compact_all_cqs() {
+                    Ok(removed) if removed > 0 => {
+                        tracing::info!(removed, "consume queues compacted");
+                    }
+                    Ok(_) => {}
+                    Err(err) => tracing::warn!(%err, "consume queue compaction failed"),
+                })
+                .await;
+            }
+        });
+    }
     // Optional automatic tiered offload: copy closed segments periodically.
     // Eviction stays an explicit admin action. MQ_TIERED_AUTO_OFFLOAD_MS=0 disables.
     // 可选自动分层下沉：周期性复制已关闭段；淘汰仍由管理端显式触发。
