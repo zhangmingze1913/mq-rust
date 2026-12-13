@@ -4027,10 +4027,16 @@ async fn handle_command(
         }
         request_code::UPDATE_COLD_DATA_FLOW_CTR_CONFIG => {
             let body = serde_json::from_slice(&cmd.body).unwrap_or(serde_json::json!({}));
+            let read_bps = body
+                .get("readMaxBytesPerSecond")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
+            mq_store::set_cold_read_bytes_per_second(read_bps);
             *config.cold_data_flow_ctr.write().unwrap() = body;
             Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
         }
         request_code::REMOVE_COLD_DATA_FLOW_CTR_CONFIG => {
+            mq_store::set_cold_read_bytes_per_second(0);
             *config.cold_data_flow_ctr.write().unwrap() = serde_json::json!({});
             Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
         }

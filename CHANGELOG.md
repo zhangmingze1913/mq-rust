@@ -4,7 +4,7 @@
 
 - `mq-store` 新增可选 `rocksdb` feature：`RocksCq`（open/put/get/delete/entries/flush）
   与单元测试；默认构建不启用，尚未接入 broker CQ 主路径。
-- 435 tests（默认 feature），`cargo test -p mq-store --features rocksdb` 34 tests。
+- 436 tests（默认 feature），`cargo test -p mq-store --features rocksdb` 34 tests。
 
 
 ## 2.0.0 — 2026-12-14
@@ -33,7 +33,7 @@ Proxy Admin 16/16、ACL/Auth、Tiered、POP/Lite 等；435 tests、双矩阵 38/
 ## 2.0.0-beta.1 — 2026-12-13
 
 2.x beta：在 alpha.1 基础上补齐 Tiered 冷读/下沉/淘汰、BATCH_ACK、timer engine 切换、
-ACL 2.0 group/Admin、controller 转发、CQ 截断/悬空尾压缩。当前 435 个测试通过，
+ACL 2.0 group/Admin、controller 转发、CQ 截断/悬空尾压缩。当前 436 个测试通过，
 clippy/docs 门禁通过；2.0.0-beta.1 复测官方 4.9.8 客户端矩阵 38/38、5.2.2 矩阵 7/7；mTLS/controller/CQ
 变更后再次复测仍全部通过。
 

@@ -1162,6 +1162,36 @@ pub struct CqEntry {
     pub tag_hash: i64,
 }
 
+/// Cold-read byte-per-second limit (0 = unlimited) and last-read instant.
+static COLD_READ_BPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static COLD_READ_LAST: std::sync::OnceLock<std::sync::Mutex<Option<std::time::Instant>>> =
+    std::sync::OnceLock::new();
+
+/// Set the tiered cold-read throttle. 设置分层冷读限速。
+pub fn set_cold_read_bytes_per_second(bps: u64) {
+    COLD_READ_BPS.store(bps, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Throttle a cold read of `bytes` to the configured rate.
+/// 按配置速率对 `bytes` 冷读限速。
+pub fn throttle_cold_read(bytes: u64) {
+    let bps = COLD_READ_BPS.load(std::sync::atomic::Ordering::Relaxed);
+    if bps == 0 || bytes == 0 {
+        return;
+    }
+    let state = COLD_READ_LAST.get_or_init(|| std::sync::Mutex::new(None));
+    let now = std::time::Instant::now();
+    let mut last = state.lock().unwrap();
+    if let Some(previous) = *last {
+        let expected = std::time::Duration::from_secs_f64(bytes as f64 / bps as f64);
+        let elapsed = now.saturating_duration_since(previous);
+        if elapsed < expected {
+            std::thread::sleep(expected - elapsed);
+        }
+    }
+    *last = Some(std::time::Instant::now());
+}
+
 /// When true, commitlog reads bypass mmap and use file I/O.
 static READ_MODE_FILE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1594,6 +1624,23 @@ impl ConsumeQueue {
             remaining -= take;
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod throttle_tests {
+    use super::{set_cold_read_bytes_per_second, throttle_cold_read};
+
+    #[test]
+    fn throttles_to_the_configured_rate() {
+        set_cold_read_bytes_per_second(10_000);
+        let start = std::time::Instant::now();
+        throttle_cold_read(5_000);
+        throttle_cold_read(5_000);
+        throttle_cold_read(5_000);
+        let elapsed = start.elapsed();
+        assert!(elapsed >= std::time::Duration::from_millis(800), "{elapsed:?}");
+        set_cold_read_bytes_per_second(0);
     }
 }
 

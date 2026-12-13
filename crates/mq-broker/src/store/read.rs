@@ -613,6 +613,7 @@ fn tiered_message(
             continue;
         }
         let bytes = std::fs::read(entry.path()).ok()?;
+        mq_store::throttle_cold_read(bytes.len() as u64);
         if let Ok(messages) = mq_store::decode_segment(&bytes) {
             if let Some(message) = messages
                 .into_iter()
