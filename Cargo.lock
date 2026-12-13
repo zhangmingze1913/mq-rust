@@ -904,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "mq-auth"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -912,7 +912,7 @@ dependencies = [
 
 [[package]]
 name = "mq-broker"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "base64",
  "bytes",
@@ -949,7 +949,7 @@ dependencies = [
 
 [[package]]
 name = "mq-client"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "bytes",
  "mq-common",
@@ -960,7 +960,7 @@ dependencies = [
 
 [[package]]
 name = "mq-common"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "bytes",
  "serde",
@@ -969,7 +969,7 @@ dependencies = [
 
 [[package]]
 name = "mq-controller"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "bytes",
  "mq-protocol",
@@ -979,14 +979,14 @@ dependencies = [
 
 [[package]]
 name = "mq-lite"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "mq-loadgen"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "bytes",
  "mq-common",
@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "mq-namesrv"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "bytes",
  "clap",
@@ -1013,14 +1013,14 @@ dependencies = [
 
 [[package]]
 name = "mq-observability"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "tracing-subscriber",
 ]
 
 [[package]]
 name = "mq-protocol"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "bytes",
  "crc32fast",
@@ -1031,7 +1031,7 @@ dependencies = [
 
 [[package]]
 name = "mq-proxy"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "mq-raft"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "base64",
  "bincode",
@@ -1066,7 +1066,7 @@ dependencies = [
 
 [[package]]
 name = "mq-store"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "crc32c",
  "memmap2",
@@ -1076,7 +1076,7 @@ dependencies = [
 
 [[package]]
 name = "mq-tc"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "futures",
  "openraft",
@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "mq-tiered"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1097,11 +1097,11 @@ dependencies = [
 
 [[package]]
 name = "mq-timer"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 
 [[package]]
 name = "mq-txn"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "mq-common",
 ]
