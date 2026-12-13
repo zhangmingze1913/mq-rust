@@ -443,6 +443,22 @@ async fn handle(
                 "{\"error\":\"bad trace request\"}".into(),
             )
         }
+    } else if path == "/tiered/offload" && method == "POST" {
+        match tiered_offload(&store_root) {
+            Ok(report) => ("200 OK", report.to_string()),
+            Err(err) => (
+                "500 Internal Server Error",
+                serde_json::json!({"error": err}).to_string(),
+            ),
+        }
+    } else if path == "/tiered/stat" {
+        match tiered_stat(&store_root) {
+            Ok(report) => ("200 OK", report.to_string()),
+            Err(err) => (
+                "500 Internal Server Error",
+                serde_json::json!({"error": err}).to_string(),
+            ),
+        }
     } else if path == "/controller/view" {
         let view_path = std::path::Path::new(store_root.as_str()).join("controller-view.json");
         match std::fs::read_to_string(view_path) {
@@ -968,6 +984,91 @@ async fn handle(
         body.len()
     );
     stream.write_all(response.as_bytes()).await
+}
+
+/// Tiered offload root (`MQ_TIERED_ROOT` or `<store>/tiered`).
+/// 分层存储根目录（`MQ_TIERED_ROOT` 或 `<store>/tiered`）。
+fn tiered_root(store_root: &str) -> std::path::PathBuf {
+    std::env::var("MQ_TIERED_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::Path::new(store_root).join("tiered"))
+}
+
+/// Copy local commitlog segment files into the tiered provider. This is a
+/// snapshot/admin offload: the local store keeps serving reads, so it is safe to
+/// re-run and does not delete local data.
+/// 把本地 commitlog 段文件复制到分层 provider。当前是快照/管理式下沉：本地存储继续
+/// 提供读取，因此可重复执行且不会删除本地数据。
+fn tiered_offload(store_root: &str) -> Result<serde_json::Value, String> {
+    use mq_tiered::{PosixTieredStore, TieredStore};
+    let root = std::path::Path::new(store_root);
+    let store = PosixTieredStore::new(tiered_root(store_root)).map_err(|err| err.to_string())?;
+    let mut offloaded = 0u64;
+    let mut skipped = 0u64;
+    let mut bytes = 0u64;
+    let entries = std::fs::read_dir(root).map_err(|err| err.to_string())?;
+    for entry in entries {
+        let entry = entry.map_err(|err| err.to_string())?;
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let dir_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if !dir_name.starts_with("commitlog-") {
+            continue;
+        }
+        for file in std::fs::read_dir(&path).map_err(|err| err.to_string())? {
+            let file = file.map_err(|err| err.to_string())?;
+            let file_path = file.path();
+            if !file_path.is_file() {
+                continue;
+            }
+            let file_name = file_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            let key = format!("{dir_name}-{file_name}");
+            if store.contains(&key) {
+                skipped += 1;
+                continue;
+            }
+            let data = std::fs::read(&file_path).map_err(|err| err.to_string())?;
+            store.put(&key, &data).map_err(|err| err.to_string())?;
+            bytes += data.len() as u64;
+            offloaded += 1;
+        }
+    }
+    Ok(serde_json::json!({
+        "offloaded": offloaded,
+        "skipped": skipped,
+        "bytes": bytes,
+    }))
+}
+
+/// Tiered store statistics (segment count and bytes).
+/// 分层存储统计（段数与字节数）。
+fn tiered_stat(store_root: &str) -> Result<serde_json::Value, String> {
+    let root = tiered_root(store_root);
+    let mut segments = 0u64;
+    let mut bytes = 0u64;
+    if root.exists() {
+        for entry in std::fs::read_dir(&root).map_err(|err| err.to_string())? {
+            let entry = entry.map_err(|err| err.to_string())?;
+            if entry.path().is_file() {
+                segments += 1;
+                bytes += entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+            }
+        }
+    }
+    Ok(serde_json::json!({
+        "segments": segments,
+        "bytes": bytes,
+        "root": root.to_string_lossy(),
+    }))
 }
 
 #[cfg(test)]

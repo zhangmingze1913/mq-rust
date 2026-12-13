@@ -928,6 +928,7 @@ dependencies = [
  "mq-protocol",
  "mq-raft",
  "mq-store",
+ "mq-tiered",
  "mq-txn",
  "parking_lot",
  "prost",

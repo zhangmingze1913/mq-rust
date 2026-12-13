@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/check-docs.ps1 -SkipDist   # no dist/ yet (fresh clone / no Windows toolchain)
 param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
-    [int]$ExpectedTests = 403,
+    [int]$ExpectedTests = 404,
     [switch]$SkipDist
 )
 

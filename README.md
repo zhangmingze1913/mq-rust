@@ -7,7 +7,7 @@
 > **Broker Raft 三副本复制**、TC（事务协调）三副本、Kubernetes 部署资产与可观测性。
 
 - **版本**：`2.0.0-alpha.1`（2.x 预发布，5.5.1 功能面见 [docs/64](docs/64-2.0.0-alpha.1-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
-- **测试**：`cargo test --workspace` → **403 passed / 0 failed**；fmt/clippy 干净
+- **测试**：`cargo test --workspace` → **404 passed / 0 failed**；fmt/clippy 干净
 - **功能矩阵**：官方 4.9.8 Java 客户端 **38/38 场景**、官方 5.2.2 客户端 **7/7 场景** 稳定通过
 - **集群**：Broker Raft 三副本（日志/快照/组提交/连接复用）、仅 leader 注册 namesrv、
   故障切换无已确认消息丢失；kind 三节点 + required anti-affinity + PVC 追平已验证
@@ -154,7 +154,7 @@ target/release/mq-namesrv --listen 127.0.0.1:9877 --broker-addr 127.0.0.1:10921
 target/release/mq-broker --listen 127.0.0.1:10921 --namesrv 127.0.0.1:9877 \
   --store-root /data/mq --queues 4 \
   --metrics-listen 127.0.0.1:9090 --admin-listen 127.0.0.1:9091
-target/release/mq-tc --id 1 --raft-listen 127.0.0.1:19301 --api-listen 127.0.0.1:19403 \
+target/release/mq-tc --id 1 --raft-listen 127.0.0.1:19301 --api-listen 127.0.0.1:19404 \
   --data-dir /data/tc-1 --peers 1@127.0.0.1:19301,2@127.0.0.1:19302,3@127.0.0.1:19303
 ```
 
@@ -276,7 +276,7 @@ Broker 支持 `--config-file broker.properties` 或命令行参数（完整列�
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # 403 passed
+cargo test --workspace                 # 404 passed
 
 scripts/acceptance.sh                  # quick：gate + sdk4 + sdk5 + sdk_lazy + admin_smoke
 scripts/acceptance.sh full             # + migrate_100k
@@ -330,8 +330,8 @@ scripts/k8s-kind-pvc.sh                    kind PVC + 杀 broker 追平
 | 场景 | 结果 |
 |---|---|
 | Java 同步发送 | **419 TPS**，p50 7.4ms、p99 57ms、p999 223ms（R995） |
-| loadgen 异步 | **2,403 TPS**（R995；连接池后） |
-| 3×≥600s 长跑 | 95k/140k/135k 条，failed **0%**，p99 最大 **181ms**，p999 237ms–1.36s，leader_changes **0**，TPS 中位 269–403（R999） |
+| loadgen 异步 | **2,404 TPS**（R995；连接池后） |
+| 3×≥600s 长跑 | 95k/140k/135k 条，failed **0%**，p99 最大 **181ms**，p999 237ms–1.36s，leader_changes **0**，TPS 中位 269–404（R999） |
 | 默认持久化模式 | sync ~70 TPS / async 672 TPS，p50 ~50ms、p99 ~164ms、p999 ~273ms |
 | 诊断：`MQ_RAFT_FSYNC=0` | async 3,349 TPS（仅用于定位瓶颈，非生产配置） |
 
