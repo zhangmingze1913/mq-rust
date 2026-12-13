@@ -844,6 +844,24 @@ impl BrokerStore {
 
     /// Whether this store was opened in lazy startup mode.
     /// The store root directory (used by the admin disk-usage stats).
+    /// Truncate a queue's consume queue to `keep` entries (compaction/recovery).
+    /// 把某个队列的 ConsumeQueue 截断到 `keep` 条（压缩/恢复）。
+    pub fn truncate_cq(
+        &self,
+        topic: &str,
+        queue_id: i32,
+        keep: u64,
+    ) -> mq_common::Result<(u64, u64)> {
+        let map = self.cq.read().unwrap();
+        let cq = map.get(&(topic.to_string(), queue_id)).ok_or_else(|| {
+            mq_common::MqError::Store(format!("no consume queue for {topic}@{queue_id}"))
+        })?;
+        let mut cq = cq.lock().unwrap();
+        let before = cq.len();
+        cq.truncate_to(keep)?;
+        Ok((before, cq.len()))
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

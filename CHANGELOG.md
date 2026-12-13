@@ -6,9 +6,9 @@
 （租约/收据/长轮询/顺序/attempt/重投/DLQ/reviver）、setConsumeMode、LiteTopic/LMQ
 （订阅/控制面/LMQ 读写/POP_LITE/LiteEventBus/信息查询）、Timer（TimerWheel/TimerLog/
 60/61/撤回/延迟 e2e）、Tiered provider/索引/TieredManager、Controller 状态机、
-ACL 2.0 策略模型与 broker 强制。当前 413 个测试通过，clippy 与 docs 门禁通过；
+ACL 2.0 策略模型与 broker 强制。当前 415 个测试通过，clippy 与 docs 门禁通过；
 未完成项与 beta/GA 计划见 [docs/64](docs/64-2.0.0-alpha.1-发布说明.md)。
-验证：413 tests、clippy/docs 门禁通过；官方 5.2.2 Java 客户端矩阵 7/7 PASS。 官方 4.9.8 Java 客户端矩阵 38/38 PASS。 2.0.0-alpha.1 单机 release 基线：async 22,351 TPS（50k/0 failed），同步
+验证：415 tests、clippy/docs 门禁通过；官方 5.2.2 Java 客户端矩阵 7/7 PASS。 官方 4.9.8 Java 客户端矩阵 38/38 PASS。 2.0.0-alpha.1 单机 release 基线：async 22,351 TPS（50k/0 failed），同步
 8,529 TPS（20k/0 failed，p99 6.4ms）。
 
 ## Unreleased — 2026-12-12（清理与重构）
@@ -19,7 +19,7 @@ ACL 2.0 策略模型与 broker 强制。当前 413 个测试通过，clippy 与 
   wait_applied 的轮询次数/超时提取为命名常量，并修正过时注释；
 - cargo machete 清理未使用的 	racing 依赖（mq-observability、mq-tc）；
 - 新增 `crates/mq-proxy`（2.x Phase 1 骨架：独立 5.x gRPC 监听、QueryRoute、一元、
-  Receive/Pull 与 Telemetry 双向转发；POP 待实现；工作区测试 413 passed）；
+  Receive/Pull 与 Telemetry 双向转发；POP 待实现；工作区测试 415 passed）；
 - `mq-lite` 新增 CombineConsumeQueue 合并位点模型（read/ack，3 个单测）；
 - `mq-tiered` 新增 TieredManager（下沉段→provider+index、跨段读、快照重载，3 个单测）；
 - `mq-tiered` 新增 TieredIndex 段索引（有序/二分 lookup/JSON 持久化，3 个单测）；
@@ -44,6 +44,7 @@ ACL 2.0 策略模型与 broker 强制。当前 413 个测试通过，clippy 与 
 - `SWITCH_TIMER_ENGINE(5001)`：E_T=F 切换/确认文件时间轮、E_T=R 拒绝，e2e 覆盖；
 - Timer 管理面：60 checkpoint（56 字节）+ 61 metrics（JSON），延迟循环更新，e2e 覆盖；
 - 新增 `mq-auth`：ACL 2.0 授权模型（Resource/Action/Policy/evaluate，3 个单测）；
+- CQ 压缩基础：ConsumeQueue::truncate_to + BrokerStore::truncate_cq + /cq/truncate，2 个测试；
 - ACL 2.0 Admin 动作：Cluster/Any Admin 规则对非发布/订阅请求生效，e2e 覆盖；
 - ACL 2.0 组级 Subscribe 校验（topic+consumerGroup），e2e 覆盖 allowed/blocked；
 - ACL 2.0 接入：MQ_ACL2_FILE 策略在签名后生效（Publish/Subscribe），e2e 覆盖；
@@ -59,11 +60,11 @@ ACL 2.0 策略模型与 broker 强制。当前 413 个测试通过，clippy 与 
   合并投递（避免饥饿），e2e 覆盖单/双 lite topic；
 - 新增 `mq-timer`：5.x TimerWheel（insert/remove/advance，3 个单测）+ TimerLog
   （append/replay/recover_into、尾部截断，3 个单测）；
-- `setConsumeMode`：413 设置 PULL/POP（拒绝 `%RETRY%`）、413 读回，持久化到
+- `setConsumeMode`：415 设置 PULL/POP（拒绝 `%RETRY%`）、415 读回，持久化到
   `broker-kv.json` 并支持重启恢复，e2e 覆盖；
 - Proxy POP 语义 e2e：重复 ack 不成功、ack 后不重投（真实 broker + mqproxy）。
 - 新增 [docs/63 RocketMQ 5.5.1 差距与 2.x 规划](docs/63-RocketMQ-5.5.1-差距与2.x规划.md)（Proxy/POP/Lite/Timer/Tiered/Controller 差距矩阵与六阶段计划，未改运行时行为）；
-- 413 tests、clippy、docs 门禁保持通过。
+- 415 tests、clippy、docs 门禁保持通过。
 
 ## 1.0.0 — 2026-12-11（R1002 发布）
 
@@ -188,7 +189,7 @@ ACL 2.0 策略模型与 broker 强制。当前 413 个测试通过，clippy 与 
 - 启动注册竞态修复与集群延迟/事务演练（R998）：p999 300ms。
 - 选举提速与仅 leader 注册（R997）：切换失败 4×↓，修复副本重复消费。
 - 故障切换业务准确性演练（R996）：consumed ≥ ok。
-- Raft RPC 连接复用（R995）：连接开销降 450 倍，async 2,413 TPS。
+- Raft RPC 连接复用（R995）：连接开销降 450 倍，async 2,415 TPS。
 - 集群 p999 调优（R994）：推荐 interval=10、不合并。
 - 集群 3×600s 长跑（R993）：failed 0%、p99 264ms、leader_changes 0。
 - 集群写合并/异步刷盘（R992）：性能模式 async 1,875 TPS；1.0 未达标。
@@ -252,7 +253,7 @@ ACL 2.0 策略模型与 broker 强制。当前 413 个测试通过，clippy 与 
 - SO_REUSEPORT 多 listener（R934，负结果）：-1.5%，已回退。
 - socket 缓冲调优（R933，负结果）：256KB -11.9%，默认内核更优；开关保留。
 - tokio worker 默认 4 + OS sysctl 对照（R932）：+8.5%；sysctl 无效。
-- 系统调优基线 + listener backlog（R931）：现状采集；backlog 4136 持平保留。
+- 系统调优基线 + listener backlog（R931）：现状采集；backlog 4156 持平保留。
 - 异步吞吐目标收尾（R930）：结论、负结果与瓶颈归因汇总。
 - 统一客户端默认并重做对照（R929）：默认 retry0；异步 +13.8%（3/3 对）。
 - 客户端实例/消费侧测量（R928）：独立实例负收益；消费 broker 0.01 核。

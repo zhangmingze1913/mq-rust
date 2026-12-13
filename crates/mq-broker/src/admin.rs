@@ -445,6 +445,30 @@ async fn handle(
         }
     } else if path.starts_with("/controller/") && std::env::var("MQ_CONTROLLER_HTTP").is_ok() {
         remote_controller(path, method)
+    } else if path.starts_with("/cq/truncate") && method == "POST" {
+        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let mut topic = String::new();
+        let mut queue = 0i32;
+        let mut entries = 0u64;
+        for pair in query.split('&') {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            match name {
+                "topic" => topic = value.to_string(),
+                "queue" => queue = value.parse().unwrap_or(0),
+                "entries" => entries = value.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+        match store.truncate_cq(&topic, queue, entries) {
+            Ok((before, after)) => (
+                "200 OK",
+                serde_json::json!({"before": before, "after": after}).to_string(),
+            ),
+            Err(err) => (
+                "400 Bad Request",
+                serde_json::json!({"error": err.to_string()}).to_string(),
+            ),
+        }
     } else if path == "/tiered/offload" && method == "POST" {
         match tiered_offload(&store_root) {
             Ok(report) => ("200 OK", report.to_string()),

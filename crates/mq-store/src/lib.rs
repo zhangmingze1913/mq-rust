@@ -1335,6 +1335,48 @@ impl ConsumeQueue {
         Ok(index)
     }
 
+    /// Truncate the queue to the first `keep` entries, removing later segment
+    /// files and shrinking the last kept segment. Used by compaction/recovery.
+    /// 把队列截断到前 `keep` 条，删除后续段文件并缩短最后一个保留段；用于压缩/恢复。
+    pub fn truncate_to(&mut self, keep: u64) -> Result<()> {
+        if keep >= self.entries {
+            return Ok(());
+        }
+        let existing_segments = self.segments.len();
+        let segment_entries = self.segment_entries;
+        self.maps.clear();
+        self.segments.clear();
+        let keep_segments = keep.div_ceil(segment_entries) as usize;
+        for index in keep_segments..existing_segments {
+            let path = self.segment_path(index);
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        if keep > 0 {
+            let last_index = ((keep - 1) / segment_entries) as usize;
+            let in_segment = (keep - 1) % segment_entries + 1;
+            let path = self.segment_path(last_index);
+            let file = OpenOptions::new().write(true).open(&path)?;
+            file.set_len(in_segment * CQ_ENTRY_LEN as u64)?;
+        }
+        for index in 0..keep_segments {
+            let path = self.segment_path(index);
+            let file = OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(path)?;
+            self.segments.push(file);
+            self.maps.push(None);
+        }
+        self.entries = keep;
+        Ok(())
+    }
+
     pub fn append_batch(&mut self, entries: &[CqEntry]) -> Result<Vec<u64>> {
         let mut offsets = Vec::with_capacity(entries.len());
         let mut current_segment = usize::MAX;
@@ -2108,5 +2150,49 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].commitlog_offset, 100);
         assert_eq!(entries[1].msg_size, 64);
+    }
+}
+
+#[cfg(test)]
+mod truncate_tests {
+    use super::{ConsumeQueue, CqEntry};
+
+    #[test]
+    fn truncate_removes_tail_and_keeps_appending() {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-store-cq-truncate-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cq = ConsumeQueue::open(dir.join("consumequeue")).unwrap();
+        for index in 0..5i64 {
+            cq.append(CqEntry {
+                commitlog_offset: index * 100,
+                msg_size: 100,
+                tag_hash: 0,
+            })
+            .unwrap();
+        }
+        assert_eq!(cq.len(), 5);
+        cq.truncate_to(2).unwrap();
+        assert_eq!(cq.len(), 2);
+        let entries = cq.read(0, 10).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[1].commitlog_offset, 100);
+        cq.append(CqEntry {
+            commitlog_offset: 500,
+            msg_size: 100,
+            tag_hash: 0,
+        })
+        .unwrap();
+        assert_eq!(cq.len(), 3);
+        let entries = cq.read(0, 10).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[2].commitlog_offset, 500);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
