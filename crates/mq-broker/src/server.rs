@@ -124,6 +124,10 @@ pub struct BrokerConfig {
     pub acl_policy: Option<Arc<std::sync::RwLock<crate::acl::AclPolicy>>>,
     /// Sidecar file for runtime ACL account changes. 运行期 ACL 账户变更的持久化文件。
     pub acl_runtime_path: Option<std::path::PathBuf>,
+    /// 5.5.1 cold-data flow-control configuration (management surface).
+    pub cold_data_flow_ctr: Arc<std::sync::RwLock<serde_json::Value>>,
+    /// 5.5.1 SET_COMMITLOG_READ_MODE; "memory" or "file".
+    pub commitlog_read_mode: Arc<std::sync::RwLock<String>>,
     pub trace: Arc<crate::trace::TraceLog>,
     pub tls_cert: Option<String>,
     pub tls_key: Option<String>,
@@ -4006,6 +4010,29 @@ async fn handle_command(
                 RemotingCommand::response(response_code::SUCCESS, opaque)
                     .with_body(bytes::Bytes::from(body)),
             ))
+        }
+        request_code::UPDATE_COLD_DATA_FLOW_CTR_CONFIG => {
+            let body = serde_json::from_slice(&cmd.body).unwrap_or(serde_json::json!({}));
+            *config.cold_data_flow_ctr.write().unwrap() = body;
+            Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
+        }
+        request_code::REMOVE_COLD_DATA_FLOW_CTR_CONFIG => {
+            *config.cold_data_flow_ctr.write().unwrap() = serde_json::json!({});
+            Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
+        }
+        request_code::GET_COLD_DATA_FLOW_CTR_INFO => {
+            let value = config.cold_data_flow_ctr.read().unwrap().clone();
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.body = serde_json::to_vec(&value).unwrap_or_default().into();
+            Ok(Some(resp))
+        }
+        request_code::SET_COMMITLOG_READ_MODE => {
+            let mode = ext
+                .and_then(|fields| fields.get("mode"))
+                .map(String::as_str)
+                .unwrap_or("memory");
+            *config.commitlog_read_mode.write().unwrap() = mode.to_string();
+            Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
         }
         request_code::CONTROLLER_GET_REPLICA_INFO => {
             let path = config.store.root().join("controller.json");

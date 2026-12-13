@@ -744,6 +744,28 @@ fn remoting_pop_ack_and_change_invisible() {
     let sub = runtime.block_on(invoke(&addr, sub)).expect("query subscription");
     assert_eq!(sub.code, response_code::SUBSCRIPTION_GROUP_NOT_EXIST);
 
+    // 2001/2003/2004: cold-data flow control and commitlog read mode.
+    let mut update = RemotingCommand::request(request_code::UPDATE_COLD_DATA_FLOW_CTR_CONFIG, 82);
+    update.body = bytes::Bytes::from_static(b"{\"threshold\":123}");
+    assert_eq!(
+        runtime.block_on(invoke(&addr, update)).expect("cold update").code,
+        response_code::SUCCESS
+    );
+    let info = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::GET_COLD_DATA_FLOW_CTR_INFO, 83),
+        ))
+        .expect("cold info");
+    assert_eq!(info.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&info.body).contains("123"));
+    let mut mode = RemotingCommand::request(request_code::SET_COMMITLOG_READ_MODE, 84);
+    mode.put_ext("mode", "file");
+    assert_eq!(
+        runtime.block_on(invoke(&addr, mode)).expect("read mode").code,
+        response_code::SUCCESS
+    );
+
     // 1004/1005: controller replica and metadata info.
     let replicas = runtime
         .block_on(invoke(

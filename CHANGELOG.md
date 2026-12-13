@@ -79,6 +79,7 @@ ACL 2.0 策略模型与 broker 强制。当前 416 个测试通过，clippy 与 
 - Broker 消息查询：GET /messages/query?topic=&key=&max=，e2e 覆盖；
 - Auth ACL 写：3006–3008 更新 permissions 并持久化，e2e 覆盖；
 - Auth ACL 只读：3009/3010 返回 ACL JSON，e2e 覆盖；
+- 冷数据管理面：2001–2004 set/get/remove + read mode，e2e 覆盖（未强制流控）；
 - Controller 元数据：1004/1005 返回 controller.json 副本/metadata，e2e 覆盖；
 - HA 状态：901 broker member group、907 HA 状态，e2e 覆盖；
 - Auth 用户写：3001–3003 create/update/delete 并持久化 acl-runtime.json，e2e 覆盖；

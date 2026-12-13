@@ -1193,6 +1193,8 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         acl_secrets,
         acl_policy,
         acl_runtime_path: Some(acl_runtime_path.clone()),
+        cold_data_flow_ctr: Arc::new(std::sync::RwLock::new(serde_json::json!({}))),
+        commitlog_read_mode: Arc::new(std::sync::RwLock::new("memory".to_string())),
         trace,
         tls_cert: args.tls_cert.clone(),
         tls_key: args.tls_key.clone(),
