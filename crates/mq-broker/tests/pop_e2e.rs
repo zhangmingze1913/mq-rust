@@ -744,6 +744,24 @@ fn remoting_pop_ack_and_change_invisible() {
     let sub = runtime.block_on(invoke(&addr, sub)).expect("query subscription");
     assert_eq!(sub.code, response_code::SUBSCRIPTION_GROUP_NOT_EXIST);
 
+    // 354/355: RocksDB backend status is explicitly disabled.
+    let progress = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::CHECK_ROCKSDB_CQ_WRITE_PROGRESS, 85),
+        ))
+        .expect("rocksdb progress");
+    assert_eq!(progress.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&progress.body).contains("rocksdbCQEnable"));
+    let exported = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::EXPORT_ROCKSDB_CONFIG_TO_JSON, 86),
+        ))
+        .expect("rocksdb config");
+    assert_eq!(exported.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&exported.body).contains("file"));
+
     // 2001/2003/2004: cold-data flow control and commitlog read mode.
     let mut update = RemotingCommand::request(request_code::UPDATE_COLD_DATA_FLOW_CTR_CONFIG, 82);
     update.body = bytes::Bytes::from_static(b"{\"threshold\":123}");

@@ -4020,6 +4020,28 @@ async fn handle_command(
             *config.cold_data_flow_ctr.write().unwrap() = serde_json::json!({});
             Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
         }
+        request_code::CHECK_ROCKSDB_CQ_WRITE_PROGRESS => {
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.body = serde_json::to_vec(&serde_json::json!({
+                "rocksdbCQEnable": false,
+                "writeProgress": 0,
+                "message": "file consume queue backend",
+            }))
+            .unwrap_or_default()
+            .into();
+            Ok(Some(resp))
+        }
+        request_code::EXPORT_ROCKSDB_CONFIG_TO_JSON => {
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.body = serde_json::to_vec(&serde_json::json!({
+                "rocksdbCQEnable": false,
+                "rocksdbTimerEnable": false,
+                "backend": "file",
+            }))
+            .unwrap_or_default()
+            .into();
+            Ok(Some(resp))
+        }
         request_code::GET_COLD_DATA_FLOW_CTR_INFO => {
             let value = config.cold_data_flow_ctr.read().unwrap().clone();
             let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
