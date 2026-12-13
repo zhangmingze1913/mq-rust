@@ -10,7 +10,7 @@
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::peer::RaftPeer;
 use crate::raft::{LogEntry, RaftNode};
@@ -18,11 +18,23 @@ use crate::{BrokerIdentity, ControllerSnapshot, ControllerState, ReplicaState};
 
 /// Request handler over one ControllerState.
 /// 基于单个 ControllerState 的请求处理器。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ControllerService {
     state: ControllerState,
     path: Option<PathBuf>,
     raft: RaftNode,
+    last_activity: Instant,
+}
+
+impl Default for ControllerService {
+    fn default() -> Self {
+        Self {
+            state: ControllerState::default(),
+            path: None,
+            raft: RaftNode::default(),
+            last_activity: Instant::now(),
+        }
+    }
 }
 
 impl ControllerService {
@@ -37,6 +49,7 @@ impl ControllerService {
             state: ControllerState::default(),
             path: None,
             raft: RaftNode::new(id),
+            last_activity: Instant::now(),
         }
     }
 
@@ -86,6 +99,7 @@ impl ControllerService {
             state,
             path: Some(path),
             raft: RaftNode::new(""),
+            last_activity: Instant::now(),
         }
     }
 
@@ -129,6 +143,31 @@ impl ControllerService {
             }
         }
         committed
+    }
+
+    /// One election/heartbeat tick: leaders replicate; followers or candidates
+    /// campaign once `election_timeout` has elapsed since the last activity.
+    /// 一次选举/心跳 tick：leader 复制；follower/candidate 超时后竞选。
+    pub fn tick(
+        &mut self,
+        peers: &[String],
+        cluster_size: usize,
+        election_timeout: Duration,
+    ) -> bool {
+        if self.raft.role == crate::raft::Role::Leader {
+            self.replicate(peers, cluster_size);
+            self.last_activity = Instant::now();
+            return false;
+        }
+        if self.last_activity.elapsed() < election_timeout {
+            return false;
+        }
+        self.last_activity = Instant::now();
+        let won = self.campaign(peers, cluster_size);
+        if won {
+            self.replicate(peers, cluster_size);
+        }
+        won
     }
 
     fn persist(&self) {
@@ -497,6 +536,19 @@ mod tests {
             assert_eq!(status["commit"], json!(1));
             assert_eq!(status["last_index"], json!(1));
         }
+    }
+
+    #[test]
+    fn tick_elects_a_single_node_after_timeout() {
+        let mut node = ControllerService::with_raft("n1");
+        assert!(!node.tick(&[], 1, std::time::Duration::from_secs(60)));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(node.tick(&[], 1, std::time::Duration::from_millis(10)));
+        assert_eq!(node.raft().role, crate::raft::Role::Leader);
+        assert_eq!(node.raft().term, 1);
+        // A leader tick replicates and stays leader.
+        assert!(!node.tick(&[], 1, std::time::Duration::from_millis(1)));
+        assert_eq!(node.raft().role, crate::raft::Role::Leader);
     }
 
     #[test]
