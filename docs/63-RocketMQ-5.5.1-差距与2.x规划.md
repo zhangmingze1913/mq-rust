@@ -121,6 +121,9 @@
 4. 测试：POP 并发/重复投递/超时/收据过期、与 4.9.8 消费者隔离；
 5. 验收：POP 吞吐 ≥ PULL 的 80%，不丢不重（at-least-once 语义）。
 
+- 2.0.0-beta.1：4.9.8 矩阵 38/38、5.2.2 矩阵 7/7 复测通过；剩余 GA 阻塞项见
+  [docs/65](65-2.0.0-beta.1-发布说明.md)。
+
 ### Phase 3（Lite Mode + Timer，目标 2.0.0-beta1）
 1. `crates/mq-lite`：LiteTopic 生命周期、LMQ append/read、CombineConsumeQueueStore、
    通配订阅、事件分发、LMQ 指标；

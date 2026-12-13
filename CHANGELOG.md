@@ -4,7 +4,7 @@
 
 2.x beta：在 alpha.1 基础上补齐 Tiered 冷读/下沉/淘汰、BATCH_ACK、timer engine 切换、
 ACL 2.0 group/Admin、controller 转发、CQ 截断/悬空尾压缩。当前 416 个测试通过，
-clippy/docs 门禁通过；官方 4.9.8 客户端矩阵 38/38、5.2.2 矩阵 7/7。
+clippy/docs 门禁通过；2.0.0-beta.1 复测官方 4.9.8 客户端矩阵 38/38、5.2.2 矩阵 7/7。
 
 仍未完成（GA 阻塞）：RocksDB CQ/CqCompactionFilter、RocksDB timer timeline、
 mTLS 身份上下文、DLedger/controller Raft 复制、完整 5.5.1 Proxy/RPC 语义。
