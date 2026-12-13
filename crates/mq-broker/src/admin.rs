@@ -840,6 +840,47 @@ async fn handle(
                     .to_string(),
             )
         }
+    } else if path.starts_with("/topics/time-span") {
+        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let topic = query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("topic="))
+            .unwrap_or("");
+        if topic.is_empty() {
+            (
+                "400 Bad Request",
+                serde_json::json!({"error": "topic is required"}).to_string(),
+            )
+        } else {
+            let mut spans = Vec::new();
+            for queue in 0..store.queue_nums() {
+                let min_offset = store.min_offset(topic, queue);
+                let max_offset = store.max_offset(topic, queue);
+                let mut min_ts = 0i64;
+                let mut max_ts = 0i64;
+                if let Ok((messages, _, _)) = store.read(topic, queue, min_offset, 1) {
+                    if let Some(message) = messages.first() {
+                        min_ts = message.store_timestamp;
+                    }
+                }
+                if max_offset > min_offset {
+                    if let Ok((messages, _, _)) = store.read(topic, queue, max_offset - 1, 1) {
+                        if let Some(message) = messages.first() {
+                            max_ts = message.store_timestamp;
+                        }
+                    }
+                }
+                spans.push(serde_json::json!({
+                    "queue": queue,
+                    "min_timestamp": min_ts,
+                    "max_timestamp": max_ts,
+                }));
+            }
+            (
+                "200 OK",
+                serde_json::json!({"topic": topic, "spans": spans}).to_string(),
+            )
+        }
     } else if path.starts_with("/groups/offset") {
         let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
         let mut group = String::new();

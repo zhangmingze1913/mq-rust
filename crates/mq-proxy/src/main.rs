@@ -463,9 +463,45 @@ impl Admin for Proxy {
 
     async fn query_time_span(
         &self,
-        _request: Request<QueryTimeSpanRequest>,
+        request: Request<QueryTimeSpanRequest>,
     ) -> Result<Response<QueryTimeSpanResponse>, Status> {
-        Err(Status::unimplemented("QueryTimeSpan is not implemented"))
+        let topic = request
+            .into_inner()
+            .topics
+            .first()
+            .map(|resource| resource.name.clone())
+            .unwrap_or_default();
+        let body = self
+            .admin_get(&format!("/topics/time-span?topic={topic}"))
+            .await?;
+        let spans: Vec<pb::query_time_span_response::QueueTimeSpan> = body["spans"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .map(|item| pb::query_time_span_response::QueueTimeSpan {
+                        message_queue: Some(pb::MessageQueue {
+                            topic: Some(Resource {
+                                resource_namespace: String::new(),
+                                name: topic.clone(),
+                            }),
+                            id: item["queue"].as_i64().unwrap_or(0) as i32,
+                            permission: Permission::ReadWrite as i32,
+                            broker: Some(self.broker()),
+                            accept_message_types: Vec::new(),
+                        }),
+                        min_timestamp: item["min_timestamp"].as_i64().unwrap_or(0),
+                        max_timestamp: item["max_timestamp"].as_i64().unwrap_or(0),
+                        consume_timestamp: 0,
+                        delay_time_ms: 0,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Response::new(QueryTimeSpanResponse {
+            status: Some(Self::ok()),
+            queue_time_span_list: spans,
+        }))
     }
 
     async fn print_thread_stack_trace(

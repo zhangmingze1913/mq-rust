@@ -27,7 +27,8 @@ use pb::receive_message_response::Content;
 use pb::{
     AckMessageEntry, AckMessageRequest, AdminSendMessageRequest, DeleteSubscriptionRequest,
     FilterExpression, FilterType, ListMessageRequest, Message, QueryRouteRequest,
-    ReceiveMessageRequest, ResetGroupOffsetRequest, Resource, SendMessageRequest, SystemProperties,
+    QueryTimeSpanRequest, ReceiveMessageRequest, ResetGroupOffsetRequest, Resource,
+    SendMessageRequest, SystemProperties,
 };
 
 fn free_port() -> u16 {
@@ -103,7 +104,7 @@ async fn proxy_forwards_send_receive_ack() {
     let admin_port = admin_listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         use std::io::{Read, Write};
-        for _ in 0..3 {
+        for _ in 0..4 {
             let Ok((mut stream, _)) = admin_listener.accept() else {
                 break;
             };
@@ -114,6 +115,8 @@ async fn proxy_forwards_send_receive_ack() {
                 r#"{"count":1,"messages":[{"msg_id":"Q1","topic":"ProxyPopTopic","queue_id":0,"queue_offset":1,"body":"admin-body"}]}"#.to_string()
             } else if request.starts_with("POST /groups/reset-offset-by-time") {
                 r#"{"offsets":{"0":0}}"#.to_string()
+            } else if request.starts_with("GET /topics/time-span") {
+                r#"{"topic":"ProxyPopTopic","spans":[{"queue":0,"min_timestamp":1,"max_timestamp":2}]}"#.to_string()
             } else if request.starts_with("POST /groups/delete-subscription") {
                 r#"{"removed":true}"#.to_string()
             } else {
@@ -331,4 +334,23 @@ async fn proxy_forwards_send_receive_ack() {
         reset.status.as_ref().map(|status| status.code),
         Some(pb::Code::Ok as i32)
     );
+
+    let span = admin
+        .query_time_span(QueryTimeSpanRequest {
+            topics: vec![Resource {
+                resource_namespace: "".into(),
+                name: "ProxyPopTopic".into(),
+            }],
+            ..Default::default()
+        })
+        .await
+        .expect("query time span")
+        .into_inner();
+    assert_eq!(
+        span.status.as_ref().map(|status| status.code),
+        Some(pb::Code::Ok as i32)
+    );
+    assert_eq!(span.queue_time_span_list.len(), 1);
+    assert_eq!(span.queue_time_span_list[0].min_timestamp, 1);
+    assert_eq!(span.queue_time_span_list[0].max_timestamp, 2);
 }
