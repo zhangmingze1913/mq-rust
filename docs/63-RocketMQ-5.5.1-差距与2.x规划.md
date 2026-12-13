@@ -200,7 +200,7 @@
     `ForwardMessageToDeadLetterQueue`、`GetOffset`、`UpdateOffset`、`QueryOffset`、
     `RecallMessage`、`SyncLiteSubscription` 转发到上游；
   - 流式 `ReceiveMessage`、`PullMessage` 已转发；`Telemetry` 双向流已通过有界 mpsc 中继（客户端帧→上游、上游响应流→客户端）；
-  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **395 passed**。
+  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **398 passed**。
 - POP 基础落地：`mq-protocol` 增加 5.x POP 请求码（POP_MESSAGE 200050、ACK_MESSAGE
   200051、CHANGE_MESSAGE_INVISIBLE_TIME 200053、NOTIFICATION 200054、POLLING_INFO
   200055、BATCH_ACK_MESSAGE 200151）；`mq-broker/src/pop.rs` 统一收据句柄编解码并供
@@ -225,6 +225,9 @@
 - `RECALL_MESSAGE(370)`：解析 v1 撤回句柄（base64 URL：`v1 topic brokerName ts msgId`），
   校验 topic/时间后调用 `cancel_delay` 取消未到期延迟消息；发送结果 `msgId` 对齐
   UNIQ_KEY（5.x SendResult 语义）；e2e 覆盖撤回后不再投递；
+- 新增 `crates/mq-auth`（2.x ACL 2.0 基础）：`Resource`/`Action`/`PolicyEntry`/
+  `Policy` 与 `evaluate`（显式 Deny 优先、默认 Deny、topic/group 通配与 Any），
+  3 个单测；认证 provider 与 broker 接入待下一步；
 - Timer 管理面：`GET_TIMER_CHECK_POINT(60)` 返回 56 字节 TimerCheckpoint 布局，
   `GET_TIMER_METRICS(61)` 返回 JSON 计数；延迟投递循环每 200ms 更新
   checkpoint/投递总数；e2e 覆盖；

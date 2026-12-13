@@ -903,6 +903,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mq-auth"
+version = "1.0.0"
+
+[[package]]
 name = "mq-broker"
 version = "1.0.0"
 dependencies = [

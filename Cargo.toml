@@ -16,6 +16,7 @@ members = [
     "crates/mq-lite",
     "crates/mq-tiered",
     "crates/mq-controller",
+    "crates/mq-auth",
     "tools/mq-loadgen",
 ]
 
