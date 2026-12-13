@@ -5,7 +5,7 @@
 2.0 GA：文件 CQ/时间轮、HTTP+Remoting controller、冷数据管理面、Proxy Admin 16/16、
 ACL/Auth、Tiered、POP/Lite、RequestCode 166/166。435 tests、双矩阵 38/38 与 7/7、
 async 25,654 / sync 11,527 TPS（三次中位）、p99 3.1–3.6ms，docs/66 门槛全部达标；
-2.0.0 版本复测双矩阵 38/38 与 7/7。
+2.0.0 版本复测双矩阵 38/38 与 7/7。 3 节点 Raft 长跑 638s：95,000 条、0 失败、0 leader 切换。
 
 2.1：RocksDB CQ/timeline、DLedger wire 复制、冷数据执行路径。详见
 [docs/71](docs/71-2.0.0-发布说明.md) 与 [docs/69](docs/69-2.0支持边界与2.1计划.md)。
