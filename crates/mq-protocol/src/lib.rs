@@ -462,6 +462,75 @@ pub mod request_code {
     pub const GET_CONSUMER_RUNNING_INFO: i32 = 307;
     pub const REGISTER_BROKER: i32 = 103;
     pub const UNREGISTER_BROKER: i32 = 104;
+    // Additional 5.5.1 request codes (controller, auth, cold data, HA, pop).
+    pub const UPDATE_AND_CREATE_TOPIC: i32 = 17;
+    pub const UPDATE_AND_CREATE_TOPIC_LIST: i32 = 18;
+    pub const GET_CLIENT_CONFIG: i32 = 47;
+    pub const UPDATE_AND_CREATE_SUBSCRIPTIONGROUP: i32 = 200;
+    pub const GET_ALL_SUBSCRIPTIONGROUP_CONFIG: i32 = 201;
+    pub const DELETE_SUBSCRIPTIONGROUP: i32 = 207;
+    pub const RESET_CONSUMER_OFFSET_IN_BROKER: i32 = 212;
+    pub const DELETE_TOPIC_IN_BROKER: i32 = 215;
+    pub const DELETE_TOPIC_IN_NAMESRV: i32 = 216;
+    pub const REGISTER_TOPIC_IN_NAMESRV: i32 = 217;
+    pub const UPDATE_AND_CREATE_SUBSCRIPTIONGROUP_LIST: i32 = 225;
+    pub const REGISTER_FILTER_SERVER: i32 = 301;
+    pub const CLEAN_UNUSED_TOPIC: i32 = 316;
+    pub const SEND_REPLY_MESSAGE: i32 = 324;
+    pub const SEND_REPLY_MESSAGE_V2: i32 = 325;
+    pub const PUSH_REPLY_MESSAGE_TO_CLIENT: i32 = 326;
+    pub const QUERY_TOPICS_BY_CONSUMER: i32 = 343;
+    pub const QUERY_SUBSCRIPTION_BY_CONSUMER: i32 = 345;
+    pub const GET_TOPIC_CONFIG: i32 = 351;
+    pub const GET_SUBSCRIPTIONGROUP_CONFIG: i32 = 352;
+    pub const UPDATE_AND_GET_GROUP_FORBIDDEN: i32 = 353;
+    pub const CHECK_ROCKSDB_CQ_WRITE_PROGRESS: i32 = 354;
+    pub const EXPORT_ROCKSDB_CONFIG_TO_JSON: i32 = 355;
+    pub const QUERY_ASSIGNMENT: i32 = 400;
+    pub const UPDATE_AND_CREATE_STATIC_TOPIC: i32 = 513;
+    pub const GET_BROKER_MEMBER_GROUP: i32 = 901;
+    pub const ADD_BROKER: i32 = 902;
+    pub const REMOVE_BROKER: i32 = 903;
+    pub const BROKER_HEARTBEAT: i32 = 904;
+    pub const NOTIFY_MIN_BROKER_ID_CHANGE: i32 = 905;
+    pub const EXCHANGE_BROKER_HA_INFO: i32 = 906;
+    pub const GET_BROKER_HA_STATUS: i32 = 907;
+    pub const RESET_MASTER_FLUSH_OFFSET: i32 = 908;
+    pub const CONTROLLER_ALTER_SYNC_STATE_SET: i32 = 1001;
+    pub const CONTROLLER_ELECT_MASTER: i32 = 1002;
+    pub const CONTROLLER_REGISTER_BROKER: i32 = 1003;
+    pub const CONTROLLER_GET_REPLICA_INFO: i32 = 1004;
+    pub const CONTROLLER_GET_METADATA_INFO: i32 = 1005;
+    pub const CONTROLLER_GET_SYNC_STATE_DATA: i32 = 1006;
+    pub const GET_BROKER_EPOCH_CACHE: i32 = 1007;
+    pub const NOTIFY_BROKER_ROLE_CHANGED: i32 = 1008;
+    pub const UPDATE_CONTROLLER_CONFIG: i32 = 1009;
+    pub const GET_CONTROLLER_CONFIG: i32 = 1010;
+    pub const CLEAN_BROKER_DATA: i32 = 1011;
+    pub const CONTROLLER_GET_NEXT_BROKER_ID: i32 = 1012;
+    pub const CONTROLLER_APPLY_BROKER_ID: i32 = 1013;
+    pub const UPDATE_COLD_DATA_FLOW_CTR_CONFIG: i32 = 2001;
+    pub const REMOVE_COLD_DATA_FLOW_CTR_CONFIG: i32 = 2002;
+    pub const GET_COLD_DATA_FLOW_CTR_INFO: i32 = 2003;
+    pub const SET_COMMITLOG_READ_MODE: i32 = 2004;
+    pub const AUTH_CREATE_USER: i32 = 3001;
+    pub const AUTH_UPDATE_USER: i32 = 3002;
+    pub const AUTH_DELETE_USER: i32 = 3003;
+    pub const AUTH_GET_USER: i32 = 3004;
+    pub const AUTH_LIST_USER: i32 = 3005;
+    pub const AUTH_CREATE_ACL: i32 = 3006;
+    pub const AUTH_UPDATE_ACL: i32 = 3007;
+    pub const AUTH_DELETE_ACL: i32 = 3008;
+    pub const AUTH_GET_ACL: i32 = 3009;
+    pub const AUTH_LIST_ACL: i32 = 3010;
+    pub const DELETE_TOPIC_IN_BROKER_LIST: i32 = 5002;
+    pub const DELETE_SUBSCRIPTION_GROUP_LIST: i32 = 5003;
+    pub const PEEK_MESSAGE: i32 = 200052;
+    pub const CHANGE_MESSAGE_INVISIBLETIME: i32 = 200053;
+    pub const POP_ROLLBACK: i32 = 200056;
+    pub const NOTIFY_UNSUBSCRIBE_LITE: i32 = 200073;
+    pub const GET_PARENT_TOPIC_INFO: i32 = 200075;
+    pub const TRIGGER_LITE_DISPATCH: i32 = 200079;
 }
 
 /// Response codes copied from RocketMQ 4.9.x `ResponseCode`.
@@ -628,5 +697,20 @@ mod tests {
         assert_eq!(response_code::TRANSACTION_SHOULD_COMMIT, 200);
         assert_eq!(response_code::TRANSACTION_SHOULD_ROLLBACK, 201);
         assert_eq!(response_code::TRANSACTION_STATE_UNKNOW, 202);
+    }
+}
+
+#[cfg(test)]
+mod request_code_5x_tests {
+    use super::request_code;
+
+    #[test]
+    fn includes_the_remaining_5_5_1_request_codes() {
+        assert_eq!(request_code::UPDATE_AND_CREATE_TOPIC, 17);
+        assert_eq!(request_code::GET_TOPIC_CONFIG, 351);
+        assert_eq!(request_code::CONTROLLER_REGISTER_BROKER, 1003);
+        assert_eq!(request_code::AUTH_CREATE_USER, 3001);
+        assert_eq!(request_code::POP_ROLLBACK, 200056);
+        assert_eq!(request_code::NOTIFY_UNSUBSCRIBE_LITE, 200073);
     }
 }
