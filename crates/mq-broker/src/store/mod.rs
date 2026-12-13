@@ -844,6 +844,47 @@ impl BrokerStore {
 
     /// Whether this store was opened in lazy startup mode.
     /// The store root directory (used by the admin disk-usage stats).
+    /// Drop dangling CQ tail entries whose commitlog offset is outside the
+    /// current commitlog length. Used by compaction.
+    /// 删除 commitlog 位点越界的 CQ 尾部条目；用于压缩。
+    pub fn compact_cq_tail(&self, topic: &str, queue_id: i32) -> mq_common::Result<(u64, u64)> {
+        let map = self.cq.read().unwrap();
+        let cq = map.get(&(topic.to_string(), queue_id)).ok_or_else(|| {
+            mq_common::MqError::Store(format!("no consume queue for {topic}@{queue_id}"))
+        })?;
+        let mut cq = cq.lock().unwrap();
+        let before = cq.len();
+        let entries = cq.read(0, before.min(1_000_000) as usize)?;
+        let shard = (queue_id.rem_euclid(self.shards as i32)) as usize;
+        let log_len = self
+            .logs
+            .get(shard)
+            .map(|log| log.lock().unwrap().len())
+            .unwrap_or(0);
+        let keep = entries
+            .iter()
+            .position(|entry| {
+                entry.commitlog_offset < 0 || entry.commitlog_offset as u64 >= log_len
+            })
+            .unwrap_or(entries.len()) as u64;
+        if keep < before {
+            cq.truncate_to(keep)?;
+        }
+        Ok((before, cq.len()))
+    }
+
+    /// Compact every known consume queue, returning the total removed entries.
+    /// 压缩全部已知 ConsumeQueue，返回删除条目总数。
+    pub fn compact_all_cqs(&self) -> mq_common::Result<u64> {
+        let keys: Vec<(String, i32)> = self.cq.read().unwrap().keys().cloned().collect();
+        let mut removed = 0u64;
+        for (topic, queue_id) in keys {
+            let (before, after) = self.compact_cq_tail(&topic, queue_id)?;
+            removed += before.saturating_sub(after);
+        }
+        Ok(removed)
+    }
+
     /// Truncate a queue's consume queue to `keep` entries (compaction/recovery).
     /// 把某个队列的 ConsumeQueue 截断到 `keep` 条（压缩/恢复）。
     pub fn truncate_cq(
