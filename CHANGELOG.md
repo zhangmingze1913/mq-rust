@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.0-rc.1 — 2026-12-14
+
+2.0 范围冻结后的 rc：文件 CQ/时间轮、HTTP+Remoting controller、冷数据管理面、
+Proxy Admin 16/16、ACL/Auth、Tiered、POP/Lite 等；435 tests、双矩阵 38/38 与
+7/7、性能门槛达标。RocksDB CQ/timeline、DLedger wire 复制、冷数据执行路径列入
+2.1（见 [docs/69](docs/69-2.0支持边界与2.1计划.md)）。
+
+验证：435 tests、clippy/docs gate、双矩阵 38/38 与 7/7；sync 11,403 TPS 达标，
+async 24,679–24,975 TPS 略低于 25k 门槛，GA 前复测。详见
+[docs/70](docs/70-2.0.0-rc.1-发布说明.md)。
+
+
 ## 2.0.0-beta.1 — 2026-12-13
 
 2.x beta：在 alpha.1 基础上补齐 Tiered 冷读/下沉/淘汰、BATCH_ACK、timer engine 切换、
