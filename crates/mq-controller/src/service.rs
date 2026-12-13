@@ -9,20 +9,46 @@
 //! 协议。broker 管理端点仍使用文件式状态；接入本服务是后续步骤。
 
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::{BrokerIdentity, ControllerState, ReplicaState};
+use crate::{BrokerIdentity, ControllerSnapshot, ControllerState, ReplicaState};
 
 /// Request handler over one ControllerState.
 /// 基于单个 ControllerState 的请求处理器。
 #[derive(Debug, Default)]
 pub struct ControllerService {
     state: ControllerState,
+    path: Option<PathBuf>,
 }
 
 impl ControllerService {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Load the controller state from `path` (if it exists) and persist every
+    /// future mutation there. 从 `path` 载入状态，并在后续变更时持久化。
+    pub fn persistent(path: impl AsRef<Path>) -> Self {
+        let path = path.as_ref().to_path_buf();
+        let state = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<ControllerSnapshot>(&bytes).ok())
+            .map(ControllerState::restore)
+            .unwrap_or_default();
+        Self {
+            state,
+            path: Some(path),
+        }
+    }
+
+    fn persist(&self) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        if let Ok(bytes) = serde_json::to_vec(&self.state.snapshot()) {
+            let _ = std::fs::write(path, bytes);
+        }
     }
 
     pub fn state(&self) -> &ControllerState {
@@ -36,6 +62,7 @@ impl ControllerService {
             ("POST", "/register") => match parse_broker(body) {
                 Some(broker) => {
                     self.state.register(broker.clone());
+                    self.persist();
                     (
                         200,
                         json!({
@@ -50,6 +77,7 @@ impl ControllerService {
             ("POST", "/offline") => match parse_broker(body) {
                 Some(broker) => {
                     let found = self.state.set_state(&broker, ReplicaState::Offline);
+                    self.persist();
                     (
                         if found { 200 } else { 404 },
                         json!({"offline": broker, "found": found}),
@@ -76,6 +104,7 @@ impl ControllerService {
                     .and_then(|value| value.as_u64())
                     .unwrap_or(0);
                 let expired = self.state.expire_stale(Duration::from_millis(timeout_ms));
+                self.persist();
                 (
                     200,
                     json!({
@@ -97,6 +126,7 @@ impl ControllerService {
                     return (400, json!({"error": "epoch is required"}));
                 };
                 if self.state.elect(broker, epoch) {
+                    self.persist();
                     (
                         200,
                         json!({"leader": self.state.leader(), "epoch": self.state.epoch()}),
@@ -163,6 +193,37 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(body["leader"]["broker_name"], json!("b1"));
         assert_eq!(body["online"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn persistent_state_survives_reload() {
+        let path = std::env::temp_dir().join(format!(
+            "mq-controller-state-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        {
+            let mut service = ControllerService::persistent(&path);
+            service.handle(
+                "POST",
+                "/register",
+                &json!({"cluster": "c", "broker": "b1"}).to_string(),
+            );
+            service.handle(
+                "POST",
+                "/elect",
+                &json!({"cluster": "c", "broker": "b1", "epoch": 7}).to_string(),
+            );
+        }
+        let mut reloaded = ControllerService::persistent(&path);
+        let (status, body) = reloaded.handle("GET", "/leader", "");
+        assert_eq!(status, 200);
+        assert_eq!(body["epoch"], json!(7));
+        assert_eq!(body["leader"]["broker_name"], json!("b1"));
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

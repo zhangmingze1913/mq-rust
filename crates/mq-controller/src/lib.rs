@@ -38,7 +38,7 @@ impl BrokerIdentity {
 
 /// Replica liveness as reported to the controller.
 /// controller 视角的副本存活状态。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReplicaState {
     Online,
     Offline,
@@ -52,6 +52,41 @@ pub struct ControllerState {
     last_seen: BTreeMap<BrokerIdentity, Instant>,
     leader: Option<BrokerIdentity>,
     epoch: u64,
+}
+
+/// Serializable projection of the controller state (heartbeat timestamps are
+/// volatile and intentionally not persisted). 可序列化的 controller 状态投影；
+/// 心跳时间戳是易失的，不持久化。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ControllerSnapshot {
+    pub replicas: Vec<(BrokerIdentity, ReplicaState)>,
+    pub leader: Option<BrokerIdentity>,
+    pub epoch: u64,
+}
+
+impl ControllerState {
+    pub fn snapshot(&self) -> ControllerSnapshot {
+        ControllerSnapshot {
+            replicas: self
+                .replicas
+                .iter()
+                .map(|(broker, state)| (broker.clone(), *state))
+                .collect(),
+            leader: self.leader.clone(),
+            epoch: self.epoch,
+        }
+    }
+
+    pub fn restore(snapshot: ControllerSnapshot) -> Self {
+        let mut state = Self::new();
+        for (broker, replica_state) in snapshot.replicas {
+            state.replicas.insert(broker.clone(), replica_state);
+            state.last_seen.insert(broker, Instant::now());
+        }
+        state.leader = snapshot.leader;
+        state.epoch = snapshot.epoch;
+        state
+    }
 }
 
 impl ControllerState {

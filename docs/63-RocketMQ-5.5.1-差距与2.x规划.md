@@ -203,7 +203,7 @@
     `ForwardMessageToDeadLetterQueue`、`GetOffset`、`UpdateOffset`、`QueryOffset`、
     `RecallMessage`、`SyncLiteSubscription` 转发到上游；
   - 流式 `ReceiveMessage`、`PullMessage` 已转发；`Telemetry` 双向流已通过有界 mpsc 中继（客户端帧→上游、上游响应流→客户端）；
-  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **418 passed**。
+  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **419 passed**。
 - POP 基础落地：`mq-protocol` 增加 5.x POP 请求码（POP_MESSAGE 200050、ACK_MESSAGE
   200051、CHANGE_MESSAGE_INVISIBLE_TIME 200053、NOTIFICATION 200054、POLLING_INFO
   200055、BATCH_ACK_MESSAGE 200151）；`mq-broker/src/pop.rs` 统一收据句柄编解码并供
@@ -265,6 +265,8 @@
 - ACL 2.0 组级授权：subject 含 Group/Any 规则时，Subscribe 请求同时校验
   topic 与 `consumerGroup`（`Acl2Policy::has_group_rules`）；e2e 覆盖
   allowed/blocked group；
+- Controller 状态持久化：`ControllerService::persistent` 保存 replicas/leader/epoch，
+  重启可恢复；仍无 Raft 日志复制；
 - Controller 存活：`/heartbeat`、`/expire`（TTL 离线 + 清空失联 leader）、
   broker `MQ_CONTROLLER_HEARTBEAT_MS` 与 admin 转发；仍无 Raft 复制；
 - Controller 接入：设置 `MQ_CONTROLLER_HTTP` 后，broker admin 的
