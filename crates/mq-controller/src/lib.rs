@@ -13,6 +13,7 @@
 pub mod http;
 pub mod peer;
 pub mod raft;
+pub mod remoting;
 pub mod service;
 pub use http::{serve, spawn_tick};
 pub use service::ControllerService;

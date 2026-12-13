@@ -5,5 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+mq-protocol = { path = "../mq-protocol" }
+bytes.workspace = true
 serde.workspace = true
 serde_json.workspace = true

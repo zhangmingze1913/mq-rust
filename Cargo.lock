@@ -971,6 +971,8 @@ dependencies = [
 name = "mq-controller"
 version = "2.0.0-beta.1"
 dependencies = [
+ "bytes",
+ "mq-protocol",
  "serde",
  "serde_json",
 ]

@@ -1,0 +1,195 @@
+//! Minimal Remoting transport for the 5.5.1 controller request codes.
+//! 5.5.1 controller 请求码的最小 Remoting 传输。
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+
+use bytes::BytesMut;
+use mq_protocol::{decode_frame, request_code, response_code, RemotingCommand};
+
+use crate::service::ControllerService;
+
+/// Serve controller Remoting requests forever.
+/// 持续处理 controller Remoting 请求。
+pub fn serve_remoting(
+    listener: TcpListener,
+    service: Arc<Mutex<ControllerService>>,
+) -> std::io::Result<()> {
+    for stream in listener.incoming() {
+        let stream = stream?;
+        let service = Arc::clone(&service);
+        std::thread::spawn(move || {
+            let _ = handle_connection(stream, service);
+        });
+    }
+    Ok(())
+}
+
+fn handle_connection(
+    mut stream: TcpStream,
+    service: Arc<Mutex<ControllerService>>,
+) -> std::io::Result<()> {
+    let mut buffer = BytesMut::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let read = stream.read(&mut chunk)?;
+        if read == 0 {
+            return Ok(());
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        while let Some(frame) = decode_frame(&mut buffer)
+            .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?
+        {
+            let request = RemotingCommand::decode(frame)
+                .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+            let response = dispatch(request, &service);
+            let bytes = response.encode().map_err(|err| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string())
+            })?;
+            stream.write_all(&bytes)?;
+        }
+    }
+}
+
+fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -> RemotingCommand {
+    let opaque = request.opaque;
+    let ext = request.ext_fields.unwrap_or_default();
+    let cluster = ext
+        .get("cluster")
+        .cloned()
+        .unwrap_or_else(|| "default".to_string());
+    let broker = ext
+        .get("brokerName")
+        .or_else(|| ext.get("broker"))
+        .cloned()
+        .unwrap_or_default();
+    let mut service = service.lock().unwrap();
+    let (code, body) = match request.code {
+        request_code::CONTROLLER_REGISTER_BROKER => {
+            let body = serde_json::json!({"cluster": cluster, "broker": broker}).to_string();
+            let (status, value) = service.handle("POST", "/register", &body);
+            (
+                if status == 200 {
+                    response_code::SUCCESS
+                } else {
+                    response_code::SYSTEM_ERROR
+                },
+                value.to_string(),
+            )
+        }
+        request_code::CONTROLLER_ELECT_MASTER => {
+            let epoch = ext
+                .get("epoch")
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(0);
+            let body = serde_json::json!({
+                "cluster": cluster,
+                "broker": broker,
+                "epoch": epoch,
+            })
+            .to_string();
+            let (status, value) = service.handle("POST", "/elect", &body);
+            (
+                if status == 200 {
+                    response_code::SUCCESS
+                } else {
+                    response_code::SYSTEM_ERROR
+                },
+                value.to_string(),
+            )
+        }
+        request_code::CONTROLLER_GET_REPLICA_INFO => {
+            let state = service.state();
+            (
+                response_code::SUCCESS,
+                serde_json::json!({
+                    "leader": state.leader(),
+                    "epoch": state.epoch(),
+                    "online": state.online_replicas(),
+                    "replicas": state.replica_count(),
+                })
+                .to_string(),
+            )
+        }
+        request_code::CONTROLLER_GET_METADATA_INFO => {
+            let state = service.state();
+            (
+                response_code::SUCCESS,
+                serde_json::json!({
+                    "leader": state.leader(),
+                    "epoch": state.epoch(),
+                })
+                .to_string(),
+            )
+        }
+        _ => (
+            response_code::SYSTEM_ERROR,
+            serde_json::json!({"error": "unsupported controller request"}).to_string(),
+        ),
+    };
+    let mut response = RemotingCommand::response(code, opaque);
+    response.body = body.into_bytes().into();
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::serve_remoting;
+    use crate::service::ControllerService;
+    use bytes::BytesMut;
+    use mq_protocol::{decode_frame, request_code, response_code, RemotingCommand};
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    fn call(stream: &mut std::net::TcpStream, cmd: RemotingCommand) -> RemotingCommand {
+        let opaque = cmd.opaque;
+        stream.write_all(&cmd.encode().unwrap()).unwrap();
+        let mut buffer = BytesMut::new();
+        let mut chunk = [0u8; 16 * 1024];
+        loop {
+            let read = stream.read(&mut chunk).unwrap();
+            assert!(read > 0);
+            buffer.extend_from_slice(&chunk[..read]);
+            while let Some(frame) = decode_frame(&mut buffer).unwrap() {
+                let response = RemotingCommand::decode(frame).unwrap();
+                if response.is_response() && response.opaque == opaque {
+                    return response;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn remoting_registers_and_elects() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let service = Arc::new(Mutex::new(ControllerService::new()));
+        std::thread::spawn(move || {
+            let _ = serve_remoting(listener, service);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let mut stream = std::net::TcpStream::connect(addr).unwrap();
+
+        let mut register = RemotingCommand::request(request_code::CONTROLLER_REGISTER_BROKER, 1);
+        register.put_ext("cluster", "c");
+        register.put_ext("brokerName", "b1");
+        let response = call(&mut stream, register);
+        assert_eq!(response.code, response_code::SUCCESS);
+        assert!(String::from_utf8_lossy(&response.body).contains("registered"));
+
+        let mut elect = RemotingCommand::request(request_code::CONTROLLER_ELECT_MASTER, 2);
+        elect.put_ext("cluster", "c");
+        elect.put_ext("brokerName", "b1");
+        elect.put_ext("epoch", "1");
+        let response = call(&mut stream, elect);
+        assert_eq!(response.code, response_code::SUCCESS);
+
+        let info = call(
+            &mut stream,
+            RemotingCommand::request(request_code::CONTROLLER_GET_REPLICA_INFO, 3),
+        );
+        assert_eq!(info.code, response_code::SUCCESS);
+        assert!(String::from_utf8_lossy(&info.body).contains("b1"));
+    }
+}
