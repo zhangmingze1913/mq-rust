@@ -395,19 +395,18 @@ impl BrokerStore {
         let log = self.logs.get(shard)?;
         let mut log = log.lock().unwrap();
         for (i, entry) in entries.into_iter().enumerate() {
-            let payload = match log.read_at(entry.commitlog_offset.max(0) as u64) {
-                Ok(payload) => payload,
-                Err(_) => return None,
+            let physical = entry.commitlog_offset.max(0);
+            // Local commitlog first, then the tiered copy if the segment was
+            // offloaded/evicted. 先读本地 commitlog，段被下沉/淘汰时回退到分层副本。
+            let decoded = match log.read_at(physical as u64) {
+                Ok(payload) => StoredMessage::decode(&payload).ok().map(|(msg, _)| msg),
+                Err(_) => tiered_message(&self.root, shard, physical as u64),
             };
-            match StoredMessage::decode(&payload) {
-                Ok((mut msg, _)) => {
-                    msg.queue_offset = start + i as i64;
-                    msg.queue_id = queue_id;
-                    msg.physical_offset = entry.commitlog_offset;
-                    out.push(msg);
-                }
-                Err(_) => return None,
-            }
+            let mut msg = decoded?;
+            msg.queue_offset = start + i as i64;
+            msg.queue_id = queue_id;
+            msg.physical_offset = entry.commitlog_offset;
+            out.push(msg);
         }
         Some(Ok((out, start, len)))
     }
@@ -585,4 +584,43 @@ impl BrokerStore {
     pub fn find_by_physical(&self, physical_offset: i64) -> Option<StoredMessage> {
         self.message_by_physical(physical_offset)
     }
+}
+
+/// Read one message back from the tiered segment that covers `physical`.
+/// 从覆盖 `physical` 的分层段中读回一条消息。
+fn tiered_message(
+    root: &std::path::Path,
+    shard: usize,
+    physical: u64,
+) -> Option<mq_protocol::message::StoredMessage> {
+    let tier_root = std::env::var("MQ_TIERED_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| root.join("tiered"));
+    if !tier_root.exists() {
+        return None;
+    }
+    let prefix = format!("commitlog-{shard}-");
+    for entry in std::fs::read_dir(tier_root).ok()?.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let Some(base) = name.strip_prefix(&prefix) else {
+            continue;
+        };
+        let Ok(base) = base.parse::<u64>() else {
+            continue;
+        };
+        if base > physical {
+            continue;
+        }
+        let bytes = std::fs::read(entry.path()).ok()?;
+        if let Ok(messages) = mq_store::decode_segment(&bytes) {
+            if let Some(message) = messages
+                .into_iter()
+                .find(|message| message.physical_offset == physical as i64)
+            {
+                return Some(message);
+            }
+        }
+    }
+    None
 }
