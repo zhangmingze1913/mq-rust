@@ -151,6 +151,44 @@ impl Proxy {
         .map_err(|err| Status::internal(err.to_string()))?
     }
 
+    async fn admin_post(&self, path: &str) -> Result<serde_json::Value, Status> {
+        let Some(base) = self.broker_admin.clone() else {
+            return Err(Status::failed_precondition(
+                "proxy started without --broker-admin",
+            ));
+        };
+        let path = path.to_string();
+        tokio::task::spawn_blocking(move || {
+            use std::io::{Read, Write};
+            let host = base.trim_start_matches("http://");
+            let mut stream = std::net::TcpStream::connect(host)
+                .map_err(|err| Status::unavailable(err.to_string()))?;
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+                .ok();
+            write!(
+                stream,
+                "POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .map_err(|err| Status::internal(err.to_string()))?;
+            let mut raw = Vec::new();
+            stream
+                .read_to_end(&mut raw)
+                .map_err(|err| Status::internal(err.to_string()))?;
+            let text = String::from_utf8_lossy(&raw);
+            let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+            if !head.starts_with("HTTP/1.1 200") {
+                return Err(Status::internal(format!(
+                    "broker admin returned {}",
+                    head.lines().next().unwrap_or("")
+                )));
+            }
+            serde_json::from_str(body).map_err(|err| Status::internal(err.to_string()))
+        })
+        .await
+        .map_err(|err| Status::internal(err.to_string()))?
+    }
+
     fn ok() -> RmqStatus {
         RmqStatus {
             code: Code::Ok as i32,
@@ -396,11 +434,31 @@ impl Admin for Proxy {
 
     async fn delete_subscription(
         &self,
-        _request: Request<DeleteSubscriptionRequest>,
+        request: Request<DeleteSubscriptionRequest>,
     ) -> Result<Response<DeleteSubscriptionResponse>, Status> {
-        Err(Status::unimplemented(
-            "DeleteSubscription is not implemented",
-        ))
+        {
+            let request = request.into_inner();
+            let topic = request
+                .topic
+                .as_ref()
+                .map(|resource| resource.name.clone())
+                .unwrap_or_default();
+            let group = request
+                .group
+                .as_ref()
+                .map(|resource| resource.name.clone())
+                .unwrap_or_default();
+            if topic.is_empty() || group.is_empty() {
+                return Err(Status::invalid_argument("group and topic are required"));
+            }
+            self.admin_post(&format!(
+                "/groups/delete-subscription?group={group}&topic={topic}"
+            ))
+            .await?;
+            Ok(Response::new(DeleteSubscriptionResponse {
+                status: Some(Self::ok()),
+            }))
+        }
     }
 
     async fn query_time_span(

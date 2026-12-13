@@ -771,6 +771,31 @@ async fn handle(
             })
             .to_string(),
         )
+    } else if path.starts_with("/groups/delete-subscription") && method == "POST" {
+        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let mut group = String::new();
+        let mut topic = String::new();
+        for pair in query.split('&') {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            match name {
+                "group" => group = value.to_string(),
+                "topic" => topic = value.to_string(),
+                _ => {}
+            }
+        }
+        if group.is_empty() || topic.is_empty() {
+            (
+                "400 Bad Request",
+                serde_json::json!({"error": "group and topic are required"}).to_string(),
+            )
+        } else {
+            let removed = store.remove_subscription(&group, &topic).is_some();
+            (
+                "200 OK",
+                serde_json::json!({"removed": removed, "group": group, "topic": topic})
+                    .to_string(),
+            )
+        }
     } else if path.starts_with("/groups/offset") {
         let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
         let mut group = String::new();

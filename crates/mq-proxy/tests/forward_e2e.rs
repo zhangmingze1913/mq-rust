@@ -25,9 +25,9 @@ use pb::list_message_request::SearchKey;
 use pb::messaging_service_client::MessagingServiceClient;
 use pb::receive_message_response::Content;
 use pb::{
-    AckMessageEntry, AckMessageRequest, AdminSendMessageRequest, FilterExpression, FilterType,
-    ListMessageRequest, Message, QueryRouteRequest, ReceiveMessageRequest, Resource,
-    SendMessageRequest, SystemProperties,
+    AckMessageEntry, AckMessageRequest, AdminSendMessageRequest, DeleteSubscriptionRequest,
+    FilterExpression, FilterType, ListMessageRequest, Message, QueryRouteRequest,
+    ReceiveMessageRequest, Resource, SendMessageRequest, SystemProperties,
 };
 
 fn free_port() -> u16 {
@@ -102,11 +102,21 @@ async fn proxy_forwards_send_receive_ack() {
     let admin_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let admin_port = admin_listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
-        if let Ok((mut stream, _)) = admin_listener.accept() {
-            use std::io::{Read, Write};
+        use std::io::{Read, Write};
+        for _ in 0..2 {
+            let Ok((mut stream, _)) = admin_listener.accept() else {
+                break;
+            };
             let mut buf = [0u8; 4096];
-            let _ = stream.read(&mut buf);
-            let body = r#"{"count":1,"messages":[{"msg_id":"Q1","topic":"ProxyPopTopic","queue_id":0,"queue_offset":1,"body":"admin-body"}]}"#;
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let request = String::from_utf8_lossy(&buf[..n]);
+            let body = if request.starts_with("GET /messages/query") {
+                r#"{"count":1,"messages":[{"msg_id":"Q1","topic":"ProxyPopTopic","queue_id":0,"queue_offset":1,"body":"admin-body"}]}"#.to_string()
+            } else if request.starts_with("POST /groups/delete-subscription") {
+                r#"{"removed":true}"#.to_string()
+            } else {
+                r#"{"error":"not found"}"#.to_string()
+            };
             let _ = write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -275,4 +285,24 @@ async fn proxy_forwards_send_receive_ack() {
     );
     assert_eq!(queried.messages.len(), 1);
     assert_eq!(queried.messages[0].body, b"admin-body");
+
+    let deleted = admin
+        .delete_subscription(DeleteSubscriptionRequest {
+            topic: Some(Resource {
+                resource_namespace: "".into(),
+                name: "ProxyPopTopic".into(),
+            }),
+            group: Some(Resource {
+                resource_namespace: "".into(),
+                name: "proxy-e2e-group".into(),
+            }),
+            ..Default::default()
+        })
+        .await
+        .expect("delete subscription")
+        .into_inner();
+    assert_eq!(
+        deleted.status.as_ref().map(|status| status.code),
+        Some(pb::Code::Ok as i32)
+    );
 }
