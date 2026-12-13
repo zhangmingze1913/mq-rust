@@ -130,6 +130,18 @@ impl Acl2Policy {
             .map_or(Decision::Deny, |policy| evaluate(policy, resource, action))
     }
 
+    /// True when the subject has any Group/Any policy entry, so group-level
+    /// subscribe checks are meaningful for it.
+    /// 该 subject 是否包含 Group/Any 策略（据此启用组级订阅校验）。
+    pub fn has_group_rules(&self, subject: &str) -> bool {
+        self.policies.get(subject).is_some_and(|policy| {
+            policy
+                .entries
+                .iter()
+                .any(|entry| matches!(entry.resource, Resource::Group(_) | Resource::Any))
+        })
+    }
+
     pub fn subjects(&self) -> usize {
         self.policies.len()
     }
@@ -188,6 +200,21 @@ mod tests {
             policy.evaluate("ak", &Resource::Group("g".into()), Action::Subscribe),
             Decision::Deny
         );
+    }
+
+    #[test]
+    fn detects_group_rules() {
+        let policy = parse(
+            r#"{"policies":[{"subject":"ak","entries":[
+                {"resource":{"topic":"orders"},"actions":["Publish"]}]}]}"#,
+        );
+        assert!(!policy.has_group_rules("ak"));
+        let policy = parse(
+            r#"{"policies":[{"subject":"ak","entries":[
+                {"resource":{"group":"g"},"actions":["Subscribe"]}]}]}"#,
+        );
+        assert!(policy.has_group_rules("ak"));
+        assert!(!policy.has_group_rules("other"));
     }
 
     #[test]

@@ -68,7 +68,10 @@ fn start(dir: &std::path::Path, acl: &std::path::Path, acl2: &std::path::Path) -
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    panic!("broker did not start: {:?}", std::fs::read_to_string(dir.join("broker.log")));
+    panic!(
+        "broker did not start: {:?}",
+        std::fs::read_to_string(dir.join("broker.log"))
+    );
 }
 
 fn call(stream: &mut TcpStream, cmd: RemotingCommand) -> RemotingCommand {
@@ -110,6 +113,28 @@ fn signed_send(access_key: &str, secret: &str, topic: &str) -> RemotingCommand {
     cmd
 }
 
+fn signed_pull(access_key: &str, secret: &str, group: &str, topic: &str) -> RemotingCommand {
+    let mut cmd = RemotingCommand::request(request_code::PULL_MESSAGE, 2);
+    cmd.put_ext("AccessKey", access_key);
+    cmd.put_ext("consumerGroup", group);
+    cmd.put_ext("topic", topic);
+    cmd.put_ext("queueId", "0");
+    cmd.put_ext("queueOffset", "0");
+    cmd.put_ext("maxMsgNums", "1");
+    cmd.put_ext("sysFlag", "0");
+    cmd.put_ext("commitOffset", "0");
+    cmd.put_ext("suspendTimeoutMillis", "0");
+    let mut fields: Vec<(&String, &String)> = cmd.ext_fields.as_ref().unwrap().iter().collect();
+    fields.sort_by(|a, b| a.0.cmp(b.0));
+    let values: String = fields
+        .into_iter()
+        .map(|(_, value)| value.as_str())
+        .collect();
+    let signature = mq_broker::hmac::rocketmq_signature(secret, &values, &cmd.body);
+    cmd.put_ext("Signature", &signature);
+    cmd
+}
+
 #[test]
 fn acl2_denies_topic_outside_policy() {
     let dir = std::env::temp_dir().join(format!(
@@ -131,7 +156,9 @@ fn acl2_denies_topic_outside_policy() {
     std::fs::write(
         &acl2,
         r#"{"policies":[{"subject":"user-key","entries":[
-            {"resource":{"topic":"acl2-allowed"},"actions":["Publish"],"effect":"Allow"}]}]}"#,
+            {"resource":{"topic":"acl2-allowed"},"actions":["Publish","Subscribe"],"effect":"Allow"},
+            {"resource":{"group":"allowed-group"},"actions":["Subscribe"],"effect":"Allow"},
+            {"resource":{"group":"blocked-group"},"actions":["Subscribe"],"effect":"Deny"}]}]}"#,
     )
     .unwrap();
     let (_broker, port) = start(&dir, &acl, &acl2);
@@ -140,14 +167,40 @@ fn acl2_denies_topic_outside_policy() {
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
 
-    let allowed = call(&mut stream, signed_send("user-key", "user-secret", "acl2-allowed"));
+    let allowed = call(
+        &mut stream,
+        signed_send("user-key", "user-secret", "acl2-allowed"),
+    );
     assert_eq!(allowed.code, response_code::SUCCESS, "{allowed:?}");
 
-    let denied = call(&mut stream, signed_send("user-key", "user-secret", "acl2-denied"));
+    let denied = call(
+        &mut stream,
+        signed_send("user-key", "user-secret", "acl2-denied"),
+    );
     assert_eq!(denied.code, response_code::NO_PERMISSION, "{denied:?}");
     assert!(denied
         .remark
         .as_deref()
         .unwrap_or_default()
         .contains("ACL 2.0 denied"));
+
+    // Group-level subscribe: allowed-group passes ACL2, blocked-group is denied.
+    let allowed_pull = call(
+        &mut stream,
+        signed_pull("user-key", "user-secret", "allowed-group", "acl2-allowed"),
+    );
+    assert_ne!(
+        allowed_pull.code,
+        response_code::NO_PERMISSION,
+        "{allowed_pull:?}"
+    );
+    let blocked_pull = call(
+        &mut stream,
+        signed_pull("user-key", "user-secret", "blocked-group", "acl2-allowed"),
+    );
+    assert_eq!(
+        blocked_pull.code,
+        response_code::NO_PERMISSION,
+        "{blocked_pull:?}"
+    );
 }

@@ -2477,12 +2477,23 @@ async fn handle_command(
         }
         if let (Some(access_key), Some(policy)) = (access_key, acl2_policy()) {
             if let Some((action, topic)) = acl2_target(cmd.code, ext) {
-                if policy.evaluate(
+                let topic_denied = policy.evaluate(
                     access_key,
                     &mq_auth::Resource::Topic(topic.to_string()),
                     action,
-                ) == mq_auth::Decision::Deny
-                {
+                ) == mq_auth::Decision::Deny;
+                let group_denied = action == mq_auth::Action::Subscribe
+                    && policy.has_group_rules(access_key)
+                    && ext
+                        .and_then(|fields| fields.get("consumerGroup").or_else(|| fields.get("a")))
+                        .is_some_and(|group| {
+                            policy.evaluate(
+                                access_key,
+                                &mq_auth::Resource::Group(group.clone()),
+                                mq_auth::Action::Subscribe,
+                            ) == mq_auth::Decision::Deny
+                        });
+                if topic_denied || group_denied {
                     config
                         .metrics
                         .acl_denied_total

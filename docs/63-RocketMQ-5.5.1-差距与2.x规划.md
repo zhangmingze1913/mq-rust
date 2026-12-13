@@ -200,7 +200,7 @@
     `ForwardMessageToDeadLetterQueue`、`GetOffset`、`UpdateOffset`、`QueryOffset`、
     `RecallMessage`、`SyncLiteSubscription` 转发到上游；
   - 流式 `ReceiveMessage`、`PullMessage` 已转发；`Telemetry` 双向流已通过有界 mpsc 中继（客户端帧→上游、上游响应流→客户端）；
-  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **410 passed**。
+  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **411 passed**。
 - POP 基础落地：`mq-protocol` 增加 5.x POP 请求码（POP_MESSAGE 200050、ACK_MESSAGE
   200051、CHANGE_MESSAGE_INVISIBLE_TIME 200053、NOTIFICATION 200054、POLLING_INFO
   200055、BATCH_ACK_MESSAGE 200151）；`mq-broker/src/pop.rs` 统一收据句柄编解码并供
@@ -243,11 +243,11 @@
   `mq-store::decode_segment` 解码段内消息（冷读校验）；e2e 覆盖
   offload/list/messages/restore；消息级自动回源/本地淘汰仍待实现；
 - Controller 服务门面：`mq-controller::ControllerService` 提供传输无关的
-  register/offline/elect/leader JSON 处理（epoch 冲突 410、离线副本不可当选），
+  register/offline/elect/leader JSON 处理（epoch 冲突 411、离线副本不可当选），
   3 个单测；HTTP/Remoting 传输与 broker 接入待下一步；
 - Controller HTTP 参考传输：`mq_controller::serve` 在 TcpListener 上处理
   线程/连接、Content-Length 与 JSON 响应；e2e 覆盖 register→elect→leader
-  与重复 epoch 的 410；DLedger Raft 协议与 broker 接入仍待实现；
+  与重复 epoch 的 411；DLedger Raft 协议与 broker 接入仍待实现；
 - Tiered 冷读回源：`BrokerStore` 读 CQ 时本地 commitlog 读取失败则按 shard/物理
   位点从 `commitlog-<shard>-<base>` 分层段取回消息（`decode_segment`）；
   集成测试删除本地段并重开 store 后仍能 PULL；本地淘汰策略仍待实现；
@@ -259,6 +259,9 @@
 - `SWITCH_TIMER_ENGINE(5001)`：接受 `E_T=F`（文件时间轮，当前实现），
   `E_T=R`（RocksDB timeline）因无 store 返回失败；`GET_TIMER_METRICS` 暴露 engine；
   e2e 覆盖；
+- ACL 2.0 组级授权：subject 含 Group/Any 规则时，Subscribe 请求同时校验
+  topic 与 `consumerGroup`（`Acl2Policy::has_group_rules`）；e2e 覆盖
+  allowed/blocked group；
 - Timer 管理面：`GET_TIMER_CHECK_POINT(60)` 返回 56 字节 TimerCheckpoint 布局，
   `GET_TIMER_METRICS(61)` 返回 JSON 计数；延迟投递循环每 200ms 更新
   checkpoint/投递总数；e2e 覆盖到期前不可见、到期后投递、metrics 递增；
@@ -294,8 +297,8 @@
   `MQ_POP_MAX_ATTEMPTS`（默认 16）后移入 `%DLQ%<group>` 并推进位点；
   POP e2e 覆盖重试两次后进入 DLQ；后台 reviver 按
   `MQ_POP_REVIVE_INTERVAL_MS`（默认 1000）独立回收，不依赖 POP 请求；
-- `setConsumeMode` 基础：`SET_MESSAGE_REQUEST_MODE(410)` 设置 (topic, group) 的
-  PULL/POP 模式并拒绝 `%RETRY%` topic，`GET_ALL_MESSAGE_REQUEST_MODE(410)` 读回；
+- `setConsumeMode` 基础：`SET_MESSAGE_REQUEST_MODE(411)` 设置 (topic, group) 的
+  PULL/POP 模式并拒绝 `%RETRY%` topic，`GET_ALL_MESSAGE_REQUEST_MODE(411)` 读回；
   模式持久化到 `<store>/broker-kv.json`（namespace `consumeMode`）并在启动时恢复；
   e2e 覆盖设置/读回/重试 topic 拒绝/broker 重启后仍生效；
 - 新增 `PopLeaseManager`（内存租约表）：reserve/is_invisible/change_invisible/ack/
