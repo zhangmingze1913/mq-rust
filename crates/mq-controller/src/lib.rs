@@ -10,7 +10,9 @@
 //! 单调递增的 epoch，并把 leader 角色授予唯一在线副本。本 crate 建模该状态机；
 //! Raft/网络传输与 broker 注册协议在后续步骤完成。
 
+pub mod http;
 pub mod service;
+pub use http::serve;
 pub use service::ControllerService;
 
 use serde::{Deserialize, Serialize};

@@ -200,7 +200,7 @@
     `ForwardMessageToDeadLetterQueue`、`GetOffset`、`UpdateOffset`、`QueryOffset`、
     `RecallMessage`、`SyncLiteSubscription` 转发到上游；
   - 流式 `ReceiveMessage`、`PullMessage` 已转发；`Telemetry` 双向流已通过有界 mpsc 中继（客户端帧→上游、上游响应流→客户端）；
-  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **407 passed**。
+  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **408 passed**。
 - POP 基础落地：`mq-protocol` 增加 5.x POP 请求码（POP_MESSAGE 200050、ACK_MESSAGE
   200051、CHANGE_MESSAGE_INVISIBLE_TIME 200053、NOTIFICATION 200054、POLLING_INFO
   200055、BATCH_ACK_MESSAGE 200151）；`mq-broker/src/pop.rs` 统一收据句柄编解码并供
@@ -244,6 +244,9 @@
 - Controller 服务门面：`mq-controller::ControllerService` 提供传输无关的
   register/offline/elect/leader JSON 处理（epoch 冲突 409、离线副本不可当选），
   3 个单测；HTTP/Remoting 传输与 broker 接入待下一步；
+- Controller HTTP 参考传输：`mq_controller::serve` 在 TcpListener 上处理
+  线程/连接、Content-Length 与 JSON 响应；e2e 覆盖 register→elect→leader
+  与重复 epoch 的 409；DLedger Raft 协议与 broker 接入仍待实现；
 - Timer 管理面：`GET_TIMER_CHECK_POINT(60)` 返回 56 字节 TimerCheckpoint 布局，
   `GET_TIMER_METRICS(61)` 返回 JSON 计数；延迟投递循环每 200ms 更新
   checkpoint/投递总数；e2e 覆盖到期前不可见、到期后投递、metrics 递增；
@@ -277,8 +280,8 @@
   `MQ_POP_MAX_ATTEMPTS`（默认 16）后移入 `%DLQ%<group>` 并推进位点；
   POP e2e 覆盖重试两次后进入 DLQ；后台 reviver 按
   `MQ_POP_REVIVE_INTERVAL_MS`（默认 1000）独立回收，不依赖 POP 请求；
-- `setConsumeMode` 基础：`SET_MESSAGE_REQUEST_MODE(407)` 设置 (topic, group) 的
-  PULL/POP 模式并拒绝 `%RETRY%` topic，`GET_ALL_MESSAGE_REQUEST_MODE(407)` 读回；
+- `setConsumeMode` 基础：`SET_MESSAGE_REQUEST_MODE(408)` 设置 (topic, group) 的
+  PULL/POP 模式并拒绝 `%RETRY%` topic，`GET_ALL_MESSAGE_REQUEST_MODE(408)` 读回；
   模式持久化到 `<store>/broker-kv.json`（namespace `consumeMode`）并在启动时恢复；
   e2e 覆盖设置/读回/重试 topic 拒绝/broker 重启后仍生效；
 - 新增 `PopLeaseManager`（内存租约表）：reserve/is_invisible/change_invisible/ack/
