@@ -18,9 +18,9 @@ mod pb {
 use pb::admin_client::AdminClient;
 use pb::messaging_service_client::MessagingServiceClient;
 use pb::{
-    DescribeSubscriptionRequest, DescribeTopicStatusRequest, GetProxyRuntimeStatsRequest,
-    GetTopicRouteRequest, ListConsumerConnectionRequest, ListSubscriptionRequest,
-    PrintThreadStackTraceRequest, QueryRouteRequest, Resource,
+    ChangeLogLevelRequest, DescribeSubscriptionRequest, DescribeTopicStatusRequest,
+    GetProxyRuntimeStatsRequest, GetTopicRouteRequest, ListConsumerConnectionRequest,
+    ListSubscriptionRequest, PrintThreadStackTraceRequest, QueryRouteRequest, Resource,
 };
 
 fn free_port() -> u16 {
@@ -171,6 +171,12 @@ async fn query_route_through_proxy_binary() {
         .as_deref()
         .unwrap_or_default()
         .contains("mqproxy"));
+    let changed = admin
+        .change_log_level(ChangeLogLevelRequest { level: 2 })
+        .await
+        .expect("change log level")
+        .into_inner();
+    assert!(changed.remark.contains("info"));
     let mut client = MessagingServiceClient::new(channel);
     let response = client
         .query_route(QueryRouteRequest {

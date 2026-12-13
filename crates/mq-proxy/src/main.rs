@@ -14,12 +14,15 @@
 
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use clap::Parser;
 use tonic::codegen::tokio_stream::Stream;
 use tonic::transport::{Channel, Endpoint, Server};
 use tonic::{Request, Response, Status};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::{reload, EnvFilter, Registry};
 
 pub mod pb {
     #![allow(clippy::all)]
@@ -54,6 +57,10 @@ use pb::{
     SyncLiteSubscriptionResponse, TelemetryCommand, UpdateOffsetRequest, UpdateOffsetResponse,
     VerifyMessageRequest, VerifyMessageResponse,
 };
+
+/// Reload handle for ChangeLogLevel; set once in main.
+/// ChangeLogLevel 使用的日志级别热更新句柄；main 中初始化一次。
+static LOG_RELOAD: OnceLock<reload::Handle<EnvFilter, Registry>> = OnceLock::new();
 
 type Client = Arc<MessagingServiceClient<Channel>>;
 type StreamOf<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
@@ -247,9 +254,23 @@ impl Admin for Proxy {
 
     async fn change_log_level(
         &self,
-        _request: Request<ChangeLogLevelRequest>,
+        request: Request<ChangeLogLevelRequest>,
     ) -> Result<Response<ChangeLogLevelResponse>, Status> {
-        Err(Status::unimplemented("ChangeLogLevel is not implemented"))
+        let level = match request.into_inner().level {
+            0 => "trace",
+            1 => "debug",
+            2 => "info",
+            3 => "warn",
+            4 => "error",
+            _ => "info",
+        };
+        let remark = match LOG_RELOAD.get() {
+            Some(handle) if handle.reload(EnvFilter::new(level)).is_ok() => {
+                format!("log level changed to {level}")
+            }
+            _ => "log level unchanged".to_string(),
+        };
+        Ok(Response::new(ChangeLogLevelResponse { remark }))
     }
 
     async fn list_consumer_connection(
@@ -507,11 +528,12 @@ fn split_endpoint(raw: &str) -> anyhow::Result<(String, i32)> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let (filter_layer, reload_handle) = reload::Layer::new(filter);
+    let _ = LOG_RELOAD.set(reload_handle);
+    Registry::default()
+        .with(filter_layer)
+        .with(tracing_subscriber::fmt::layer())
         .init();
     let args = Args::parse();
     let (broker_host, broker_port) = split_endpoint(&args.broker_grpc)?;
