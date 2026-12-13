@@ -104,6 +104,7 @@ ACL 2.0 策略模型与 broker 强制。当前 416 个测试通过，clippy 与 
 - Auth ACL 只读：3009/3010 返回 ACL JSON，e2e 覆盖；
 - 支持边界：文件 CQ/时间轮/HTTP+Remoting controller 为 2.0 后端；RocksDB/DLedger
   wire 列入 2.1（docs/69），354/355 返回 rocksdbCQEnable=false；
+- POP rollback：200056 返回 FS 后端 no-op 结果，e2e 覆盖；
 - 消息窥视/父主题：200052 peek、200075 parent topic，e2e 覆盖；
 - Lite 管理：200073 退订、200079 触发事件，e2e 覆盖；
 - 冷数据管理面：2001–2004 set/get/remove + read mode，e2e 覆盖（未强制流控）；

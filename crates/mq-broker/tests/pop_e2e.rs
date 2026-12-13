@@ -744,6 +744,16 @@ fn remoting_pop_ack_and_change_invisible() {
     let sub = runtime.block_on(invoke(&addr, sub)).expect("query subscription");
     assert_eq!(sub.code, response_code::SUBSCRIPTION_GROUP_NOT_EXIST);
 
+    // 200056: POP rollback is a no-op FS transfer in this broker.
+    let rollback = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::POP_ROLLBACK, 91),
+        ))
+        .expect("pop rollback");
+    assert_eq!(rollback.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&rollback.body).contains("backend"));
+
     // 200052/200075: peek a stored message and lite parent topic info.
     let mut peek = RemotingCommand::request(request_code::PEEK_MESSAGE, 89);
     peek.put_ext("topic", "pop-e2e-topic");

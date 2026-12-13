@@ -4020,6 +4020,18 @@ async fn handle_command(
             *config.cold_data_flow_ctr.write().unwrap() = serde_json::json!({});
             Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
         }
+        request_code::POP_ROLLBACK => {
+            // 5.5.1 transfers POP state from the KV store to the FS store; this
+            // broker only has in-memory/FS leases, so the transfer is a no-op.
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.body = serde_json::to_vec(&serde_json::json!({
+                "transferred": 0,
+                "backend": "fs",
+            }))
+            .unwrap_or_default()
+            .into();
+            Ok(Some(resp))
+        }
         request_code::PEEK_MESSAGE => {
             let topic = ext
                 .and_then(|fields| fields.get("topic"))
