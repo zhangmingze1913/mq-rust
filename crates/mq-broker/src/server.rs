@@ -687,6 +687,13 @@ fn acl2_target(
 }
 
 pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
+    if mtls_auth_enabled() && config.acl_policy.is_none() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "MQ_ACL2_MTLS requires an ACL 1.x account file for admin gating",
+        ));
+    }
+
     let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
     // Build the listener through TcpSocket so the accept backlog and address
     // reuse can be tuned: the default backlog (1024) is easy to overflow during
@@ -848,14 +855,26 @@ pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
         tokio::spawn(async move {
             let result = if let Some(acceptor) = tls {
                 match acceptor.accept(stream).await {
-                    Ok(stream) => handle_connection(stream, config, peer).await,
+                    Ok(stream) => {
+                        let principal = if mtls_auth_enabled() {
+                            stream
+                                .get_ref()
+                                .1
+                                .peer_certificates()
+                                .and_then(|certs| certs.first())
+                                .map(|cert| format!("mtls:{}", cert_fingerprint(cert.as_ref())))
+                        } else {
+                            None
+                        };
+                        handle_connection(stream, config, peer, principal).await
+                    }
                     Err(err) => {
                         tracing::warn!(%peer, error = %err, "tls handshake failed");
                         return;
                     }
                 }
             } else {
-                handle_connection(stream, config, peer).await
+                handle_connection(stream, config, peer, None).await
             };
             if let Err(err) = result {
                 tracing::warn!(%peer, error = %err, "broker connection closed");
@@ -966,6 +985,27 @@ pub fn spawn_raft_route(raft: Arc<mq_raft::MessageRaft>, admin: String, advertis
     });
 }
 
+/// mTLS authentication is opt-in: MQ_ACL2_MTLS=1 makes a verified client
+/// certificate the ACL2 subject ("mtls:<sha256 DER>") instead of AccessKey/HMAC.
+/// mTLS 认证需显式开启：MQ_ACL2_MTLS=1 时以客户端证书指纹作为 ACL2 主体。
+fn mtls_auth_enabled() -> bool {
+    matches!(
+        std::env::var("MQ_ACL2_MTLS").as_deref(),
+        Ok("1") | Ok("true")
+    )
+}
+
+fn cert_fingerprint(cert: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(cert);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write;
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
 fn build_tls_acceptor(config: &BrokerConfig) -> std::io::Result<Option<tokio_rustls::TlsAcceptor>> {
     let (Some(cert), Some(key)) = (&config.tls_cert, &config.tls_key) else {
         return Ok(None);
@@ -1057,6 +1097,7 @@ async fn handle_connection<S>(
     stream: S,
     config: Arc<BrokerConfig>,
     peer: SocketAddr,
+    principal: Option<String>,
 ) -> std::io::Result<()>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -1118,8 +1159,9 @@ where
                 // connection are not blocked behind a parked pull.
                 let config = Arc::clone(&config);
                 let tx = tx.clone();
+                let principal = principal.clone();
                 tokio::spawn(async move {
-                    match handle_command(cmd, &config, &tx, peer).await {
+                    match handle_command(cmd, &config, &tx, peer, principal.as_deref()).await {
                         Ok(Some(mut resp)) => {
                             resp.serialize_type = serialize_type;
                             let _ = tx.send(resp);
@@ -1132,7 +1174,7 @@ where
                 });
                 continue;
             }
-            let resp = match handle_command(cmd, &config, &tx, peer).await {
+            let resp = match handle_command(cmd, &config, &tx, peer, principal.as_deref()).await {
                 Ok(resp) => resp,
                 Err(err) => Some(command_error_response(err, opaque)),
             };
@@ -2448,6 +2490,7 @@ async fn handle_command(
     config: &BrokerConfig,
     sender: &UnboundedSender<RemotingCommand>,
     peer: SocketAddr,
+    principal: Option<&str>,
 ) -> MqResult<Option<RemotingCommand>> {
     let opaque = cmd.opaque;
     if config.read_only.load(std::sync::atomic::Ordering::Relaxed)
@@ -2483,11 +2526,20 @@ async fn handle_command(
         let policy = policy.read().unwrap();
         let access_key = ext.and_then(|fields| fields.get("AccessKey"));
         let signature = ext.and_then(|fields| fields.get("Signature"));
-        let valid = match (access_key, signature) {
-            (Some(key), Some(signature)) => policy
-                .secret(key)
-                .is_some_and(|secret| acl_signature_valid(secret, ext, &cmd.body, signature)),
-            _ => false,
+        let mtls_subject = if mtls_auth_enabled() && acl2_policy().is_some() {
+            principal
+        } else {
+            None
+        };
+        let valid = if mtls_subject.is_some() {
+            true
+        } else {
+            match (access_key, signature) {
+                (Some(key), Some(signature)) => policy
+                    .secret(key)
+                    .is_some_and(|secret| acl_signature_valid(secret, ext, &cmd.body, signature)),
+                _ => false,
+            }
         };
         if !valid {
             config
@@ -2499,35 +2551,41 @@ async fn handle_command(
                     .with_remark("invalid AccessKey/Signature"),
             ));
         }
-        if let (Some(access_key), Some(policy)) = (access_key, acl2_policy()) {
+        let subject = mtls_subject.or(access_key.map(|key| key.as_str()));
+        if let (Some(subject), Some(policy)) = (subject, acl2_policy()) {
             let target = acl2_target(cmd.code, ext);
             let topic_denied = target.is_some_and(|(action, topic)| {
                 policy.evaluate(
-                    access_key,
+                    subject,
                     &mq_auth::Resource::Topic(topic.to_string()),
                     action,
                 ) == mq_auth::Decision::Deny
             });
             let group_denied = target.is_some_and(|(action, _)| {
                 action == mq_auth::Action::Subscribe
-                    && policy.has_group_rules(access_key)
+                    && policy.has_group_rules(subject)
                     && ext
                         .and_then(|fields| fields.get("consumerGroup").or_else(|| fields.get("a")))
                         .is_some_and(|group| {
                             policy.evaluate(
-                                access_key,
+                                subject,
                                 &mq_auth::Resource::Group(group.clone()),
                                 mq_auth::Action::Subscribe,
                             ) == mq_auth::Decision::Deny
                         })
             });
             let admin_denied = target.is_none()
-                && policy.has_admin_rules(access_key)
-                && policy.evaluate(
-                    access_key,
-                    &mq_auth::Resource::Cluster,
-                    mq_auth::Action::Admin,
-                ) == mq_auth::Decision::Deny;
+                && if mtls_subject.is_some() {
+                    policy.evaluate(subject, &mq_auth::Resource::Cluster, mq_auth::Action::Admin)
+                        != mq_auth::Decision::Allow
+                } else {
+                    policy.has_admin_rules(subject)
+                        && policy.evaluate(
+                            subject,
+                            &mq_auth::Resource::Cluster,
+                            mq_auth::Action::Admin,
+                        ) == mq_auth::Decision::Deny
+                };
             if topic_denied || group_denied || admin_denied {
                 config
                     .metrics
@@ -2560,60 +2618,38 @@ async fn handle_command(
             328, // GET_ALL_PRODUCER_INFO
             27,  // TRIGGER_DELETE_FILES
         ];
-        if ADMIN_COMMANDS.contains(&cmd.code)
-            && !policy.is_admin(access_key.map(String::as_str).unwrap_or_default())
-        {
+        if ADMIN_COMMANDS.contains(&cmd.code) && !policy.is_admin(subject.unwrap_or_default()) {
             return Ok(Some(
                 RemotingCommand::response(response_code::NO_PERMISSION, opaque)
                     .with_remark("admin permission required"),
             ));
         }
-        let topic = ext
-            .and_then(|fields| match cmd.code {
-                request_code::SEND_MESSAGE_V2 | request_code::SEND_BATCH_MESSAGE => {
-                    fields.get("b").or_else(|| fields.get("topic"))
-                }
-                _ => fields.get("topic"),
-            })
-            .map(String::as_str)
-            .unwrap_or("");
-        let action = match cmd.code {
-            request_code::SEND_MESSAGE
-            | request_code::SEND_MESSAGE_V2
-            | request_code::SEND_BATCH_MESSAGE => Some("WRITE"),
-            request_code::PULL_MESSAGE => Some("READ"),
-            request_code::QUERY_MESSAGE => Some("READ"),
-            request_code::SEARCH_OFFSET_BY_TIMESTAMP => Some("READ"),
-            request_code::GET_EARLIEST_MSG_STORETIME => Some("READ"),
-            request_code::VIEW_MESSAGE_BY_ID => Some("READ"),
-            _ => None,
-        };
-        if let Some(action) = action {
-            let peer_ip = peer.ip().to_string();
-            if !policy.allows(
-                access_key.map(String::as_str).unwrap_or_default(),
-                topic,
-                action,
-                &peer_ip,
-            ) {
-                config
-                    .metrics
-                    .acl_denied_total
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                return Ok(Some(
-                    RemotingCommand::response(response_code::NO_PERMISSION, opaque)
-                        .with_remark(format!("ACL permission denied for topic {topic}")),
-                ));
-            }
-            if action == "READ" {
-                let group = ext
-                    .and_then(|fields| fields.get("consumerGroup").or_else(|| fields.get("group")))
-                    .map(String::as_str)
-                    .unwrap_or("");
-                if !policy.allows_group(
+        if mtls_subject.is_none() {
+            let topic = ext
+                .and_then(|fields| match cmd.code {
+                    request_code::SEND_MESSAGE_V2 | request_code::SEND_BATCH_MESSAGE => {
+                        fields.get("b").or_else(|| fields.get("topic"))
+                    }
+                    _ => fields.get("topic"),
+                })
+                .map(String::as_str)
+                .unwrap_or("");
+            let action = match cmd.code {
+                request_code::SEND_MESSAGE
+                | request_code::SEND_MESSAGE_V2
+                | request_code::SEND_BATCH_MESSAGE => Some("WRITE"),
+                request_code::PULL_MESSAGE => Some("READ"),
+                request_code::QUERY_MESSAGE => Some("READ"),
+                request_code::SEARCH_OFFSET_BY_TIMESTAMP => Some("READ"),
+                request_code::GET_EARLIEST_MSG_STORETIME => Some("READ"),
+                request_code::VIEW_MESSAGE_BY_ID => Some("READ"),
+                _ => None,
+            };
+            if let Some(action) = action {
+                let peer_ip = peer.ip().to_string();
+                if !policy.allows(
                     access_key.map(String::as_str).unwrap_or_default(),
                     topic,
-                    group,
                     action,
                     &peer_ip,
                 ) {
@@ -2623,8 +2659,32 @@ async fn handle_command(
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     return Ok(Some(
                         RemotingCommand::response(response_code::NO_PERMISSION, opaque)
-                            .with_remark(format!("ACL permission denied for group {group}")),
+                            .with_remark(format!("ACL permission denied for topic {topic}")),
                     ));
+                }
+                if action == "READ" {
+                    let group = ext
+                        .and_then(|fields| {
+                            fields.get("consumerGroup").or_else(|| fields.get("group"))
+                        })
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    if !policy.allows_group(
+                        access_key.map(String::as_str).unwrap_or_default(),
+                        topic,
+                        group,
+                        action,
+                        &peer_ip,
+                    ) {
+                        config
+                            .metrics
+                            .acl_denied_total
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        return Ok(Some(
+                            RemotingCommand::response(response_code::NO_PERMISSION, opaque)
+                                .with_remark(format!("ACL permission denied for group {group}")),
+                        ));
+                    }
                 }
             }
         }

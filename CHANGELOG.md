@@ -3,7 +3,7 @@
 ## 2.0.0-beta.1 — 2026-12-13
 
 2.x beta：在 alpha.1 基础上补齐 Tiered 冷读/下沉/淘汰、BATCH_ACK、timer engine 切换、
-ACL 2.0 group/Admin、controller 转发、CQ 截断/悬空尾压缩。当前 416 个测试通过，
+ACL 2.0 group/Admin、controller 转发、CQ 截断/悬空尾压缩。当前 417 个测试通过，
 clippy/docs 门禁通过；2.0.0-beta.1 复测官方 4.9.8 客户端矩阵 38/38、5.2.2 矩阵 7/7。
 
 仍未完成（GA 阻塞）：RocksDB CQ/CqCompactionFilter、RocksDB timer timeline、
@@ -60,6 +60,8 @@ ACL 2.0 策略模型与 broker 强制。当前 416 个测试通过，clippy 与 
 - 新增 `mq-auth`：ACL 2.0 授权模型（Resource/Action/Policy/evaluate，3 个单测）；
 - CQ 自动压缩：compact_cq_tail/compact_all_cqs + /cq/compact，MQ_CQ_COMPACT_MS 周期执行；
 - CQ 压缩基础：ConsumeQueue::truncate_to + BrokerStore::truncate_cq + /cq/truncate，2 个测试；
+- mTLS 认证：MQ_ACL2_MTLS=1 以客户端证书 SHA-256 指纹作为 ACL2 主体（需 ACL 1.x 账户文件），
+  e2e 覆盖 Publish 允许与 Admin 拒绝；
 - ACL 2.0 Admin 动作：Cluster/Any Admin 规则对非发布/订阅请求生效，e2e 覆盖；
 - ACL 2.0 组级 Subscribe 校验（topic+consumerGroup），e2e 覆盖 allowed/blocked；
 - ACL 2.0 接入：MQ_ACL2_FILE 策略在签名后生效（Publish/Subscribe），e2e 覆盖；

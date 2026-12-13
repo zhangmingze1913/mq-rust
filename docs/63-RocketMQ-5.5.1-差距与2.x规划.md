@@ -51,7 +51,7 @@
 | Controller/HA | 自研 Raft（3 副本、快照、选主） | DLedger Controller 语义、Broker epoch、副本状态机 | **P1** |
 | Tiered Storage | 无 | Provider（POSIX/S3）、tiered CQ/index、读缓存、内存背压 | **P1** |
 | RocksDB CQ / compaction | 自研 CQ | RocksDB CQ、原生 CqCompactionFilter | **P1** |
-| ACL 2.0 / mTLS | ACL 1.x、Remoting/gRPC TLS | ACL 2.0、认证上下文、mTLS、证书热轮换 | **P1** |
+| ACL 2.0 / mTLS | ACL 1.x、Remoting/gRPC TLS | ACL 2.0 topic/group/Admin；`MQ_ACL2_MTLS=1` 证书主体 | **P1** |
 | 可观测性 | metrics/raft/admin/trace | 5.x metrics、OTel、Proxy 指标、LMQ 指标 | **P2** |
 | 部署/运维 | Docker/kind/PVC | Proxy 独立部署、controller 部署、tiered provider 配置 | **P1** |
 | 客户端兼容 | 4.9.8 Java 38 场景、5.2.2 7 场景 | 5.5.x 官方 gRPC 客户端、Proxy 协议 | **P0/P1** |
@@ -203,7 +203,7 @@
     `ForwardMessageToDeadLetterQueue`、`GetOffset`、`UpdateOffset`、`QueryOffset`、
     `RecallMessage`、`SyncLiteSubscription` 转发到上游；
   - 流式 `ReceiveMessage`、`PullMessage` 已转发；`Telemetry` 双向流已通过有界 mpsc 中继（客户端帧→上游、上游响应流→客户端）；
-  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **416 passed**。
+  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **417 passed**。
 - POP 基础落地：`mq-protocol` 增加 5.x POP 请求码（POP_MESSAGE 200050、ACK_MESSAGE
   200051、CHANGE_MESSAGE_INVISIBLE_TIME 200053、NOTIFICATION 200054、POLLING_INFO
   200055、BATCH_ACK_MESSAGE 200151）；`mq-broker/src/pop.rs` 统一收据句柄编解码并供
@@ -268,6 +268,8 @@
 - Controller 接入：设置 `MQ_CONTROLLER_HTTP` 后，broker admin 的
   `/controller/register|elect|status|view` 转发到外部 `mq-controller` HTTP
   服务（cluster 由 `MQ_CONTROLLER_CLUSTER` 指定）；e2e 覆盖；
+- mTLS 认证：`MQ_ACL2_MTLS=1` 以客户端证书 SHA-256 指纹作为 ACL2 主体，需 ACL 1.x 账户文件；
+  e2e 覆盖 Publish 允许、Admin 默认拒绝；
 - ACL 2.0 Admin 动作：subject 含 Cluster/Any 的 Admin 规则时，非发布/订阅请求
   按 Admin 评估并拒绝（`has_admin_rules`）；e2e 覆盖签名管理请求被拒；
 - CQ 压缩基础：`ConsumeQueue::truncate_to` 删除后续段并缩短末段，

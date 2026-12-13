@@ -7,7 +7,7 @@
 > **Broker Raft 三副本复制**、TC（事务协调）三副本、Kubernetes 部署资产与可观测性。
 
 - **版本**：`2.0.0-beta.1`（2.x 预发布，5.5.1 功能面见 [docs/65](docs/65-2.0.0-beta.1-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
-- **测试**：`cargo test --workspace` → **416 passed / 0 failed**；fmt/clippy 干净
+- **测试**：`cargo test --workspace` → **417 passed / 0 failed**；fmt/clippy 干净
 - **功能矩阵**：官方 4.9.8 Java 客户端 **38/38 场景**、官方 5.2.2 客户端 **7/7 场景** 稳定通过
 - **集群**：Broker Raft 三副本（日志/快照/组提交/连接复用）、仅 leader 注册 namesrv、
   故障切换无已确认消息丢失；kind 三节点 + required anti-affinity + PVC 追平已验证
@@ -70,7 +70,7 @@ Producer / Consumer（RocketMQ Java SDK 4.9.8 / 5.x gRPC）
 | 307 请求代理（clientId 定向） | ✅ |
 | 5.x Proxy（`mqproxy`，`crates/mq-proxy`） | ⏳ QueryRoute + 一元/Receive/Pull/Telemetry 转发；POP 待实现 |
 | LiteTopic/LMQ | ⏳ `%LMQ%` 命名、订阅注册表、`LITE_SUBSCRIPTION_CTL`/`GET_LITE_GROUP_INFO`、LMQ 写入/读取（`LITE_PULL_MESSAGE`）、`POP_LITE_MESSAGE`/`ACK_LITE_MESSAGE`；事件分发待实现 |
-| ACL 2.0 | ⏳ `mq-auth` 策略模型 + `MQ_ACL2_FILE` 接入（签名后按 Publish/Subscribe 评估）；认证 provider/mTLS 上下文待实现 |
+| ACL 2.0 | ✅ `mq-auth` 策略模型 + `MQ_ACL2_FILE`（topic/group/Admin）；`MQ_ACL2_MTLS=1`（需 ACL 1.x 账户文件）时证书指纹作为 ACL2 主体 |
 | POP 消费（Remoting 基础） | ⏳ `POP_MESSAGE`/`ACK_MESSAGE`/`CHANGE_MESSAGE_INVISIBLE_TIME` 已接入租约、`POP_CK`、顺序 POP、attempt 校验、批量确认（200151）、重投与 DLQ、后台 revive 调度（`MQ_POP_REVIVE_INTERVAL_MS`）、`setConsumeMode`（持久化到 broker-kv） |
 | Rust 客户端 `mq-client` | ✅ 发送/拉取/路由缓存 |
 
@@ -276,7 +276,7 @@ Broker 支持 `--config-file broker.properties` 或命令行参数（完整列�
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # 416 passed
+cargo test --workspace                 # 417 passed
 
 scripts/acceptance.sh                  # quick：gate + sdk4 + sdk5 + sdk_lazy + admin_smoke
 scripts/acceptance.sh full             # + migrate_100k

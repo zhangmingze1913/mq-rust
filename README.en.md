@@ -9,7 +9,7 @@
 > (transaction coordinator), Kubernetes assets and observability.
 
 - **Version**: `2.0.0-beta.1` (2.x pre-release; 5.5.1 surface in [docs/65](docs/65-2.0.0-beta.1-发布说明.md); 1.0.0 history in [docs/32](docs/32-1.0-checklist.md))
-- **Tests**: `cargo test --workspace` → **416 passed / 0 failed**; fmt/clippy clean
+- **Tests**: `cargo test --workspace` → **417 passed / 0 failed**; fmt/clippy clean
 - **Client matrices**: official 4.9.8 Java client **38/38 scenarios**, official 5.2.2
   client **7/7 scenarios**, stable
 - **Cluster**: three-replica Broker Raft (log/snapshot/group commit/connection pool),
@@ -78,7 +78,7 @@ Design docs: [00-project overview](docs/00-项目总览.md), [06-technical archi
 | 307 request proxy (clientId targeted) | ✅ |
 | 5.x proxy (`mqproxy`, `crates/mq-proxy`) | ⏳ QueryRoute + unary/Receive/Pull/Telemetry forwarding; POP pending |
 | LiteTopic/LMQ | ⏳ `%LMQ%` naming, subscription registry, LITE_SUBSCRIPTION_CTL/GET_LITE_GROUP_INFO, LMQ write/LITE_PULL read, POP_LITE/ACK_LITE; event dispatch pending |
-| ACL 2.0 | ⏳ `mq-auth` policies + MQ_ACL2_FILE enforcement after signature (Publish/Subscribe); auth providers/mTLS context pending |
+| ACL 2.0 | ✅ `mq-auth` policies + MQ_ACL2_FILE (topic/group/Admin); with MQ_ACL2_MTLS=1 (needs an ACL 1.x account file) the certificate fingerprint is the ACL2 subject |
 | POP consumption (Remoting baseline) | ⏳ POP_MESSAGE/ACK/ChangeInvisible wired to leases, POP_CK, ordered pop, attempt checks, batch ack (200151), retry/DLQ, a background reviver (`MQ_POP_REVIVE_INTERVAL_MS`) and setConsumeMode (persisted in broker-kv) |
 | Rust client `mq-client` | ✅ send/pull/route cache |
 
@@ -288,7 +288,7 @@ Admin port (`--admin-listen`) and metrics port (`--metrics-listen`):
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # 416 passed
+cargo test --workspace                 # 417 passed
 
 scripts/acceptance.sh                  # quick: gate + sdk4 + sdk5 + sdk_lazy + admin_smoke
 scripts/acceptance.sh full             # + migrate_100k

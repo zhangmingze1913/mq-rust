@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+sha2 = "0.10"
 base64 = "0.22"
 mq-common = { path = "../mq-common" }
 mq-protocol = { path = "../mq-protocol" }
