@@ -8,7 +8,7 @@
 > messages, **three-replica Broker Raft replication**, a three-replica TC
 > (transaction coordinator), Kubernetes assets and observability.
 
-- **Version**: `1.0.0` (release criteria, evidence and operational notes in [docs/32](docs/32-1.0-checklist.md))
+- **Version**: `2.0.0-alpha.1` (2.x pre-release; 5.5.1 surface in [docs/64](docs/64-2.0.0-alpha.1-发布说明.md); 1.0.0 history in [docs/32](docs/32-1.0-checklist.md))
 - **Tests**: `cargo test --workspace` → **403 passed / 0 failed**; fmt/clippy clean
 - **Client matrices**: official 4.9.8 Java client **38/38 scenarios**, official 5.2.2
   client **7/7 scenarios**, stable
@@ -20,8 +20,8 @@
 - **Performance (single node, release, same-batch median)**: async 17,123 vs
   RocketMQ 15,049 TPS (R929); sync 8,065 vs 5,056, p99 about 1/3 (R907); cluster
   numbers in §8
-- **Repository**: `zhangmingze1913/mq-rust` (`main`), version `1.0.0` (the tag is
-  created by the release process)
+- **Repository**: `zhangmingze1913/mq-rust` (`main`), version `2.0.0-alpha.1` (the tag
+  is created by the release process)
 
 ---
 
@@ -140,7 +140,7 @@ Design docs: [00-project overview](docs/00-项目总览.md), [06-technical archi
 ### 4.1 Docker Compose
 
 ```bash
-docker build -f deploy/Dockerfile -t mq-rust:1.0.0 .
+docker build -f deploy/Dockerfile -t mq-rust:2.0.0-alpha.1 .
 docker compose -f deploy/docker-compose.lite.yml up -d   # namesrv + broker + 3×TC
 ```
 
@@ -271,7 +271,7 @@ Admin port (`--admin-listen`) and metrics port (`--metrics-listen`):
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /version` | `{"service":"mq-broker","version":"1.0.0"}` |
+| `GET /version` | `{"service":"mq-broker","version":"2.0.0-alpha.1"}` |
 | `GET /health` / `GET /ready` | liveness / readiness (`/ready` returns 200 only on the leader) |
 | `GET /stats` | broker statistics, topic detail, consumer statistics |
 | `GET /replica` | replication/ACK state |
@@ -363,7 +363,7 @@ Cluster (3 brokers + namesrv, fixed CPUs, performance mode
 | Cluster default durability/throughput | default interval=0 durable mode about 70 sync TPS; high performance needs an explicit 10 ms flush window (host power loss can lose that window) |
 | p999 | occasional cluster spikes ≤1.4 s (writeback jitter), no failures observed; long-run p99 meets the gate |
 | Kubernetes | three-node kind + required anti-affinity + local-path PVC validated; adjust StorageClass and anti-affinity for production |
-| Version | `1.0.0` (decision and operational notes in [docs/32](docs/32-1.0-checklist.md)) |
+| Version | `2.0.0-alpha.1` (see [docs/64](docs/64-2.0.0-alpha.1-发布说明.md)) |
 
 ## 10. Repository layout
 
@@ -419,7 +419,7 @@ optimization, cluster replication/connection pooling, p999 tuning, business-accu
 drills, kind/PVC validation and the 1.0 release. Round evidence: `docs/rounds/` and
 [docs/49-history index](docs/49-历史轮次索引.md).
 
-The project released **1.0.0** against the four gates in docs/32. Two operational
+The project released 1.0.0 against the four gates in docs/32; the current version is **2.0.0-alpha.1** (5.5.1 surface in [docs/64](docs/64-2.0.0-alpha.1-发布说明.md)). Two operational
 notes belong in the release notes: broker readiness uses TCP 10921 (`/ready` is a
 leader-only probe), and the cluster performance mode requires
 `MQ_RAFT_FSYNC_INTERVAL_MS=10` (the default durable mode is about 70 sync TPS).

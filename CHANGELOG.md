@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.0-alpha.1 — 2026-12-13
+
+首个 2.x 预发布，面向 RocketMQ 5.5.1：Proxy（17/17 RPC + 全链路 e2e）、POP 全套
+（租约/收据/长轮询/顺序/attempt/重投/DLQ/reviver）、setConsumeMode、LiteTopic/LMQ
+（订阅/控制面/LMQ 读写/POP_LITE/LiteEventBus/信息查询）、Timer（TimerWheel/TimerLog/
+60/61/撤回/延迟 e2e）、Tiered provider/索引/TieredManager、Controller 状态机、
+ACL 2.0 策略模型与 broker 强制。当前 403 个测试通过，clippy 与 docs 门禁通过；
+未完成项与 beta/GA 计划见 [docs/64](docs/64-2.0.0-alpha.1-发布说明.md)。
+
 ## Unreleased — 2026-12-12（清理与重构）
 
 - 移除仓库根目录的临时输出文件（recon-msgid.txt、sql92-stack.txt、tc-cluster.pids.json、
