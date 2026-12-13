@@ -732,6 +732,18 @@ fn remoting_pop_ack_and_change_invisible() {
         "recalled delayed message must not be delivered"
     );
 
+    // 351/352: topic and subscription-group config are queryable.
+    let mut topic_cfg = RemotingCommand::request(request_code::GET_TOPIC_CONFIG, 72);
+    topic_cfg.put_ext("topic", "pop-topic");
+    let topic_cfg = runtime.block_on(invoke(&addr, topic_cfg)).expect("topic config");
+    assert_eq!(topic_cfg.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&topic_cfg.body).contains("topicName"));
+    let mut group_cfg = RemotingCommand::request(request_code::GET_SUBSCRIPTIONGROUP_CONFIG, 73);
+    group_cfg.put_ext("consumerGroup", "pop-group");
+    let group_cfg = runtime.block_on(invoke(&addr, group_cfg)).expect("group config");
+    assert_eq!(group_cfg.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&group_cfg.body).contains("groupName"));
+
     // BATCH_ACK_MESSAGE: ack three POP offsets with one word (bits 0..2).
     // BATCH_ACK_MESSAGE：用一个 word 的 bit0..2 批量确认 3 个 POP 位点。
     let batch_topic = "batch-ack-topic";

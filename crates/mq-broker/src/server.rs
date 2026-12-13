@@ -3939,6 +3939,56 @@ async fn handle_command(
                     .with_body(bytes::Bytes::from(body)),
             ))
         }
+        request_code::GET_TOPIC_CONFIG => {
+            let topic = ext
+                .and_then(|fields| fields.get("topic"))
+                .map(String::as_str)
+                .unwrap_or_default();
+            if topic.is_empty() {
+                Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("topic is required"),
+                ))
+            } else {
+                let body = serde_json::json!({
+                    "topicName": topic,
+                    "readQueueNums": config.store.queue_nums(),
+                    "writeQueueNums": config.store.queue_nums(),
+                    "perm": 6,
+                    "topicSysFlag": 0,
+                    "order": false,
+                });
+                let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+                resp.body = serde_json::to_vec(&body).unwrap_or_default().into();
+                Ok(Some(resp))
+            }
+        }
+        request_code::GET_SUBSCRIPTIONGROUP_CONFIG => {
+            let group = ext
+                .and_then(|fields| fields.get("consumerGroup").or_else(|| fields.get("group")))
+                .map(String::as_str)
+                .unwrap_or_default();
+            if group.is_empty() {
+                Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("group is required"),
+                ))
+            } else {
+                let body = serde_json::json!({
+                    "groupName": group,
+                    "consumeEnable": true,
+                    "consumeFromMinEnable": false,
+                    "consumeBroadcastEnable": true,
+                    "retryQueueNums": 1,
+                    "retryMaxTimes": 16,
+                    "brokerId": 0,
+                    "whichBrokerWhenConsumeSlowly": 1,
+                });
+                let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+                resp.body = serde_json::to_vec(&body).unwrap_or_default().into();
+                Ok(Some(resp))
+            }
+        }
         request_code::GET_TOPIC_CONFIG_LIST => {
             let requested = ext
                 .and_then(|m| m.get("topicList"))
