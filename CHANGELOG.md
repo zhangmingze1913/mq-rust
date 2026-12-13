@@ -7,8 +7,8 @@ Proxy Admin 16/16、ACL/Auth、Tiered、POP/Lite 等；435 tests、双矩阵 38/
 7/7、性能门槛达标。RocksDB CQ/timeline、DLedger wire 复制、冷数据执行路径列入
 2.1（见 [docs/69](docs/69-2.0支持边界与2.1计划.md)）。
 
-验证：435 tests、clippy/docs gate、双矩阵 38/38 与 7/7；sync 11,403 TPS 达标，
-async 24,679–24,975 TPS 略低于 25k 门槛，GA 前复测。详见
+验证：435 tests、clippy/docs gate、双矩阵 38/38 与 7/7；性能三次中位 async
+25,654 TPS、sync 11,527 TPS、p99 3.1–3.6ms，全部达标。详见
 [docs/70](docs/70-2.0.0-rc.1-发布说明.md)。
 
 
