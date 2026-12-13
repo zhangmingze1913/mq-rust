@@ -11,6 +11,7 @@
 //! Raft/网络传输与 broker 注册协议在后续步骤完成。
 
 pub mod http;
+pub mod peer;
 pub mod raft;
 pub mod service;
 pub use http::serve;

@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::peer::RaftPeer;
 use crate::raft::{LogEntry, RaftNode};
 use crate::{BrokerIdentity, ControllerSnapshot, ControllerState, ReplicaState};
 
@@ -45,6 +46,31 @@ impl ControllerService {
 
     pub fn raft_mut(&mut self) -> &mut RaftNode {
         &mut self.raft
+    }
+
+    /// Campaign over the given peer HTTP endpoints. Votes from reachable peers
+    /// plus the self vote decide whether this node becomes leader.
+    /// 通过给定 peer 端点竞选；可达 peer 票 + 自投决定是否成为 leader。
+    pub fn campaign(&mut self, peers: &[String], cluster_size: usize) -> bool {
+        let (term, candidate, last_index, last_term) = self.raft.start_election();
+        let mut votes = 1usize;
+        let mut max_term = term;
+        for peer in peers {
+            if let Ok((peer_term, granted)) =
+                RaftPeer::new(peer).request_vote(term, &candidate, last_index, last_term)
+            {
+                max_term = max_term.max(peer_term);
+                if granted {
+                    votes += 1;
+                }
+            }
+        }
+        if max_term > self.raft.term {
+            self.raft.term = max_term;
+            self.raft.role = crate::raft::Role::Follower;
+            self.raft.voted_for = None;
+        }
+        self.raft.become_leader(cluster_size, votes)
     }
 
     /// Load the controller state from `path` (if it exists) and persist every
@@ -233,6 +259,7 @@ impl ControllerService {
                     "commit": self.raft.commit,
                     "last_index": self.raft.last_index(),
                     "leader": self.raft.leader,
+                    "voted_for": self.raft.voted_for,
                 }),
             ),
             ("GET", "/leader") => (
@@ -361,6 +388,46 @@ mod tests {
             assert_eq!(follower.raft().commit, 2);
             assert_eq!(follower.raft().committed().count(), 2);
         }
+    }
+
+    #[test]
+    fn peer_client_votes_over_http() {
+        use crate::serve;
+        use std::sync::{Arc, Mutex};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let service = Arc::new(Mutex::new(ControllerService::with_raft("n2")));
+        std::thread::spawn(move || {
+            let _ = serve(listener, service);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let peer = crate::peer::RaftPeer::new(&addr.to_string());
+        let (term, granted) = peer.request_vote(1, "n1", 0, 0).unwrap();
+        assert_eq!((term, granted), (1, true));
+        let status = peer.status().unwrap();
+        assert_eq!(status["term"], json!(1));
+        assert_eq!(status["voted_for"], json!("n1"));
+    }
+
+    #[test]
+    fn campaign_wins_majority_over_http() {
+        use crate::serve;
+        use std::sync::{Arc, Mutex};
+        let mut peers = Vec::new();
+        for id in ["n2", "n3"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let service = Arc::new(Mutex::new(ControllerService::with_raft(id)));
+            std::thread::spawn(move || {
+                let _ = serve(listener, service);
+            });
+            peers.push(addr.to_string());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let mut leader = ControllerService::with_raft("n1");
+        assert!(leader.campaign(&peers, 3));
+        assert!(leader.raft().role == crate::raft::Role::Leader);
+        assert_eq!(leader.raft().term, 1);
     }
 
     #[test]

@@ -203,7 +203,7 @@
     `ForwardMessageToDeadLetterQueue`、`GetOffset`、`UpdateOffset`、`QueryOffset`、
     `RecallMessage`、`SyncLiteSubscription` 转发到上游；
   - 流式 `ReceiveMessage`、`PullMessage` 已转发；`Telemetry` 双向流已通过有界 mpsc 中继（客户端帧→上游、上游响应流→客户端）；
-  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **425 passed**。
+  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **427 passed**。
 - POP 基础落地：`mq-protocol` 增加 5.x POP 请求码（POP_MESSAGE 200050、ACK_MESSAGE
   200051、CHANGE_MESSAGE_INVISIBLE_TIME 200053、NOTIFICATION 200054、POLLING_INFO
   200055、BATCH_ACK_MESSAGE 200151）；`mq-broker/src/pop.rs` 统一收据句柄编解码并供
@@ -265,6 +265,8 @@
 - ACL 2.0 组级授权：subject 含 Group/Any 规则时，Subscribe 请求同时校验
   topic 与 `consumerGroup`（`Acl2Policy::has_group_rules`）；e2e 覆盖
   allowed/blocked group；
+- Raft peer 客户端：HTTP RequestVote/AppendEntries + campaign 多数票竞选，
+  2 个集成测试；仍缺超时定时器/heartbeat 循环；
 - Raft 选举状态机：start_election/become_leader 与多数票判定；定时器与 peer 客户端待实现；
 - Controller Raft 路由：/raft/vote、/raft/append、/raft/status 已暴露，3 节点服务
   测试覆盖复制/commit/投票；leader 选举定时器与 peer 客户端仍待实现；
