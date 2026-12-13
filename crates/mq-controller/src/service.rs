@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::raft::{LogEntry, RaftNode};
 use crate::{BrokerIdentity, ControllerSnapshot, ControllerState, ReplicaState};
 
 /// Request handler over one ControllerState.
@@ -20,11 +21,30 @@ use crate::{BrokerIdentity, ControllerSnapshot, ControllerState, ReplicaState};
 pub struct ControllerService {
     state: ControllerState,
     path: Option<PathBuf>,
+    raft: RaftNode,
 }
 
 impl ControllerService {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Build a service that also exposes the Raft peer routes under /raft/*.
+    /// 构建带 /raft/* 对等路由的服务。
+    pub fn with_raft(id: &str) -> Self {
+        Self {
+            state: ControllerState::default(),
+            path: None,
+            raft: RaftNode::new(id),
+        }
+    }
+
+    pub fn raft(&self) -> &RaftNode {
+        &self.raft
+    }
+
+    pub fn raft_mut(&mut self) -> &mut RaftNode {
+        &mut self.raft
     }
 
     /// Load the controller state from `path` (if it exists) and persist every
@@ -39,6 +59,7 @@ impl ControllerService {
         Self {
             state,
             path: Some(path),
+            raft: RaftNode::new(""),
         }
     }
 
@@ -142,6 +163,78 @@ impl ControllerService {
                     )
                 }
             }
+            ("POST", "/raft/vote") => {
+                let Ok(request) = serde_json::from_str::<Value>(body) else {
+                    return (400, json!({"error": "invalid json"}));
+                };
+                let term = request.get("term").and_then(|value| value.as_u64());
+                let candidate = request.get("candidate").and_then(|value| value.as_str());
+                let last_index = request
+                    .get("last_log_index")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0);
+                let last_term = request
+                    .get("last_log_term")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0);
+                let (Some(term), Some(candidate)) = (term, candidate) else {
+                    return (400, json!({"error": "term and candidate are required"}));
+                };
+                let (term, granted) = self
+                    .raft
+                    .request_vote(term, candidate, last_index, last_term);
+                (200, json!({"term": term, "granted": granted}))
+            }
+            ("POST", "/raft/append") => {
+                let Ok(request) = serde_json::from_str::<Value>(body) else {
+                    return (400, json!({"error": "invalid json"}));
+                };
+                let term = request.get("term").and_then(|value| value.as_u64());
+                let leader = request.get("leader").and_then(|value| value.as_str());
+                let prev_index = request
+                    .get("prev_index")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0);
+                let prev_term = request
+                    .get("prev_term")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0);
+                let leader_commit = request
+                    .get("leader_commit")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0);
+                let entries: Vec<LogEntry> = request
+                    .get("entries")
+                    .cloned()
+                    .and_then(|value| serde_json::from_value(value).ok())
+                    .unwrap_or_default();
+                let (Some(term), Some(leader)) = (term, leader) else {
+                    return (400, json!({"error": "term and leader are required"}));
+                };
+                let (term, success, match_index) = self.raft.append_entries(
+                    term,
+                    leader,
+                    prev_index,
+                    prev_term,
+                    entries,
+                    leader_commit,
+                );
+                (
+                    200,
+                    json!({"term": term, "success": success, "match_index": match_index}),
+                )
+            }
+            ("GET", "/raft/status") => (
+                200,
+                json!({
+                    "id": self.raft.id,
+                    "term": self.raft.term,
+                    "role": self.raft.role,
+                    "commit": self.raft.commit,
+                    "last_index": self.raft.last_index(),
+                    "leader": self.raft.leader,
+                }),
+            ),
             ("GET", "/leader") => (
                 200,
                 json!({
@@ -224,6 +317,65 @@ mod tests {
         assert_eq!(body["epoch"], json!(7));
         assert_eq!(body["leader"]["broker_name"], json!("b1"));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn raft_peer_routes_replicate_and_commit() {
+        let mut leader = ControllerService::with_raft("n1");
+        leader.raft_mut().term = 1;
+        assert_eq!(leader.raft_mut().propose("a"), 1);
+        assert_eq!(leader.raft_mut().propose("b"), 2);
+        let entries = leader.raft().log.clone();
+
+        let mut followers = [
+            ControllerService::with_raft("n2"),
+            ControllerService::with_raft("n3"),
+        ];
+        for follower in &mut followers {
+            let body = json!({
+                "term": 1,
+                "leader": "n1",
+                "prev_index": 0,
+                "prev_term": 0,
+                "entries": entries,
+                "leader_commit": 0,
+            });
+            let (status, body) = follower.handle("POST", "/raft/append", &body.to_string());
+            assert_eq!(status, 200);
+            assert_eq!(body["success"], json!(true));
+            assert_eq!(body["match_index"], json!(2));
+        }
+
+        assert_eq!(leader.raft_mut().advance_commit(&[2, 2], 3), 2);
+        for follower in &mut followers {
+            let body = json!({
+                "term": 1,
+                "leader": "n1",
+                "prev_index": 0,
+                "prev_term": 0,
+                "entries": [],
+                "leader_commit": 2,
+            });
+            let (status, _) = follower.handle("POST", "/raft/append", &body.to_string());
+            assert_eq!(status, 200);
+            assert_eq!(follower.raft().commit, 2);
+            assert_eq!(follower.raft().committed().count(), 2);
+        }
+    }
+
+    #[test]
+    fn raft_vote_route_grants_once() {
+        let mut service = ControllerService::with_raft("n1");
+        let request =
+            json!({"term": 2, "candidate": "n2", "last_log_index": 0, "last_log_term": 0});
+        let (status, body) = service.handle("POST", "/raft/vote", &request.to_string());
+        assert_eq!(status, 200);
+        assert_eq!(body["granted"], json!(true));
+        let other = json!({"term": 2, "candidate": "n3", "last_log_index": 0, "last_log_term": 0});
+        let (_, body) = service.handle("POST", "/raft/vote", &other.to_string());
+        assert_eq!(body["granted"], json!(false));
+        let (_, status_body) = service.handle("GET", "/raft/status", "");
+        assert_eq!(status_body["term"], json!(2));
     }
 
     #[test]

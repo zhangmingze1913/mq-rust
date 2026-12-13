@@ -35,6 +35,12 @@ pub struct RaftNode {
     pub leader: Option<String>,
 }
 
+impl Default for RaftNode {
+    fn default() -> Self {
+        Self::new("")
+    }
+}
+
 impl RaftNode {
     pub fn new(id: &str) -> Self {
         Self {
