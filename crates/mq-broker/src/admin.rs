@@ -459,6 +459,14 @@ async fn handle(
                 serde_json::json!({"error": err}).to_string(),
             ),
         }
+    } else if path == "/tiered/evict" && method == "POST" {
+        match tiered_evict(&store_root) {
+            Ok(report) => ("200 OK", report.to_string()),
+            Err(err) => (
+                "400 Bad Request",
+                serde_json::json!({"error": err}).to_string(),
+            ),
+        }
     } else if path == "/tiered/list" {
         match tiered_list(&store_root) {
             Ok(report) => ("200 OK", report.to_string()),
@@ -1115,7 +1123,78 @@ fn tiered_messages(store_root: &str, path: &str) -> Result<serde_json::Value, St
     }))
 }
 
-/// List tiered segments with sizes./// List tiered segments with sizes.
+/// Delete locally closed commitlog segments that already have an identical
+/// tiered copy. The newest segment per shard is never evicted, and the endpoint
+/// requires MQ_TIERED_ALLOW_EVICT=1.
+/// 删除已有相同分层副本的本地已关闭段；每 shard 最新段永不删除；需
+/// MQ_TIERED_ALLOW_EVICT=1。
+fn tiered_evict(store_root: &str) -> Result<serde_json::Value, String> {
+    use mq_tiered::{PosixTieredStore, TieredStore};
+    if !matches!(
+        std::env::var("MQ_TIERED_ALLOW_EVICT").as_deref(),
+        Ok("1") | Ok("true")
+    ) {
+        return Err("eviction disabled; set MQ_TIERED_ALLOW_EVICT=1".to_string());
+    }
+    let root = std::path::Path::new(store_root);
+    let store = PosixTieredStore::new(tiered_root(store_root)).map_err(|err| err.to_string())?;
+    let mut evicted = 0u64;
+    let mut bytes = 0u64;
+    let mut skipped = 0u64;
+    for entry in std::fs::read_dir(root).map_err(|err| err.to_string())? {
+        let entry = entry.map_err(|err| err.to_string())?;
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let dir_name = dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if !dir_name.starts_with("commitlog-") {
+            continue;
+        }
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .map_err(|err| err.to_string())?
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file())
+            .collect();
+        files.sort();
+        // Keep the newest segment in each shard.
+        let Some((_active, closed)) = files.split_last() else {
+            continue;
+        };
+        for file in closed {
+            let Some(name) = file.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let key = format!("{dir_name}-{name}");
+            let size = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+            if !store.contains(&key) {
+                skipped += 1;
+                continue;
+            }
+            if let Ok(tiered_bytes) = store.get(&key) {
+                if tiered_bytes.len() as u64 != size {
+                    skipped += 1;
+                    continue;
+                }
+            }
+            std::fs::remove_file(file).map_err(|err| err.to_string())?;
+            evicted += 1;
+            bytes += size;
+        }
+    }
+    Ok(serde_json::json!({
+        "evicted": evicted,
+        "bytes": bytes,
+        "skipped": skipped,
+    }))
+}
+
+/// List tiered segments with sizes./// List tiered segments with sizes./// List tiered segments with sizes.
 /// 列出分层存储段及大小。
 fn tiered_list(store_root: &str) -> Result<serde_json::Value, String> {
     let root = tiered_root(store_root);
