@@ -236,7 +236,7 @@
   新增 `acl2_enforcement` e2e（允许 topic 成功、其他 topic 拒绝）；
 - Timer 管理面：`GET_TIMER_CHECK_POINT(60)` 返回 56 字节 TimerCheckpoint 布局，
   `GET_TIMER_METRICS(61)` 返回 JSON 计数；延迟投递循环每 200ms 更新
-  checkpoint/投递总数；e2e 覆盖；
+  checkpoint/投递总数；e2e 覆盖到期前不可见、到期后投递、metrics 递增；
 - `mq-tiered` 新增 `TieredManager`：`offload(local segment)→provider+index`、按位点
   跨段读取、索引快照保存/重载，3 个单测；broker 下沉时机与本地 CommitLog 一致性
   待接入；

@@ -589,6 +589,47 @@ fn remoting_pop_ack_and_change_invisible() {
     assert!(metrics.get("timerDeliverTotal").is_some());
     assert!(metrics.get("lastReadTimeMs").is_some());
 
+    // Delayed delivery: a message with __STARTDELIVERTIME is invisible until due,
+    // then the delayed loop appends it and the metric advances.
+    // 延迟投递：带 __STARTDELIVERTIME 的消息到期前不可见，到期后由延迟循环写入。
+    let delay_topic = "pop-delay-topic";
+    let mut delayed = Message::new(delay_topic, "delayed-body");
+    delayed.properties.insert(
+        "__STARTDELIVERTIME".to_string(),
+        (mq_common::now_ms() + 300).to_string(),
+    );
+    runtime
+        .block_on(producer.send(delayed))
+        .expect("delay send");
+    let delay_consumer = Consumer::new("pop-delay-probe", vec![]).with_broker(addr.clone());
+    let before = runtime
+        .block_on(delay_consumer.pull(delay_topic, 0, 0, 10))
+        .expect("pull before due");
+    assert!(
+        before.messages.is_empty(),
+        "delayed message must be invisible"
+    );
+    std::thread::sleep(Duration::from_millis(700));
+    let after = runtime
+        .block_on(delay_consumer.pull(delay_topic, 0, 0, 10))
+        .expect("pull after due");
+    assert_eq!(after.messages.len(), 1);
+    assert_eq!(after.messages[0].body, b"delayed-body");
+    let metrics = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::GET_TIMER_METRICS, 27),
+        ))
+        .expect("timer metrics after delivery");
+    let metrics: serde_json::Value = serde_json::from_slice(&metrics.body).unwrap();
+    assert!(
+        metrics
+            .get("timerDeliverTotal")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0)
+            >= 1
+    );
+
     // RECALL_MESSAGE cancels a pending delayed message through its v1 handle.
     // RECALL_MESSAGE 通过 v1 句柄取消尚未到期的延迟消息。
     use base64::Engine;
