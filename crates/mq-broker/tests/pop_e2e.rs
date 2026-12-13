@@ -732,6 +732,18 @@ fn remoting_pop_ack_and_change_invisible() {
         "recalled delayed message must not be delivered"
     );
 
+    // 343/345: consumer topic/subscription queries.
+    let mut topics = RemotingCommand::request(request_code::QUERY_TOPICS_BY_CONSUMER, 74);
+    topics.put_ext("consumerGroup", "pop-group");
+    let topics = runtime.block_on(invoke(&addr, topics)).expect("query topics");
+    assert_eq!(topics.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&topics.body).contains("topicList"));
+    let mut sub = RemotingCommand::request(request_code::QUERY_SUBSCRIPTION_BY_CONSUMER, 75);
+    sub.put_ext("consumerGroup", "pop-group");
+    sub.put_ext("topic", "pop-topic");
+    let sub = runtime.block_on(invoke(&addr, sub)).expect("query subscription");
+    assert_eq!(sub.code, response_code::SUBSCRIPTION_GROUP_NOT_EXIST);
+
     // 351/352: topic and subscription-group config are queryable.
     let mut topic_cfg = RemotingCommand::request(request_code::GET_TOPIC_CONFIG, 72);
     topic_cfg.put_ext("topic", "pop-topic");

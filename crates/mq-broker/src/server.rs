@@ -3939,6 +3939,61 @@ async fn handle_command(
                     .with_body(bytes::Bytes::from(body)),
             ))
         }
+        request_code::QUERY_TOPICS_BY_CONSUMER => {
+            let group = ext
+                .and_then(|fields| fields.get("consumerGroup").or_else(|| fields.get("group")))
+                .map(String::as_str)
+                .unwrap_or_default();
+            let topics: Vec<String> = config
+                .store
+                .subscriptions_for_group(group)
+                .into_iter()
+                .map(|(topic, _, _)| topic)
+                .collect();
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.body = serde_json::to_vec(&serde_json::json!({"topicList": topics}))
+                .unwrap_or_default()
+                .into();
+            Ok(Some(resp))
+        }
+        request_code::QUERY_SUBSCRIPTION_BY_CONSUMER => {
+            let group = ext
+                .and_then(|fields| fields.get("consumerGroup").or_else(|| fields.get("group")))
+                .map(String::as_str)
+                .unwrap_or_default();
+            let topic = ext
+                .and_then(|fields| fields.get("topic"))
+                .map(String::as_str)
+                .unwrap_or_default();
+            let subscription = config
+                .store
+                .subscriptions_for_group(group)
+                .into_iter()
+                .find(|(subscribed, _, _)| subscribed == topic);
+            match subscription {
+                Some((topic, sub_string, expression_type)) => {
+                    let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+                    resp.body = serde_json::to_vec(&serde_json::json!({
+                        "subscriptionData": {
+                            "topic": topic,
+                            "subString": sub_string,
+                            "classFilterMode": false,
+                            "tagsSet": [],
+                            "codeSet": [],
+                            "subVersion": mq_common::now_ms(),
+                            "expressionType": expression_type,
+                        }
+                    }))
+                    .unwrap_or_default()
+                    .into();
+                    Ok(Some(resp))
+                }
+                None => Ok(Some(
+                    RemotingCommand::response(response_code::SUBSCRIPTION_GROUP_NOT_EXIST, opaque)
+                        .with_remark("subscription not found"),
+                )),
+            }
+        }
         request_code::GET_TOPIC_CONFIG => {
             let topic = ext
                 .and_then(|fields| fields.get("topic"))
