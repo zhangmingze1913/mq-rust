@@ -6,5 +6,6 @@ license.workspace = true
 
 [dependencies]
 mq-common = { path = "../mq-common" }
+mq-protocol = { path = "../mq-protocol" }
 crc32c.workspace = true
 memmap2 = "0.9"

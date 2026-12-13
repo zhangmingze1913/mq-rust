@@ -1066,6 +1066,7 @@ dependencies = [
  "crc32c",
  "memmap2",
  "mq-common",
+ "mq-protocol",
 ]
 
 [[package]]

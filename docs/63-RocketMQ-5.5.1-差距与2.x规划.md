@@ -239,8 +239,9 @@
 - Tiered 管理面：`POST /tiered/offload` 把 `commitlog-*` 段快照复制到
   `MQ_TIERED_ROOT`（默认 `<store>/tiered`），幂等跳过已下沉段；
   `GET /tiered/stat` 返回段数/字节数，`GET /tiered/list` 列出段，
-  `POST /tiered/restore` 把段恢复到本地 commitlog；e2e 覆盖 offload/list/restore；
-  消息冷读回源/本地淘汰仍待实现；
+  `POST /tiered/restore` 把段恢复到本地 commitlog；`GET /tiered/messages` 用
+  `mq-store::decode_segment` 解码段内消息（冷读校验）；e2e 覆盖
+  offload/list/messages/restore；消息级自动回源/本地淘汰仍待实现；
 - Controller 服务门面：`mq-controller::ControllerService` 提供传输无关的
   register/offline/elect/leader JSON 处理（epoch 冲突 409、离线副本不可当选），
   3 个单测；HTTP/Remoting 传输与 broker 接入待下一步；

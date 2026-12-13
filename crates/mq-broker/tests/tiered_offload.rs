@@ -146,6 +146,11 @@ fn tiered_offload_and_stat() {
     let key = list["keys"][0]["key"].as_str().unwrap().to_string();
     let rest = key.strip_prefix("commitlog-").unwrap();
     let (shard, name) = rest.split_once('-').unwrap();
+    let (status, body) = http(admin, "GET", &format!("/tiered/messages?key={key}&max=10"));
+    assert!(status.contains("200"), "{status} {body}");
+    assert!(body.contains("tiered-body"), "messages: {body}");
+    assert!(body.contains("\"count\":1"), "messages: {body}");
+
     let local = dir.join(format!("commitlog-{shard}")).join(name);
     assert!(local.exists(), "local segment missing: {}", local.display());
     let backup = local.with_extension("bak");

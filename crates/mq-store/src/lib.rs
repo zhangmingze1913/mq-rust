@@ -110,6 +110,59 @@ fn frame_record(format: RecordFormat, payload: &[u8]) -> Result<Vec<u8>> {
     }
 }
 
+/// Decode every message in a commitlog segment file (MqRust framed or RocketMQ
+/// records). Used by cold-read/backup verification of tiered segments.
+/// 解码 commitlog 段文件中的全部消息（MqRust 帧或 RocketMQ 记录），用于分层段的
+/// 冷读/备份校验。
+pub fn decode_segment(bytes: &[u8]) -> Result<Vec<mq_protocol::message::StoredMessage>> {
+    use mq_common::MqError;
+    let mut out = Vec::new();
+    let mut offset = 0usize;
+    while offset + 4 <= bytes.len() {
+        let magic = u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap());
+        if magic == BLANK_MAGIC || magic == 0 {
+            break;
+        }
+        if magic == RECORD_MAGIC {
+            if offset + RECORD_HEADER_LEN > bytes.len() {
+                break;
+            }
+            let len =
+                u32::from_be_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+            let crc = u32::from_be_bytes(bytes[offset + 8..offset + 12].try_into().unwrap());
+            let start = offset + RECORD_HEADER_LEN;
+            let end = start
+                .checked_add(len)
+                .ok_or_else(|| MqError::Store("commitlog record overflow".into()))?;
+            if end > bytes.len() {
+                break;
+            }
+            let payload = &bytes[start..end];
+            if crc32c(payload) != crc {
+                return Err(MqError::Store(format!(
+                    "commitlog crc mismatch at {offset}"
+                )));
+            }
+            let (message, used) = mq_protocol::message::StoredMessage::decode(payload)?;
+            if used != payload.len() {
+                return Err(MqError::Store(format!(
+                    "commitlog record has trailing bytes at {offset}"
+                )));
+            }
+            out.push(message);
+            offset = end;
+        } else {
+            let (message, used) = mq_protocol::message::StoredMessage::decode(&bytes[offset..])?;
+            if used == 0 {
+                break;
+            }
+            out.push(message);
+            offset += used;
+        }
+    }
+    Ok(out)
+}
+
 impl CommitLog {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let mut log = Self::open_unrecovered(path)?;

@@ -451,6 +451,14 @@ async fn handle(
                 serde_json::json!({"error": err}).to_string(),
             ),
         }
+    } else if path.starts_with("/tiered/messages") {
+        match tiered_messages(&store_root, path) {
+            Ok(report) => ("200 OK", report.to_string()),
+            Err(err) => (
+                "400 Bad Request",
+                serde_json::json!({"error": err}).to_string(),
+            ),
+        }
     } else if path == "/tiered/list" {
         match tiered_list(&store_root) {
             Ok(report) => ("200 OK", report.to_string()),
@@ -1066,7 +1074,48 @@ fn tiered_offload(store_root: &str) -> Result<serde_json::Value, String> {
     }))
 }
 
-/// List tiered segments with sizes.
+/// Decode messages from one tiered segment for cold-read verification.
+/// 解码单个分层段中的消息，用于冷读校验。
+fn tiered_messages(store_root: &str, path: &str) -> Result<serde_json::Value, String> {
+    use mq_tiered::{PosixTieredStore, TieredStore};
+    let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+    let mut key = String::new();
+    let mut max = 100usize;
+    for pair in query.split('&') {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        match name {
+            "key" => key = value.to_string(),
+            "max" => max = value.parse().unwrap_or(100).min(10_000),
+            _ => {}
+        }
+    }
+    if key.is_empty() {
+        return Err("key is required".to_string());
+    }
+    let store = PosixTieredStore::new(tiered_root(store_root)).map_err(|err| err.to_string())?;
+    let bytes = store.get(&key).map_err(|err| err.to_string())?;
+    let messages = mq_store::decode_segment(&bytes).map_err(|err| err.to_string())?;
+    let messages: Vec<serde_json::Value> = messages
+        .into_iter()
+        .take(max)
+        .map(|message| {
+            serde_json::json!({
+                "msgId": message.msg_id,
+                "topic": message.topic,
+                "queueId": message.queue_id,
+                "queueOffset": message.queue_offset,
+                "body": String::from_utf8_lossy(&message.body),
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "key": key,
+        "count": messages.len(),
+        "messages": messages,
+    }))
+}
+
+/// List tiered segments with sizes./// List tiered segments with sizes.
 /// 列出分层存储段及大小。
 fn tiered_list(store_root: &str) -> Result<serde_json::Value, String> {
     let root = tiered_root(store_root);
