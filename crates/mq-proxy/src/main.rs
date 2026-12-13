@@ -461,11 +461,47 @@ impl Admin for Proxy {
 
     async fn get_consumer_running_info(
         &self,
-        _request: Request<GetConsumerRunningInfoRequest>,
+        request: Request<GetConsumerRunningInfoRequest>,
     ) -> Result<Response<GetConsumerRunningInfoResponse>, Status> {
-        Err(Status::unimplemented(
-            "GetConsumerRunningInfo is not implemented",
-        ))
+        let request = request.into_inner();
+        let group = request
+            .group
+            .as_ref()
+            .map(|resource| resource.name.clone())
+            .unwrap_or_default();
+        let body = self
+            .admin_get(&format!("/groups/subscriptions?group={group}"))
+            .await?;
+        let mut subscriptions = std::collections::HashMap::new();
+        if let Some(items) = body["subscriptions"].as_array() {
+            for item in items {
+                let topic = item["topic"].as_str().unwrap_or_default().to_string();
+                let expression = item["sub_string"].as_str().unwrap_or("*").to_string();
+                subscriptions.insert(
+                    topic,
+                    pb::FilterExpression {
+                        r#type: pb::FilterType::Tag as i32,
+                        expression,
+                    },
+                );
+            }
+        }
+        let mut properties = std::collections::HashMap::new();
+        properties.insert("group".to_string(), group);
+        properties.insert("clientId".to_string(), request.client_id);
+        properties.insert(
+            "subscriptionCount".to_string(),
+            subscriptions.len().to_string(),
+        );
+        Ok(Response::new(GetConsumerRunningInfoResponse {
+            status: Some(Self::ok()),
+            consumer_running_info: Some(pb::ConsumerRunningInfo {
+                properties,
+                subscriptions,
+                message_queue_table: Vec::new(),
+                consume_status_table: std::collections::HashMap::new(),
+            }),
+        }))
     }
 
     async fn describe_subscription(

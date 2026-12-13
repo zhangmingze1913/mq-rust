@@ -26,9 +26,9 @@ use pb::messaging_service_client::MessagingServiceClient;
 use pb::receive_message_response::Content;
 use pb::{
     AckMessageEntry, AckMessageRequest, AdminSendMessageRequest, DeleteSubscriptionRequest,
-    DescribeGroupAccumulationRequest, FilterExpression, FilterType, ListMessageRequest, Message,
-    QueryRouteRequest, QueryTimeSpanRequest, ReceiveMessageRequest, ResetGroupOffsetRequest,
-    Resource, SendMessageRequest, SystemProperties,
+    DescribeGroupAccumulationRequest, FilterExpression, FilterType, GetConsumerRunningInfoRequest,
+    ListMessageRequest, Message, QueryRouteRequest, QueryTimeSpanRequest, ReceiveMessageRequest,
+    ResetGroupOffsetRequest, Resource, SendMessageRequest, SystemProperties,
 };
 
 fn free_port() -> u16 {
@@ -115,6 +115,8 @@ async fn proxy_forwards_send_receive_ack() {
                 r#"{"count":1,"messages":[{"msg_id":"Q1","topic":"ProxyPopTopic","queue_id":0,"queue_offset":1,"body":"admin-body"}]}"#.to_string()
             } else if request.starts_with("POST /groups/reset-offset-by-time") {
                 r#"{"offsets":{"0":0}}"#.to_string()
+            } else if request.starts_with("GET /groups/subscriptions") {
+                r#"{"group":"proxy-e2e-group","subscriptions":[{"topic":"ProxyPopTopic","sub_string":"*","expression_type":"TAG"}]}"#.to_string()
             } else if request.starts_with("GET /groups/accumulation") {
                 r#"{"group":"proxy-e2e-group","topics":{"ProxyPopTopic":{"ready_messages":3,"inflight_messages":0,"accumulation":3}}}"#.to_string()
             } else if request.starts_with("GET /topics/time-span") {
@@ -377,4 +379,27 @@ async fn proxy_forwards_send_receive_ack() {
         Some(pb::Code::Ok as i32)
     );
     assert_eq!(accumulation.accumulation.unwrap().accumulation, 3);
+
+    let running = admin
+        .get_consumer_running_info(GetConsumerRunningInfoRequest {
+            group: Some(Resource {
+                resource_namespace: "".into(),
+                name: "proxy-e2e-group".into(),
+            }),
+            client_id: "client-1".into(),
+            ..Default::default()
+        })
+        .await
+        .expect("consumer running info")
+        .into_inner();
+    assert_eq!(
+        running.status.as_ref().map(|status| status.code),
+        Some(pb::Code::Ok as i32)
+    );
+    let info = running.consumer_running_info.unwrap();
+    assert_eq!(
+        info.properties.get("group").map(String::as_str),
+        Some("proxy-e2e-group")
+    );
+    assert!(info.subscriptions.contains_key("ProxyPopTopic"));
 }
