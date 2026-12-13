@@ -1215,6 +1215,9 @@ pub struct ConsumeQueue {
     /// RocketMQ names CQ segments by their start byte offset (`0, 6_000_000,
     /// ...` for 300k×20B). The historical mq-rust layout used the entry index.
     byte_offset_names: bool,
+    /// Optional RocksDB mirror of CQ entries (feature `rocksdb`).
+    #[cfg(feature = "rocksdb")]
+    rocks: Option<crate::rocks_cq::RocksCq>,
 }
 
 const CQ_SEGMENT_ENTRIES: u64 = 300_000;
@@ -1355,7 +1358,26 @@ impl ConsumeQueue {
             entries,
             segment_entries,
             byte_offset_names,
+            #[cfg(feature = "rocksdb")]
+            rocks: None,
         })
+    }
+
+    /// Open the optional RocksDB CQ mirror. 打开可选的 RocksDB CQ 镜像。
+    #[cfg(feature = "rocksdb")]
+    pub fn enable_rocks(&mut self) -> Result<()> {
+        let db = crate::rocks_cq::RocksCq::open(&self.path.join("rocksdb"))?;
+        self.rocks = Some(db);
+        Ok(())
+    }
+
+    /// Entries mirrored into RocksDB, in offset order. RocksDB 镜像条目。
+    #[cfg(feature = "rocksdb")]
+    pub fn rocks_entries(&self) -> Result<Vec<(u64, Vec<u8>)>> {
+        match &self.rocks {
+            Some(db) => db.entries(),
+            None => Ok(Vec::new()),
+        }
     }
 
     pub fn len(&self) -> u64 {
@@ -1368,6 +1390,14 @@ impl ConsumeQueue {
 
     pub fn append(&mut self, entry: CqEntry) -> Result<u64> {
         let index = self.entries;
+        #[cfg(feature = "rocksdb")]
+        if let Some(rocks) = &self.rocks {
+            let mut raw = [0u8; CQ_ENTRY_LEN];
+            raw[0..8].copy_from_slice(&entry.commitlog_offset.to_be_bytes());
+            raw[8..12].copy_from_slice(&entry.msg_size.to_be_bytes());
+            raw[12..20].copy_from_slice(&entry.tag_hash.to_be_bytes());
+            rocks.put(index, &raw)?;
+        }
         let segment = (self.entries / self.segment_entries) as usize;
         while self.segments.len() <= segment {
             let path = self.segment_path(self.segments.len());
@@ -1639,8 +1669,47 @@ mod throttle_tests {
         throttle_cold_read(5_000);
         throttle_cold_read(5_000);
         let elapsed = start.elapsed();
-        assert!(elapsed >= std::time::Duration::from_millis(800), "{elapsed:?}");
+        assert!(
+            elapsed >= std::time::Duration::from_millis(800),
+            "{elapsed:?}"
+        );
         set_cold_read_bytes_per_second(0);
+    }
+}
+
+#[cfg(all(test, feature = "rocksdb"))]
+mod rocks_mirror_tests {
+    use super::{ConsumeQueue, CqEntry};
+
+    #[test]
+    fn appends_are_mirrored_into_rocksdb() {
+        let dir = std::env::temp_dir().join(format!(
+            "mq-rust-rocks-mirror-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cq = ConsumeQueue::open(dir.join("0")).unwrap();
+        cq.enable_rocks().unwrap();
+        cq.append(CqEntry {
+            commitlog_offset: 100,
+            msg_size: 42,
+            tag_hash: 7,
+        })
+        .unwrap();
+        let entries = cq.rocks_entries().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, 0);
+        assert_eq!(entries[0].1.len(), 20);
+        assert_eq!(
+            i64::from_be_bytes(entries[0].1[0..8].try_into().unwrap()),
+            100
+        );
+        drop(cq);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
