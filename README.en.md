@@ -9,7 +9,7 @@
 > (transaction coordinator), Kubernetes assets and observability.
 
 - **Version**: `1.0.0` (release criteria, evidence and operational notes in [docs/32](docs/32-1.0-checklist.md))
-- **Tests**: `cargo test --workspace` → **401 passed / 0 failed**; fmt/clippy clean
+- **Tests**: `cargo test --workspace` → **402 passed / 0 failed**; fmt/clippy clean
 - **Client matrices**: official 4.9.8 Java client **38/38 scenarios**, official 5.2.2
   client **7/7 scenarios**, stable
 - **Cluster**: three-replica Broker Raft (log/snapshot/group commit/connection pool),
@@ -78,7 +78,7 @@ Design docs: [00-project overview](docs/00-项目总览.md), [06-technical archi
 | 307 request proxy (clientId targeted) | ✅ |
 | 5.x proxy (`mqproxy`, `crates/mq-proxy`) | ⏳ QueryRoute + unary/Receive/Pull/Telemetry forwarding; POP pending |
 | LiteTopic/LMQ | ⏳ `%LMQ%` naming, subscription registry, LITE_SUBSCRIPTION_CTL/GET_LITE_GROUP_INFO, LMQ write/LITE_PULL read, POP_LITE fan-out; event dispatch pending |
-| ACL 2.0 (baseline) | ⏳ `mq-auth` Resource/Action/Policy/evaluate; auth providers/broker wiring pending |
+| ACL 2.0 | ⏳ `mq-auth` policies + MQ_ACL2_FILE enforcement after signature (Publish/Subscribe); auth providers/mTLS context pending |
 | POP consumption (Remoting baseline) | ⏳ POP_MESSAGE/ACK/ChangeInvisible wired to leases, POP_CK, ordered pop, attempt checks, retry/DLQ, a background reviver (`MQ_POP_REVIVE_INTERVAL_MS`) and setConsumeMode (persisted in broker-kv) |
 | Rust client `mq-client` | ✅ send/pull/route cache |
 
@@ -163,7 +163,7 @@ target/release/mq-namesrv --listen 127.0.0.1:9877 --broker-addr 127.0.0.1:10921
 target/release/mq-broker --listen 127.0.0.1:10921 --namesrv 127.0.0.1:9877 \
   --store-root /data/mq --queues 4 \
   --metrics-listen 127.0.0.1:9090 --admin-listen 127.0.0.1:9091
-target/release/mq-tc --id 1 --raft-listen 127.0.0.1:19301 --api-listen 127.0.0.1:19401 \
+target/release/mq-tc --id 1 --raft-listen 127.0.0.1:19301 --api-listen 127.0.0.1:19402 \
   --data-dir /data/tc-1 --peers 1@127.0.0.1:19301,2@127.0.0.1:19302,3@127.0.0.1:19303
 ```
 
@@ -288,7 +288,7 @@ Admin port (`--admin-listen`) and metrics port (`--metrics-listen`):
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # 401 passed
+cargo test --workspace                 # 402 passed
 
 scripts/acceptance.sh                  # quick: gate + sdk4 + sdk5 + sdk_lazy + admin_smoke
 scripts/acceptance.sh full             # + migrate_100k
@@ -343,8 +343,8 @@ Cluster (3 brokers + namesrv, fixed CPUs, performance mode
 | Scenario | Result |
 |---|---|
 | Java sync send | **419 TPS**, p50 7.4 ms, p99 57 ms, p999 223 ms (R995) |
-| loadgen async | **2,401 TPS** (R995, after the connection pool) |
-| Three ≥600 s runs | 95k/140k/135k messages, failed **0%**, p99 max **181 ms**, p999 237 ms–1.36 s, leader_changes **0**, median TPS 269–401 (R999) |
+| loadgen async | **2,402 TPS** (R995, after the connection pool) |
+| Three ≥600 s runs | 95k/140k/135k messages, failed **0%**, p99 max **181 ms**, p999 237 ms–1.36 s, leader_changes **0**, median TPS 269–402 (R999) |
 | Default durable mode | sync ~70 TPS / async 672 TPS, p50 ~50 ms, p99 ~164 ms, p999 ~273 ms |
 | Diagnostic: `MQ_RAFT_FSYNC=0` | async 3,349 TPS (used only to locate the bottleneck, not a production setting) |
 

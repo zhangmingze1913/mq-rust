@@ -7,7 +7,7 @@
 > **Broker Raft 三副本复制**、TC（事务协调）三副本、Kubernetes 部署资产与可观测性。
 
 - **版本**：`1.0.0`（发布判定、门槛证据与运维事项见 [docs/32](docs/32-1.0-checklist.md)）
-- **测试**：`cargo test --workspace` → **401 passed / 0 failed**；fmt/clippy 干净
+- **测试**：`cargo test --workspace` → **402 passed / 0 failed**；fmt/clippy 干净
 - **功能矩阵**：官方 4.9.8 Java 客户端 **38/38 场景**、官方 5.2.2 客户端 **7/7 场景** 稳定通过
 - **集群**：Broker Raft 三副本（日志/快照/组提交/连接复用）、仅 leader 注册 namesrv、
   故障切换无已确认消息丢失；kind 三节点 + required anti-affinity + PVC 追平已验证
@@ -70,7 +70,7 @@ Producer / Consumer（RocketMQ Java SDK 4.9.8 / 5.x gRPC）
 | 307 请求代理（clientId 定向） | ✅ |
 | 5.x Proxy（`mqproxy`，`crates/mq-proxy`） | ⏳ QueryRoute + 一元/Receive/Pull/Telemetry 转发；POP 待实现 |
 | LiteTopic/LMQ | ⏳ `%LMQ%` 命名、订阅注册表、`LITE_SUBSCRIPTION_CTL`/`GET_LITE_GROUP_INFO`、LMQ 写入/读取（`LITE_PULL_MESSAGE`）、`POP_LITE_MESSAGE` 扇出；事件分发待实现 |
-| ACL 2.0（基础） | ⏳ `mq-auth` Resource/Action/Policy/evaluate；认证 provider/broker 接入待实现 |
+| ACL 2.0 | ⏳ `mq-auth` 策略模型 + `MQ_ACL2_FILE` 接入（签名后按 Publish/Subscribe 评估）；认证 provider/mTLS 上下文待实现 |
 | POP 消费（Remoting 基础） | ⏳ `POP_MESSAGE`/`ACK_MESSAGE`/`CHANGE_MESSAGE_INVISIBLE_TIME` 已接入租约、`POP_CK`、顺序 POP、attempt 校验、重投与 DLQ、后台 revive 调度（`MQ_POP_REVIVE_INTERVAL_MS`）、`setConsumeMode`（持久化到 broker-kv） |
 | Rust 客户端 `mq-client` | ✅ 发送/拉取/路由缓存 |
 
@@ -154,7 +154,7 @@ target/release/mq-namesrv --listen 127.0.0.1:9877 --broker-addr 127.0.0.1:10921
 target/release/mq-broker --listen 127.0.0.1:10921 --namesrv 127.0.0.1:9877 \
   --store-root /data/mq --queues 4 \
   --metrics-listen 127.0.0.1:9090 --admin-listen 127.0.0.1:9091
-target/release/mq-tc --id 1 --raft-listen 127.0.0.1:19301 --api-listen 127.0.0.1:19401 \
+target/release/mq-tc --id 1 --raft-listen 127.0.0.1:19301 --api-listen 127.0.0.1:19402 \
   --data-dir /data/tc-1 --peers 1@127.0.0.1:19301,2@127.0.0.1:19302,3@127.0.0.1:19303
 ```
 
@@ -276,7 +276,7 @@ Broker 支持 `--config-file broker.properties` 或命令行参数（完整列�
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # 401 passed
+cargo test --workspace                 # 402 passed
 
 scripts/acceptance.sh                  # quick：gate + sdk4 + sdk5 + sdk_lazy + admin_smoke
 scripts/acceptance.sh full             # + migrate_100k
@@ -330,8 +330,8 @@ scripts/k8s-kind-pvc.sh                    kind PVC + 杀 broker 追平
 | 场景 | 结果 |
 |---|---|
 | Java 同步发送 | **419 TPS**，p50 7.4ms、p99 57ms、p999 223ms（R995） |
-| loadgen 异步 | **2,401 TPS**（R995；连接池后） |
-| 3×≥600s 长跑 | 95k/140k/135k 条，failed **0%**，p99 最大 **181ms**，p999 237ms–1.36s，leader_changes **0**，TPS 中位 269–401（R999） |
+| loadgen 异步 | **2,402 TPS**（R995；连接池后） |
+| 3×≥600s 长跑 | 95k/140k/135k 条，failed **0%**，p99 最大 **181ms**，p999 237ms–1.36s，leader_changes **0**，TPS 中位 269–402（R999） |
 | 默认持久化模式 | sync ~70 TPS / async 672 TPS，p50 ~50ms、p99 ~164ms、p999 ~273ms |
 | 诊断：`MQ_RAFT_FSYNC=0` | async 3,349 TPS（仅用于定位瓶颈，非生产配置） |
 

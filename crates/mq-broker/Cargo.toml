@@ -11,6 +11,7 @@ mq-protocol = { path = "../mq-protocol" }
 mq-store = { path = "../mq-store" }
 mq-observability = { path = "../mq-observability" }
 mq-lite = { path = "../mq-lite" }
+mq-auth = { path = "../mq-auth" }
 tokio.workspace = true
 clap.workspace = true
 tracing.workspace = true

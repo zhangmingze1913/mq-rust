@@ -919,6 +919,7 @@ dependencies = [
  "clap",
  "crc32fast",
  "libc",
+ "mq-auth",
  "mq-client",
  "mq-common",
  "mq-lite",

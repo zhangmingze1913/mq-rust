@@ -642,6 +642,50 @@ pub async fn reconcile_once(
     applied
 }
 
+/// ACL 2.0 policy file (`MQ_ACL2_FILE`), loaded once; None when unset/invalid.
+/// ACL 2.0 策略文件（`MQ_ACL2_FILE`），仅加载一次；未配置/非法时为 None。
+fn acl2_policy() -> Option<&'static mq_auth::Acl2Policy> {
+    static POLICY: std::sync::OnceLock<Option<mq_auth::Acl2Policy>> = std::sync::OnceLock::new();
+    POLICY
+        .get_or_init(|| {
+            let path = std::env::var("MQ_ACL2_FILE").ok()?;
+            match mq_auth::Acl2Policy::load(&path) {
+                Ok(policy) => {
+                    tracing::info!(path = %path, subjects = policy.subjects(), "ACL 2.0 policies loaded");
+                    Some(policy)
+                }
+                Err(err) => {
+                    tracing::warn!(path = %path, %err, "cannot load ACL 2.0 policies");
+                    None
+                }
+            }
+        })
+        .as_ref()
+}
+
+/// Map a publish/subscribe request code to its ACL 2.0 action and topic.
+/// 把发布/订阅请求码映射为 ACL 2.0 动作与 topic。
+fn acl2_target(
+    code: i32,
+    ext: Option<&std::collections::BTreeMap<String, String>>,
+) -> Option<(mq_auth::Action, &str)> {
+    use mq_auth::Action;
+    let fields = ext?;
+    let topic = fields.get("b").or_else(|| fields.get("topic"))?.as_str();
+    let action = match code {
+        request_code::SEND_MESSAGE
+        | request_code::SEND_MESSAGE_V2
+        | request_code::SEND_BATCH_MESSAGE => Action::Publish,
+        request_code::PULL_MESSAGE
+        | request_code::LITE_PULL_MESSAGE
+        | request_code::POP_MESSAGE
+        | request_code::POP_LITE_MESSAGE
+        | request_code::ACK_MESSAGE => Action::Subscribe,
+        _ => return None,
+    };
+    Some((action, topic))
+}
+
 pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
     let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
     // Build the listener through TcpSocket so the accept backlog and address
@@ -2197,6 +2241,25 @@ async fn handle_command(
                 RemotingCommand::response(response_code::NO_PERMISSION, opaque)
                     .with_remark("invalid AccessKey/Signature"),
             ));
+        }
+        if let (Some(access_key), Some(policy)) = (access_key, acl2_policy()) {
+            if let Some((action, topic)) = acl2_target(cmd.code, ext) {
+                if policy.evaluate(
+                    access_key,
+                    &mq_auth::Resource::Topic(topic.to_string()),
+                    action,
+                ) == mq_auth::Decision::Deny
+                {
+                    config
+                        .metrics
+                        .acl_denied_total
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    return Ok(Some(
+                        RemotingCommand::response(response_code::NO_PERMISSION, opaque)
+                            .with_remark("ACL 2.0 denied"),
+                    ));
+                }
+            }
         }
         // 4.9.8 admin-only broker-management commands.
         const ADMIN_COMMANDS: [i32; 18] = [
