@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.0.0-beta.1 — 2026-12-13
+
+2.x beta：在 alpha.1 基础上补齐 Tiered 冷读/下沉/淘汰、BATCH_ACK、timer engine 切换、
+ACL 2.0 group/Admin、controller 转发、CQ 截断/悬空尾压缩。当前 416 个测试通过，
+clippy/docs 门禁通过；官方 4.9.8 客户端矩阵 38/38、5.2.2 矩阵 7/7。
+
+仍未完成（GA 阻塞）：RocksDB CQ/CqCompactionFilter、RocksDB timer timeline、
+mTLS 身份上下文、DLedger/controller Raft 复制、完整 5.5.1 Proxy/RPC 语义。
+详见 [docs/65](docs/65-2.0.0-beta.1-发布说明.md)。
+
+性能基线（单机 release，1024B）：async 22,351 TPS（50k/0 failed），同步
+8,529 TPS（20k/0 failed，p99 6.4ms）。
+
 ## 2.0.0-alpha.1 — 2026-12-13
 
 首个 2.x 预发布，面向 RocketMQ 5.5.1：Proxy（17/17 RPC + 全链路 e2e）、POP 全套
