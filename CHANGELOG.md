@@ -10,8 +10,9 @@ clippy/docs 门禁通过；2.0.0-beta.1 复测官方 4.9.8 客户端矩阵 38/38
 mTLS 身份上下文、DLedger/controller Raft 复制、完整 5.5.1 Proxy/RPC 语义。
 详见 [docs/65](docs/65-2.0.0-beta.1-发布说明.md)。
 
-性能基线（单机 release，1024B）：async 22,351 TPS（50k/0 failed），同步
-8,529 TPS（20k/0 failed，p99 6.4ms）。
+性能基线（单机 release，1024B）：beta.1 复测 async 18,567/20,653 TPS（两次，
+50k/0 failed），同步 8,091 TPS（20k/0 failed，p99 5.9ms）；与 alpha.1 的
+22,351/8,529 同一量级，存在运行间波动。
 
 ## 2.0.0-alpha.1 — 2026-12-13
 
