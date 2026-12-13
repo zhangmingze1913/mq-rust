@@ -26,9 +26,9 @@ use pb::messaging_service_client::MessagingServiceClient;
 use pb::receive_message_response::Content;
 use pb::{
     AckMessageEntry, AckMessageRequest, AdminSendMessageRequest, DeleteSubscriptionRequest,
-    FilterExpression, FilterType, ListMessageRequest, Message, QueryRouteRequest,
-    QueryTimeSpanRequest, ReceiveMessageRequest, ResetGroupOffsetRequest, Resource,
-    SendMessageRequest, SystemProperties,
+    DescribeGroupAccumulationRequest, FilterExpression, FilterType, ListMessageRequest, Message,
+    QueryRouteRequest, QueryTimeSpanRequest, ReceiveMessageRequest, ResetGroupOffsetRequest,
+    Resource, SendMessageRequest, SystemProperties,
 };
 
 fn free_port() -> u16 {
@@ -104,7 +104,7 @@ async fn proxy_forwards_send_receive_ack() {
     let admin_port = admin_listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         use std::io::{Read, Write};
-        for _ in 0..4 {
+        loop {
             let Ok((mut stream, _)) = admin_listener.accept() else {
                 break;
             };
@@ -115,6 +115,8 @@ async fn proxy_forwards_send_receive_ack() {
                 r#"{"count":1,"messages":[{"msg_id":"Q1","topic":"ProxyPopTopic","queue_id":0,"queue_offset":1,"body":"admin-body"}]}"#.to_string()
             } else if request.starts_with("POST /groups/reset-offset-by-time") {
                 r#"{"offsets":{"0":0}}"#.to_string()
+            } else if request.starts_with("GET /groups/accumulation") {
+                r#"{"group":"proxy-e2e-group","topics":{"ProxyPopTopic":{"ready_messages":3,"inflight_messages":0,"accumulation":3}}}"#.to_string()
             } else if request.starts_with("GET /topics/time-span") {
                 r#"{"topic":"ProxyPopTopic","spans":[{"queue":0,"min_timestamp":1,"max_timestamp":2}]}"#.to_string()
             } else if request.starts_with("POST /groups/delete-subscription") {
@@ -127,6 +129,7 @@ async fn proxy_forwards_send_receive_ack() {
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
+            let _ = stream.shutdown(std::net::Shutdown::Write);
         }
     });
     let broker_addr: std::net::SocketAddr = format!("127.0.0.1:{broker_port}").parse().unwrap();
@@ -353,4 +356,25 @@ async fn proxy_forwards_send_receive_ack() {
     assert_eq!(span.queue_time_span_list.len(), 1);
     assert_eq!(span.queue_time_span_list[0].min_timestamp, 1);
     assert_eq!(span.queue_time_span_list[0].max_timestamp, 2);
+
+    let accumulation = admin
+        .describe_group_accumulation(DescribeGroupAccumulationRequest {
+            group: Some(Resource {
+                resource_namespace: "".into(),
+                name: "proxy-e2e-group".into(),
+            }),
+            topics: vec![Resource {
+                resource_namespace: "".into(),
+                name: "ProxyPopTopic".into(),
+            }],
+            ..Default::default()
+        })
+        .await
+        .expect("group accumulation")
+        .into_inner();
+    assert_eq!(
+        accumulation.status.as_ref().map(|status| status.code),
+        Some(pb::Code::Ok as i32)
+    );
+    assert_eq!(accumulation.accumulation.unwrap().accumulation, 3);
 }

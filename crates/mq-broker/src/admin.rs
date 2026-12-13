@@ -881,6 +881,52 @@ async fn handle(
                 serde_json::json!({"topic": topic, "spans": spans}).to_string(),
             )
         }
+    } else if path.starts_with("/groups/accumulation") {
+        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let mut group = String::new();
+        let mut topics: Vec<String> = Vec::new();
+        for pair in query.split('&') {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            match name {
+                "group" => group = value.to_string(),
+                "topics" => {
+                    topics = value
+                        .split(',')
+                        .filter(|topic| !topic.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                }
+                _ => {}
+            }
+        }
+        if topics.is_empty() && !group.is_empty() {
+            topics = store
+                .subscriptions_for_group(&group)
+                .into_iter()
+                .map(|(topic, _, _)| topic)
+                .collect();
+        }
+        let mut table = serde_json::Map::new();
+        for topic in topics {
+            let mut ready = 0i64;
+            for queue in 0..store.queue_nums() {
+                ready += (store.max_offset(&topic, queue)
+                    - store.query_offset(&group, &topic, queue))
+                .max(0);
+            }
+            table.insert(
+                topic,
+                serde_json::json!({
+                    "ready_messages": ready,
+                    "inflight_messages": 0,
+                    "accumulation": ready,
+                }),
+            );
+        }
+        (
+            "200 OK",
+            serde_json::json!({"group": group, "topics": table}).to_string(),
+        )
     } else if path.starts_with("/groups/offset") {
         let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
         let mut group = String::new();

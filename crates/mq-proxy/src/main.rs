@@ -320,11 +320,57 @@ impl Admin for Proxy {
 
     async fn describe_group_accumulation(
         &self,
-        _request: Request<DescribeGroupAccumulationRequest>,
+        request: Request<DescribeGroupAccumulationRequest>,
     ) -> Result<Response<DescribeGroupAccumulationResponse>, Status> {
-        Err(Status::unimplemented(
-            "DescribeGroupAccumulation is not implemented",
-        ))
+        let request = request.into_inner();
+        let group = request
+            .group
+            .as_ref()
+            .map(|resource| resource.name.clone())
+            .unwrap_or_default();
+        let topics: Vec<String> = request
+            .topics
+            .iter()
+            .map(|resource| resource.name.clone())
+            .collect();
+        let body = self
+            .admin_get(&format!(
+                "/groups/accumulation?group={group}&topics={}",
+                topics.join(",")
+            ))
+            .await?;
+        let mut total = 0i64;
+        let mut table = std::collections::HashMap::new();
+        if let Some(entries) = body["topics"].as_object() {
+            for (topic, entry) in entries {
+                let ready = entry["ready_messages"].as_i64().unwrap_or(0);
+                total += ready;
+                table.insert(
+                    topic.clone(),
+                    pb::describe_group_accumulation_response::GroupAccumulation {
+                        inflight_messages: 0,
+                        ready_messages: ready,
+                        accumulation: ready,
+                        deliver_delay_time: None,
+                        last_consume_timestamp: 0,
+                    },
+                );
+            }
+        }
+        Ok(Response::new(DescribeGroupAccumulationResponse {
+            status: Some(Self::ok()),
+            accumulation: Some(
+                pb::describe_group_accumulation_response::GroupAccumulation {
+                    inflight_messages: 0,
+                    ready_messages: total,
+                    accumulation: total,
+                    deliver_delay_time: None,
+                    last_consume_timestamp: 0,
+                },
+            ),
+            topic_accumulation: table,
+            lite_topic_accumulation: std::collections::HashMap::new(),
+        }))
     }
 
     async fn query_message(
