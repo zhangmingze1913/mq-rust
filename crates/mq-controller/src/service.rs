@@ -8,6 +8,7 @@
 //! 本模块刻意与传输解耦：同一套请求/响应映射后续可用于 HTTP 或 Remoting controller
 //! 协议。broker 管理端点仍使用文件式状态；接入本服务是后续步骤。
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -15,6 +16,14 @@ use std::time::{Duration, Instant};
 use crate::peer::RaftPeer;
 use crate::raft::{LogEntry, RaftNode};
 use crate::{BrokerIdentity, ControllerSnapshot, ControllerState, ReplicaState};
+
+/// Durable service image: controller state plus the Raft log/hard state.
+/// 持久化服务镜像：controller 状态 + Raft 日志/硬状态。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct ServiceSnapshot {
+    controller: ControllerSnapshot,
+    raft: RaftNode,
+}
 
 /// Request handler over one ControllerState.
 /// 基于单个 ControllerState 的请求处理器。
@@ -83,24 +92,45 @@ impl ControllerService {
             self.raft.role = crate::raft::Role::Follower;
             self.raft.voted_for = None;
         }
-        self.raft.become_leader(cluster_size, votes)
+        let won = self.raft.become_leader(cluster_size, votes);
+        self.persist();
+        won
     }
 
     /// Load the controller state from `path` (if it exists) and persist every
     /// future mutation there. 从 `path` 载入状态，并在后续变更时持久化。
     pub fn persistent(path: impl AsRef<Path>) -> Self {
         let path = path.as_ref().to_path_buf();
-        let state = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<ControllerSnapshot>(&bytes).ok())
-            .map(ControllerState::restore)
-            .unwrap_or_default();
+        let bytes = std::fs::read(&path).ok();
+        let snapshot = bytes
+            .as_deref()
+            .and_then(|bytes| serde_json::from_slice::<ServiceSnapshot>(bytes).ok());
+        let (state, raft) = match snapshot {
+            Some(snapshot) => (ControllerState::restore(snapshot.controller), snapshot.raft),
+            None => {
+                let state = bytes
+                    .as_deref()
+                    .and_then(|bytes| serde_json::from_slice::<ControllerSnapshot>(bytes).ok())
+                    .map(ControllerState::restore)
+                    .unwrap_or_default();
+                (state, RaftNode::new(""))
+            }
+        };
         Self {
             state,
             path: Some(path),
-            raft: RaftNode::new(""),
+            raft,
             last_activity: Instant::now(),
         }
+    }
+
+    /// Persistent service that also restores the Raft log. 同时恢复 Raft 日志。
+    pub fn persistent_with_raft(path: impl AsRef<Path>, id: &str) -> Self {
+        let mut service = Self::persistent(path);
+        if service.raft.id.is_empty() {
+            service.raft = RaftNode::new(id);
+        }
+        service
     }
 
     /// Leader replication step: send the full log to every peer, then advance
@@ -130,6 +160,7 @@ impl ControllerService {
             }
         }
         let committed = self.raft.advance_commit(&matches, cluster_size);
+        self.persist();
         if committed > 0 {
             for peer in peers {
                 let _ = crate::peer::RaftPeer::new(peer).append_entries(
@@ -167,6 +198,7 @@ impl ControllerService {
         if won {
             self.replicate(peers, cluster_size);
         }
+        self.persist();
         won
     }
 
@@ -174,7 +206,11 @@ impl ControllerService {
         let Some(path) = &self.path else {
             return;
         };
-        if let Ok(bytes) = serde_json::to_vec(&self.state.snapshot()) {
+        let snapshot = ServiceSnapshot {
+            controller: self.state.snapshot(),
+            raft: self.raft.clone(),
+        };
+        if let Ok(bytes) = serde_json::to_vec(&snapshot) {
             let _ = std::fs::write(path, bytes);
         }
     }
@@ -566,6 +602,31 @@ mod tests {
         let service = service.lock().unwrap();
         assert_eq!(service.raft().role, crate::raft::Role::Leader);
         assert_eq!(service.raft().term, 1);
+    }
+
+    #[test]
+    fn raft_log_survives_reload() {
+        let path = std::env::temp_dir().join(format!(
+            "mq-controller-raft-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        {
+            let mut service = ControllerService::persistent_with_raft(&path, "n1");
+            assert!(service.campaign(&[], 1));
+            assert_eq!(service.raft_mut().propose("a"), 1);
+            assert_eq!(service.replicate(&[], 1), 1);
+        }
+        let service = ControllerService::persistent_with_raft(&path, "n1");
+        assert_eq!(service.raft().id, "n1");
+        assert_eq!(service.raft().term, 1);
+        assert_eq!(service.raft().commit, 1);
+        assert_eq!(service.raft().log.len(), 1);
+        assert_eq!(service.raft().log[0].command, "a");
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

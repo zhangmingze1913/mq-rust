@@ -3,7 +3,7 @@
 ## 2.0.0-beta.1 — 2026-12-13
 
 2.x beta：在 alpha.1 基础上补齐 Tiered 冷读/下沉/淘汰、BATCH_ACK、timer engine 切换、
-ACL 2.0 group/Admin、controller 转发、CQ 截断/悬空尾压缩。当前 430 个测试通过，
+ACL 2.0 group/Admin、controller 转发、CQ 截断/悬空尾压缩。当前 431 个测试通过，
 clippy/docs 门禁通过；2.0.0-beta.1 复测官方 4.9.8 客户端矩阵 38/38、5.2.2 矩阵 7/7；mTLS/controller/CQ
 变更后再次复测仍全部通过。
 
@@ -38,6 +38,7 @@ ACL 2.0 策略模型与 broker 强制。当前 416 个测试通过，clippy 与 
 - `mq-lite` 新增 CombineConsumeQueue 合并位点模型（read/ack，3 个单测）；
 - `mq-tiered` 新增 TieredManager（下沉段→provider+index、跨段读、快照重载，3 个单测）；
 - `mq-tiered` 新增 TieredIndex 段索引（有序/二分 lookup/JSON 持久化，3 个单测）；
+- Raft 日志持久化：persistent_with_raft 快照保存 term/log/commit，重启恢复测试；
 - 后台 tick 线程：spawn_tick 周期驱动，单节点自动当选测试；
 - 选举/心跳 tick：tick 超时竞选 + leader 复制，单节点超时单测；
 - Leader 复制：replicate 日志推送 + 多数派 commit + leader_commit 下发；
