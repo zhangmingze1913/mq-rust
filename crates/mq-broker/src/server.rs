@@ -1733,6 +1733,43 @@ fn handle_recall_message(
     Ok(RemotingCommand::response(response_code::SUCCESS, opaque))
 }
 
+/// ACK_LITE_MESSAGE (200072): acknowledge a lite delivery by mapping the lite
+/// topic to its `%LMQ%<name>` queue and releasing the POP lease.
+/// ACK_LITE_MESSAGE（200072）：把 lite topic 映射到 `%LMQ%<name>` 队列并释放 POP 租约。
+fn handle_ack_lite_message(
+    config: &BrokerConfig,
+    ext: Option<&std::collections::BTreeMap<String, String>>,
+    opaque: i32,
+) -> Result<RemotingCommand, MqError> {
+    let group = pop_ext(ext, "consumerGroup");
+    let lite_topic = pop_ext(ext, "liteTopic");
+    if lite_topic.is_empty() {
+        return Ok(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("liteTopic is required"),
+        );
+    }
+    let Some(extra) = crate::pop::parse_extra_info(&pop_ext(ext, "extraInfo")) else {
+        return Ok(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("invalid POP extraInfo"),
+        );
+    };
+    let topic = mq_lite::encode_lmq_topic(&lite_topic);
+    let attempt = pop_ext(ext, "attemptId");
+    let key = crate::pop::LeaseKey::new(&group, &topic, extra.queue_id, extra.msg_offset);
+    let acked = pop_leases().ack_with_attempt(&key, &attempt, std::time::Instant::now());
+    if acked {
+        let target = extra.msg_offset.saturating_add(1);
+        if target > config.store.query_offset(&group, &topic, extra.queue_id) {
+            config
+                .store
+                .update_offset(&group, &topic, extra.queue_id, target);
+        }
+    }
+    Ok(RemotingCommand::response(response_code::SUCCESS, opaque))
+}
+
 /// POP_LITE_MESSAGE (200070): fan out over the group's subscribed lite topics and
 /// lease messages from their `%LMQ%<name>` queues.
 /// POP_LITE_MESSAGE（200070）：按组订阅的 lite topic 逐个从 `%LMQ%<name>` 队列租出消息。
@@ -2856,6 +2893,7 @@ async fn handle_command(
         request_code::POP_LITE_MESSAGE => {
             Ok(Some(handle_pop_lite_message(config, ext, opaque).await?))
         }
+        request_code::ACK_LITE_MESSAGE => Ok(Some(handle_ack_lite_message(config, ext, opaque)?)),
         request_code::RECALL_MESSAGE => Ok(Some(handle_recall_message(config, ext, opaque)?)),
         request_code::ACK_MESSAGE => Ok(Some(handle_pop_ack(config, ext, opaque)?)),
         request_code::CHANGE_MESSAGE_INVISIBLE_TIME => {

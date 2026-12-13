@@ -247,6 +247,8 @@
   待接入；
 - LMQ 存取：`%LMQ%<name>` 写入复用现有 store，`LITE_PULL_MESSAGE(361)` 与
   `PULL_MESSAGE` 共用头部/读取路径，e2e 覆盖写入后按 LMQ topic 读取；
+- `ACK_LITE_MESSAGE(200072)`：按 `liteTopic` 映射 `%LMQ%<name>` 队列，校验
+  `extraInfo` 后释放租约并推进位点；e2e 覆盖 ack 后不再重投；
 - LiteTopic 管理面：`LITE_SUBSCRIPTION_CTL(200071)` 支持 PARTIAL/COMPLETE
   ADD/REMOVE 并接入 `mq-lite` 注册表（配额 `MQ_LITE_MAX_SUBSCRIPTIONS`），
   `GET_LITE_GROUP_INFO(200078)` 返回组订阅；e2e 覆盖增删/清空；

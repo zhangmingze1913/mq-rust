@@ -496,6 +496,28 @@ fn remoting_pop_ack_and_change_invisible() {
     let lite_messages = decode_messages(&popped.body);
     assert_eq!(lite_messages.len(), 1);
     assert_eq!(lite_messages[0].body.as_ref(), b"lite-pop-body");
+    let lite_receipt = extra_info(&lite_messages[0]);
+    let mut ack_lite = RemotingCommand::request(request_code::ACK_LITE_MESSAGE, 34);
+    ack_lite.put_ext("consumerGroup", "lite-pop-group");
+    ack_lite.put_ext("liteTopic", "lite-pop-a");
+    ack_lite.put_ext("extraInfo", lite_receipt);
+    ack_lite.put_ext("attemptId", "");
+    let ack_lite = runtime.block_on(invoke(&addr, ack_lite)).expect("ack lite");
+    assert_eq!(ack_lite.code, response_code::SUCCESS);
+    let mut after_ack = RemotingCommand::request(request_code::POP_LITE_MESSAGE, 35);
+    after_ack.put_ext("consumerGroup", "lite-pop-group");
+    after_ack.put_ext("topic", topic);
+    after_ack.put_ext("maxMsgNum", "1");
+    after_ack.put_ext("invisibleTime", "60000");
+    after_ack.put_ext("pollTime", "0");
+    after_ack.put_ext("attemptId", "");
+    let after_ack = runtime
+        .block_on(invoke(&addr, after_ack))
+        .expect("pop lite after ack");
+    assert!(
+        decode_messages(&after_ack.body).is_empty(),
+        "acked lite message must not be redelivered"
+    );
 
     // Cross-lite merge: candidates from both lite topics are merged by store time,
     // so one busy topic cannot starve the other.
