@@ -47,6 +47,7 @@ path = "src/bin/mq-bench.rs"
 tonic-build = "0.12"
 
 [dev-dependencies]
+mq-controller = { path = "../mq-controller" }
 base64 = "0.22"
 mq-client = { path = "../mq-client" }
 mq-protocol = { path = "../mq-protocol" }

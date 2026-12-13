@@ -443,6 +443,8 @@ async fn handle(
                 "{\"error\":\"bad trace request\"}".into(),
             )
         }
+    } else if path.starts_with("/controller/") && std::env::var("MQ_CONTROLLER_HTTP").is_ok() {
+        remote_controller(path, method)
     } else if path == "/tiered/offload" && method == "POST" {
         match tiered_offload(&store_root) {
             Ok(report) => ("200 OK", report.to_string()),
@@ -1017,6 +1019,91 @@ async fn handle(
         body.len()
     );
     stream.write_all(response.as_bytes()).await
+}
+
+/// Optional external controller base URL (`MQ_CONTROLLER_HTTP`).
+/// 可选外部 controller 地址（`MQ_CONTROLLER_HTTP`）。
+fn remote_controller(path: &str, _method: &str) -> (&'static str, String) {
+    let base = std::env::var("MQ_CONTROLLER_HTTP").unwrap_or_default();
+    let cluster = std::env::var("MQ_CONTROLLER_CLUSTER").unwrap_or_else(|_| "default".to_string());
+    let addr = path
+        .split_once('?')
+        .and_then(|(_, query)| query.split('&').find_map(|pair| pair.strip_prefix("addr=")))
+        .unwrap_or("");
+    let (method, endpoint, body) = if path.starts_with("/controller/register") {
+        (
+            "POST",
+            "/register",
+            serde_json::json!({"cluster": cluster, "broker": addr}).to_string(),
+        )
+    } else if path.starts_with("/controller/elect") {
+        (
+            "POST",
+            "/elect",
+            serde_json::json!({
+                "cluster": cluster,
+                "broker": addr,
+                "epoch": mq_common::now_ms(),
+            })
+            .to_string(),
+        )
+    } else if path == "/controller/status" || path == "/controller/view" {
+        ("GET", "/leader", String::new())
+    } else {
+        return ("404 Not Found", "{\"error\":\"not found\"}".to_string());
+    };
+    match controller_http(&base, method, endpoint, &body) {
+        Ok((status, body)) => {
+            let status = if status.contains(" 200 ") {
+                "200 OK"
+            } else if status.contains(" 409 ") {
+                "409 Conflict"
+            } else if status.contains(" 404 ") {
+                "404 Not Found"
+            } else {
+                "502 Bad Gateway"
+            };
+            (status, body)
+        }
+        Err(err) => (
+            "502 Bad Gateway",
+            serde_json::json!({"error": err}).to_string(),
+        ),
+    }
+}
+
+/// Minimal blocking HTTP client for the controller proxy.
+/// controller 代理的最小阻塞 HTTP 客户端。
+fn controller_http(
+    base: &str,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> Result<(String, String), String> {
+    let host = base
+        .strip_prefix("http://")
+        .ok_or_else(|| "MQ_CONTROLLER_HTTP must start with http://".to_string())?;
+    let mut stream = std::net::TcpStream::connect(host).map_err(|err| err.to_string())?;
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .map_err(|err| err.to_string())?;
+    use std::io::{Read, Write};
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .map_err(|err| err.to_string())?;
+    let mut raw = Vec::new();
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|err| err.to_string())?;
+    let text = String::from_utf8_lossy(&raw).to_string();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    Ok((
+        head.lines().next().unwrap_or("500").to_string(),
+        body.to_string(),
+    ))
 }
 
 /// Tiered offload root (`MQ_TIERED_ROOT` or `<store>/tiered`).

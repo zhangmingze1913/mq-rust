@@ -922,6 +922,7 @@ dependencies = [
  "mq-auth",
  "mq-client",
  "mq-common",
+ "mq-controller",
  "mq-lite",
  "mq-namesrv",
  "mq-observability",
