@@ -552,6 +552,23 @@ mod tests {
     }
 
     #[test]
+    fn background_tick_elects_a_single_node() {
+        use std::sync::{Arc, Mutex};
+        let service = Arc::new(Mutex::new(ControllerService::with_raft("n1")));
+        let _handle = crate::spawn_tick(
+            Arc::clone(&service),
+            Vec::new(),
+            1,
+            std::time::Duration::from_millis(10),
+            std::time::Duration::from_millis(5),
+        );
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let service = service.lock().unwrap();
+        assert_eq!(service.raft().role, crate::raft::Role::Leader);
+        assert_eq!(service.raft().term, 1);
+    }
+
+    #[test]
     fn raft_vote_route_grants_once() {
         let mut service = ControllerService::with_raft("n1");
         let request =

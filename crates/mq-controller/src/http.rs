@@ -15,6 +15,25 @@ use crate::service::ControllerService;
 
 /// Serve controller requests forever on `listener`.
 /// 在 `listener` 上持续提供 controller 请求。
+/// Drive `ControllerService::tick` on a background thread. The caller supplies
+/// the peer endpoints, cluster size, tick interval and election timeout.
+/// 在后台线程周期调用 `ControllerService::tick`；调用方提供 peer、集群大小、
+/// tick 间隔与选举超时。
+pub fn spawn_tick(
+    service: Arc<Mutex<ControllerService>>,
+    peers: Vec<String>,
+    cluster_size: usize,
+    tick_interval: std::time::Duration,
+    election_timeout: std::time::Duration,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(tick_interval);
+        if let Ok(mut service) = service.lock() {
+            service.tick(&peers, cluster_size, election_timeout);
+        }
+    })
+}
+
 pub fn serve(listener: TcpListener, service: Arc<Mutex<ControllerService>>) -> io::Result<()> {
     for stream in listener.incoming() {
         let stream = stream?;

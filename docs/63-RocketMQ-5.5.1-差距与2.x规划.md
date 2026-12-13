@@ -203,7 +203,7 @@
     `ForwardMessageToDeadLetterQueue`、`GetOffset`、`UpdateOffset`、`QueryOffset`、
     `RecallMessage`、`SyncLiteSubscription` 转发到上游；
   - 流式 `ReceiveMessage`、`PullMessage` 已转发；`Telemetry` 双向流已通过有界 mpsc 中继（客户端帧→上游、上游响应流→客户端）；
-  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **429 passed**。
+  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **430 passed**。
 - POP 基础落地：`mq-protocol` 增加 5.x POP 请求码（POP_MESSAGE 200050、ACK_MESSAGE
   200051、CHANGE_MESSAGE_INVISIBLE_TIME 200053、NOTIFICATION 200054、POLLING_INFO
   200055、BATCH_ACK_MESSAGE 200151）；`mq-broker/src/pop.rs` 统一收据句柄编解码并供
@@ -265,6 +265,7 @@
 - ACL 2.0 组级授权：subject 含 Group/Any 规则时，Subscribe 请求同时校验
   topic 与 `consumerGroup`（`Acl2Policy::has_group_rules`）；e2e 覆盖
   allowed/blocked group；
+- 后台 tick 线程：spawn_tick 周期驱动竞选/复制，单节点自动当选测试；
 - 选举/心跳 tick：tick 超时竞选、leader 复制；需外部周期调用，后台线程待接入；
 - Leader 复制步骤：replicate 推送日志、多数派 commit、下发 leader_commit；
   选举超时/周期心跳循环仍待实现；

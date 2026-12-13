@@ -14,7 +14,7 @@ pub mod http;
 pub mod peer;
 pub mod raft;
 pub mod service;
-pub use http::serve;
+pub use http::{serve, spawn_tick};
 pub use service::ControllerService;
 
 use serde::{Deserialize, Serialize};
