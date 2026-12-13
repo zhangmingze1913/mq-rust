@@ -771,6 +771,93 @@ async fn handle(
             })
             .to_string(),
         )
+    } else if path.starts_with("/groups/offset") {
+        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let mut group = String::new();
+        let mut topic = String::new();
+        let mut queue = 0i32;
+        for pair in query.split('&') {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            match name {
+                "group" => group = value.to_string(),
+                "topic" => topic = value.to_string(),
+                "queue" => queue = value.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+        if group.is_empty() || topic.is_empty() {
+            (
+                "400 Bad Request",
+                serde_json::json!({"error": "group and topic are required"}).to_string(),
+            )
+        } else {
+            (
+                "200 OK",
+                serde_json::json!({
+                    "group": group,
+                    "topic": topic,
+                    "queue": queue,
+                    "offset": store.query_offset(&group, &topic, queue),
+                    "max_offset": store.max_offset(&topic, queue),
+                })
+                .to_string(),
+            )
+        }
+    } else if path.starts_with("/groups/reset-offset") && method == "POST" {
+        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let mut group = String::new();
+        let mut topic = String::new();
+        let mut queue = 0i32;
+        let mut offset = 0i64;
+        for pair in query.split('&') {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            match name {
+                "group" => group = value.to_string(),
+                "topic" => topic = value.to_string(),
+                "queue" => queue = value.parse().unwrap_or(0),
+                "offset" => offset = value.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+        if group.is_empty() || topic.is_empty() {
+            (
+                "400 Bad Request",
+                serde_json::json!({"error": "group and topic are required"}).to_string(),
+            )
+        } else {
+            store.update_offset(&group, &topic, queue, offset);
+            (
+                "200 OK",
+                serde_json::json!({
+                    "group": group,
+                    "topic": topic,
+                    "queue": queue,
+                    "offset": store.query_offset(&group, &topic, queue),
+                })
+                .to_string(),
+            )
+        }
+    } else if path.starts_with("/groups/subscriptions") {
+        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let group = query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("group="))
+            .unwrap_or("");
+        let subscriptions: Vec<_> = store
+            .subscriptions_for_group(group)
+            .into_iter()
+            .map(|(topic, sub_string, expression_type)| {
+                serde_json::json!({
+                    "topic": topic,
+                    "sub_string": sub_string,
+                    "expression_type": expression_type,
+                })
+            })
+            .collect();
+        (
+            "200 OK",
+            serde_json::json!({"group": group, "subscriptions": subscriptions}).to_string(),
+        )
     } else if path.starts_with("/messages/query") {
         let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
         let mut topic = String::new();

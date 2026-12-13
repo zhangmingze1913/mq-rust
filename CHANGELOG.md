@@ -72,6 +72,8 @@ ACL 2.0 策略模型与 broker 强制。当前 416 个测试通过，clippy 与 
 - Timer 管理面：60 checkpoint（56 字节）+ 61 metrics（JSON），延迟循环更新，e2e 覆盖；
 - 新增 `mq-auth`：ACL 2.0 授权模型（Resource/Action/Policy/evaluate，3 个单测）；
 - CQ 自动压缩：compact_cq_tail/compact_all_cqs + /cq/compact，MQ_CQ_COMPACT_MS 周期执行；
+- Broker 消费组管理：/groups/offset、/groups/reset-offset、/groups/subscriptions，
+  e2e 覆盖 reset→query；
 - Broker 消息查询：GET /messages/query?topic=&key=&max=，e2e 覆盖；
 - Proxy Admin：注册 Admin gRPC 服务；stats/route/AdminSendMessage/DescribeTopicStatus/
   ListSubscription/ListConsumerConnection/DescribeSubscription/PrintThreadStackTrace/

@@ -75,13 +75,17 @@ fn start(dir: &std::path::Path) -> (Broker, u16, u16) {
 }
 
 fn http(port: u16, path: &str) -> (String, String) {
+    http_method(port, "GET", path)
+}
+
+fn http_method(port: u16, method: &str, path: &str) -> (String, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
     write!(
         stream,
-        "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
     )
     .unwrap();
     let mut raw = Vec::new();
@@ -125,4 +129,20 @@ fn queries_messages_by_key() {
     assert_eq!(reply["count"], 1, "{body}");
     assert!(reply["messages"][0]["msg_id"].as_str().is_some());
     assert_eq!(reply["messages"][0]["body"], "query-body");
+
+    let (status, body) = http_method(
+        admin,
+        "POST",
+        "/groups/reset-offset?group=query-group&topic=QueryTopic&queue=0&offset=7",
+    );
+    assert!(status.contains("200"), "{status} {body}");
+    let reset: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(reset["offset"], 7, "{body}");
+    let (status, body) = http(
+        admin,
+        "/groups/offset?group=query-group&topic=QueryTopic&queue=0",
+    );
+    assert!(status.contains("200"), "{status} {body}");
+    let offset: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(offset["offset"], 7, "{body}");
 }
