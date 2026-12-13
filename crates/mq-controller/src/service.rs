@@ -89,6 +89,48 @@ impl ControllerService {
         }
     }
 
+    /// Leader replication step: send the full log to every peer, then advance
+    /// the commit index on a majority and push the new commit to the peers.
+    /// leader 复制步骤：推送完整日志，按多数派推进 commit 并再次下发。
+    pub fn replicate(&mut self, peers: &[String], cluster_size: usize) -> u64 {
+        if self.raft.role != crate::raft::Role::Leader {
+            return self.raft.commit;
+        }
+        let term = self.raft.term;
+        let leader = self.raft.id.clone();
+        let entries = serde_json::to_value(&self.raft.log).unwrap_or_default();
+        let mut matches = Vec::new();
+        for peer in peers {
+            if let Ok((peer_term, success, match_index)) = crate::peer::RaftPeer::new(peer)
+                .append_entries(term, &leader, 0, 0, entries.clone(), self.raft.commit)
+            {
+                if peer_term > self.raft.term {
+                    self.raft.term = peer_term;
+                    self.raft.role = crate::raft::Role::Follower;
+                    self.raft.voted_for = None;
+                    return self.raft.commit;
+                }
+                if success {
+                    matches.push(match_index);
+                }
+            }
+        }
+        let committed = self.raft.advance_commit(&matches, cluster_size);
+        if committed > 0 {
+            for peer in peers {
+                let _ = crate::peer::RaftPeer::new(peer).append_entries(
+                    self.raft.term,
+                    &leader,
+                    0,
+                    0,
+                    serde_json::json!([]),
+                    committed,
+                );
+            }
+        }
+        committed
+    }
+
     fn persist(&self) {
         let Some(path) = &self.path else {
             return;
@@ -428,6 +470,33 @@ mod tests {
         assert!(leader.campaign(&peers, 3));
         assert!(leader.raft().role == crate::raft::Role::Leader);
         assert_eq!(leader.raft().term, 1);
+    }
+
+    #[test]
+    fn leader_replicates_log_and_commit_over_http() {
+        use crate::serve;
+        use std::sync::{Arc, Mutex};
+        let mut peers = Vec::new();
+        for id in ["n2", "n3"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let service = Arc::new(Mutex::new(ControllerService::with_raft(id)));
+            std::thread::spawn(move || {
+                let _ = serve(listener, service);
+            });
+            peers.push(addr.to_string());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let mut leader = ControllerService::with_raft("n1");
+        assert!(leader.campaign(&peers, 3));
+        assert_eq!(leader.raft_mut().propose("a"), 1);
+        assert_eq!(leader.replicate(&peers, 3), 1);
+        assert_eq!(leader.raft().commit, 1);
+        for peer in &peers {
+            let status = crate::peer::RaftPeer::new(peer).status().unwrap();
+            assert_eq!(status["commit"], json!(1));
+            assert_eq!(status["last_index"], json!(1));
+        }
     }
 
     #[test]
