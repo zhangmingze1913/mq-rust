@@ -1137,6 +1137,10 @@ pub(crate) fn tiered_evict(store_root: &str) -> Result<serde_json::Value, String
         return Err("eviction disabled; set MQ_TIERED_ALLOW_EVICT=1".to_string());
     }
     let root = std::path::Path::new(store_root);
+    let min_age_ms = std::env::var("MQ_TIERED_EVICT_MIN_AGE_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
     let store = PosixTieredStore::new(tiered_root(store_root)).map_err(|err| err.to_string())?;
     let mut evicted = 0u64;
     let mut bytes = 0u64;
@@ -1182,6 +1186,19 @@ pub(crate) fn tiered_evict(store_root: &str) -> Result<serde_json::Value, String
                     continue;
                 }
             }
+            if min_age_ms > 0 {
+                let age = file
+                    .metadata()
+                    .and_then(|meta| meta.modified())
+                    .ok()
+                    .and_then(|modified| modified.elapsed().ok())
+                    .map(|elapsed| elapsed.as_millis() as u64)
+                    .unwrap_or(0);
+                if age < min_age_ms {
+                    skipped += 1;
+                    continue;
+                }
+            }
             std::fs::remove_file(file).map_err(|err| err.to_string())?;
             evicted += 1;
             bytes += size;
@@ -1194,7 +1211,7 @@ pub(crate) fn tiered_evict(store_root: &str) -> Result<serde_json::Value, String
     }))
 }
 
-/// List tiered segments with sizes./// List tiered segments with sizes./// List tiered segments with sizes.
+/// List tiered segments with sizes.
 /// 列出分层存储段及大小。
 fn tiered_list(store_root: &str) -> Result<serde_json::Value, String> {
     let root = tiered_root(store_root);

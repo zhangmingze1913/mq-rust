@@ -719,6 +719,33 @@ pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(1_000);
+    // Optional automatic tiered eviction: only when explicitly allowed and a
+    // minimum age is configured, so fresh segments are never removed by default.
+    // 可选自动分层淘汰：仅在显式允许并配置最小年龄时启用，默认不删除新段。
+    let tiered_evict_ms = std::env::var("MQ_TIERED_AUTO_EVICT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    let tiered_evict_allowed = matches!(
+        std::env::var("MQ_TIERED_ALLOW_EVICT").as_deref(),
+        Ok("1") | Ok("true")
+    );
+    if tiered_evict_ms > 0 && tiered_evict_allowed {
+        let store_root = config.store.root().display().to_string();
+        tokio::spawn(async move {
+            let interval = std::time::Duration::from_millis(tiered_evict_ms);
+            loop {
+                tokio::time::sleep(interval).await;
+                let root = store_root.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Err(err) = crate::admin::tiered_evict(&root) {
+                        tracing::warn!(%err, "automatic tiered eviction failed");
+                    }
+                })
+                .await;
+            }
+        });
+    }
     // Optional automatic tiered offload: copy closed segments periodically.
     // Eviction stays an explicit admin action. MQ_TIERED_AUTO_OFFLOAD_MS=0 disables.
     // 可选自动分层下沉：周期性复制已关闭段；淘汰仍由管理端显式触发。

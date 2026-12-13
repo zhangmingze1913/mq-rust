@@ -254,7 +254,8 @@
 - Tiered 本地淘汰：`POST /tiered/evict` 在 `MQ_TIERED_ALLOW_EVICT=1` 下删除
   已有相同分层副本的**已关闭**段（每 shard 保留最新段，校验字节数）；
   e2e 覆盖小段轮转后淘汰；冷读回源可继续读取被淘汰段；
-  `MQ_TIERED_AUTO_OFFLOAD_MS` 可启用后台周期下沉（淘汰仍为显式操作）；
+  `MQ_TIERED_AUTO_OFFLOAD_MS` 可启用后台周期下沉；`MQ_TIERED_AUTO_EVICT_MS` +
+  `MQ_TIERED_ALLOW_EVICT=1` 可启用后台淘汰，`MQ_TIERED_EVICT_MIN_AGE_MS` 保护新段；
 - Timer 管理面：`GET_TIMER_CHECK_POINT(60)` 返回 56 字节 TimerCheckpoint 布局，
   `GET_TIMER_METRICS(61)` 返回 JSON 计数；延迟投递循环每 200ms 更新
   checkpoint/投递总数；e2e 覆盖到期前不可见、到期后投递、metrics 递增；
