@@ -135,6 +135,20 @@ fn signed_pull(access_key: &str, secret: &str, group: &str, topic: &str) -> Remo
     cmd
 }
 
+fn signed_admin(access_key: &str, secret: &str) -> RemotingCommand {
+    let mut cmd = RemotingCommand::request(request_code::GET_TIMER_METRICS, 3);
+    cmd.put_ext("AccessKey", access_key);
+    let mut fields: Vec<(&String, &String)> = cmd.ext_fields.as_ref().unwrap().iter().collect();
+    fields.sort_by(|a, b| a.0.cmp(b.0));
+    let values: String = fields
+        .into_iter()
+        .map(|(_, value)| value.as_str())
+        .collect();
+    let signature = mq_broker::hmac::rocketmq_signature(secret, &values, &cmd.body);
+    cmd.put_ext("Signature", &signature);
+    cmd
+}
+
 #[test]
 fn acl2_denies_topic_outside_policy() {
     let dir = std::env::temp_dir().join(format!(
@@ -158,7 +172,8 @@ fn acl2_denies_topic_outside_policy() {
         r#"{"policies":[{"subject":"user-key","entries":[
             {"resource":{"topic":"acl2-allowed"},"actions":["Publish","Subscribe"],"effect":"Allow"},
             {"resource":{"group":"allowed-group"},"actions":["Subscribe"],"effect":"Allow"},
-            {"resource":{"group":"blocked-group"},"actions":["Subscribe"],"effect":"Deny"}]}]}"#,
+            {"resource":{"group":"blocked-group"},"actions":["Subscribe"],"effect":"Deny"},
+            {"resource":{"cluster":true},"actions":["Admin"],"effect":"Deny"}]}]}"#,
     )
     .unwrap();
     let (_broker, port) = start(&dir, &acl, &acl2);
@@ -203,4 +218,11 @@ fn acl2_denies_topic_outside_policy() {
         response_code::NO_PERMISSION,
         "{blocked_pull:?}"
     );
+    let admin = call(&mut stream, signed_admin("user-key", "user-secret"));
+    assert_eq!(admin.code, response_code::NO_PERMISSION, "{admin:?}");
+    assert!(admin
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("ACL 2.0 denied"));
 }

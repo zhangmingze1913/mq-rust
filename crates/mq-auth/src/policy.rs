@@ -130,6 +130,17 @@ impl Acl2Policy {
             .map_or(Decision::Deny, |policy| evaluate(policy, resource, action))
     }
 
+    /// True when the subject has any Admin action rule on Cluster/Any.
+    /// 该 subject 是否有 Cluster/Any 上的 Admin 动作规则。
+    pub fn has_admin_rules(&self, subject: &str) -> bool {
+        self.policies.get(subject).is_some_and(|policy| {
+            policy.entries.iter().any(|entry| {
+                entry.actions.contains(&Action::Admin)
+                    && matches!(entry.resource, Resource::Cluster | Resource::Any)
+            })
+        })
+    }
+
     /// True when the subject has any Group/Any policy entry, so group-level
     /// subscribe checks are meaningful for it.
     /// 该 subject 是否包含 Group/Any 策略（据此启用组级订阅校验）。
@@ -215,6 +226,20 @@ mod tests {
         );
         assert!(policy.has_group_rules("ak"));
         assert!(!policy.has_group_rules("other"));
+    }
+
+    #[test]
+    fn detects_admin_rules() {
+        let policy = parse(
+            r#"{"policies":[{"subject":"ak","entries":[
+                {"resource":{"topic":"orders"},"actions":["Publish"]}]}]}"#,
+        );
+        assert!(!policy.has_admin_rules("ak"));
+        let policy = parse(
+            r#"{"policies":[{"subject":"ak","entries":[
+                {"resource":{"cluster":true},"actions":["Admin"],"effect":"Deny"}]}]}"#,
+        );
+        assert!(policy.has_admin_rules("ak"));
     }
 
     #[test]

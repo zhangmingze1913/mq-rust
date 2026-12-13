@@ -2476,13 +2476,16 @@ async fn handle_command(
             ));
         }
         if let (Some(access_key), Some(policy)) = (access_key, acl2_policy()) {
-            if let Some((action, topic)) = acl2_target(cmd.code, ext) {
-                let topic_denied = policy.evaluate(
+            let target = acl2_target(cmd.code, ext);
+            let topic_denied = target.is_some_and(|(action, topic)| {
+                policy.evaluate(
                     access_key,
                     &mq_auth::Resource::Topic(topic.to_string()),
                     action,
-                ) == mq_auth::Decision::Deny;
-                let group_denied = action == mq_auth::Action::Subscribe
+                ) == mq_auth::Decision::Deny
+            });
+            let group_denied = target.is_some_and(|(action, _)| {
+                action == mq_auth::Action::Subscribe
                     && policy.has_group_rules(access_key)
                     && ext
                         .and_then(|fields| fields.get("consumerGroup").or_else(|| fields.get("a")))
@@ -2492,17 +2495,24 @@ async fn handle_command(
                                 &mq_auth::Resource::Group(group.clone()),
                                 mq_auth::Action::Subscribe,
                             ) == mq_auth::Decision::Deny
-                        });
-                if topic_denied || group_denied {
-                    config
-                        .metrics
-                        .acl_denied_total
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    return Ok(Some(
-                        RemotingCommand::response(response_code::NO_PERMISSION, opaque)
-                            .with_remark("ACL 2.0 denied"),
-                    ));
-                }
+                        })
+            });
+            let admin_denied = target.is_none()
+                && policy.has_admin_rules(access_key)
+                && policy.evaluate(
+                    access_key,
+                    &mq_auth::Resource::Cluster,
+                    mq_auth::Action::Admin,
+                ) == mq_auth::Decision::Deny;
+            if topic_denied || group_denied || admin_denied {
+                config
+                    .metrics
+                    .acl_denied_total
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return Ok(Some(
+                    RemotingCommand::response(response_code::NO_PERMISSION, opaque)
+                        .with_remark("ACL 2.0 denied"),
+                ));
             }
         }
         // 4.9.8 admin-only broker-management commands.
