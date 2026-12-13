@@ -117,6 +117,13 @@ fn tiered_offload_and_stat() {
         .block_on(producer.send(Message::new("tiered-topic", "tiered-body")))
         .unwrap();
 
+    // A 1-byte budget cannot copy a whole segment: the round is limited.
+    let (status, body) = http(admin, "POST", "/tiered/offload?max_bytes=1");
+    assert!(status.contains("200"), "{status} {body}");
+    let limited: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(limited["limited"].as_bool(), Some(true), "{body}");
+    assert!(limited["bytes"].as_u64().unwrap_or(1) <= 1, "{body}");
+
     let (status, body) = http(admin, "POST", "/tiered/offload");
     assert!(status.contains("200"), "{status} {body}");
     let report: serde_json::Value = serde_json::from_str(&body).unwrap();

@@ -491,8 +491,13 @@ async fn handle(
                 serde_json::json!({"error": err.to_string()}).to_string(),
             ),
         }
-    } else if path == "/tiered/offload" && method == "POST" {
-        match tiered_offload(&store_root) {
+    } else if path.starts_with("/tiered/offload") && method == "POST" {
+        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let max_bytes = query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("max_bytes="))
+            .and_then(|value| value.parse::<u64>().ok());
+        match tiered_offload_with_limit(&store_root, max_bytes) {
             Ok(report) => ("200 OK", report.to_string()),
             Err(err) => (
                 "500 Internal Server Error",
@@ -1485,7 +1490,13 @@ fn tiered_root(store_root: &str) -> std::path::PathBuf {
 /// re-run and does not delete local data.
 /// 把本地 commitlog 段文件复制到分层 provider。当前是快照/管理式下沉：本地存储继续
 /// 提供读取，因此可重复执行且不会删除本地数据。
-pub(crate) fn tiered_offload(store_root: &str) -> Result<serde_json::Value, String> {
+/// Offload closed segments, optionally stopping once `limit` bytes have been
+/// copied in this round (cold-data flow control).
+/// 下沉已关闭段；可选在本轮复制达到 `limit` 字节后停止（冷数据流控）。
+pub(crate) fn tiered_offload_with_limit(
+    store_root: &str,
+    limit: Option<u64>,
+) -> Result<serde_json::Value, String> {
     use mq_tiered::{PosixTieredStore, TieredStore};
     let root = std::path::Path::new(store_root);
     let store = PosixTieredStore::new(tiered_root(store_root)).map_err(|err| err.to_string())?;
@@ -1493,7 +1504,8 @@ pub(crate) fn tiered_offload(store_root: &str) -> Result<serde_json::Value, Stri
     let mut skipped = 0u64;
     let mut bytes = 0u64;
     let entries = std::fs::read_dir(root).map_err(|err| err.to_string())?;
-    for entry in entries {
+    let mut limited = false;
+    'outer: for entry in entries {
         let entry = entry.map_err(|err| err.to_string())?;
         let path = entry.path();
         if !path.is_dir() {
@@ -1523,6 +1535,16 @@ pub(crate) fn tiered_offload(store_root: &str) -> Result<serde_json::Value, Stri
                 continue;
             }
             let data = std::fs::read(&file_path).map_err(|err| err.to_string())?;
+            if let Some(limit) = limit {
+                if bytes >= limit {
+                    limited = true;
+                    break 'outer;
+                }
+                if bytes + data.len() as u64 > limit {
+                    limited = true;
+                    continue;
+                }
+            }
             store.put(&key, &data).map_err(|err| err.to_string())?;
             bytes += data.len() as u64;
             offloaded += 1;
@@ -1532,6 +1554,7 @@ pub(crate) fn tiered_offload(store_root: &str) -> Result<serde_json::Value, Stri
         "offloaded": offloaded,
         "skipped": skipped,
         "bytes": bytes,
+        "limited": limited,
     }))
 }
 

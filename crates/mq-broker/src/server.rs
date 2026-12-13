@@ -837,13 +837,20 @@ pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
         .unwrap_or(0);
     if tiered_offload_ms > 0 {
         let store_root = config.store.root().display().to_string();
+        let cold_data_flow_ctr = std::sync::Arc::clone(&config.cold_data_flow_ctr);
         tokio::spawn(async move {
             let interval = std::time::Duration::from_millis(tiered_offload_ms);
             loop {
                 tokio::time::sleep(interval).await;
                 let root = store_root.clone();
+                let cold_data = std::sync::Arc::clone(&cold_data_flow_ctr);
+                let limit = cold_data
+                    .read()
+                    .unwrap()
+                    .get("offloadMaxBytesPerRound")
+                    .and_then(|value| value.as_u64());
                 let _ = tokio::task::spawn_blocking(move || {
-                    if let Err(err) = crate::admin::tiered_offload(&root) {
+                    if let Err(err) = crate::admin::tiered_offload_with_limit(&root, limit) {
                         tracing::warn!(%err, "automatic tiered offload failed");
                     }
                 })

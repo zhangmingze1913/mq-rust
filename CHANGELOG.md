@@ -107,7 +107,8 @@ ACL 2.0 策略模型与 broker 强制。当前 416 个测试通过，clippy 与 
 - POP rollback：200056 返回 FS 后端 no-op 结果，e2e 覆盖；
 - 消息窥视/父主题：200052 peek、200075 parent topic，e2e 覆盖；
 - Lite 管理：200073 退订、200079 触发事件，e2e 覆盖；
-- 冷数据：2001–2004 set/get/remove；2004 file 读取模式真实生效（绕过 mmap），e2e 覆盖；
+- 冷数据：2001–2004 set/get/remove；2004 file 读取模式生效；2001
+  offloadMaxBytesPerRound 限制自动下沉，测试覆盖；
 - Controller 元数据：1004/1005 返回 controller.json 副本/metadata，e2e 覆盖；
 - HA 状态：901 broker member group、907 HA 状态，e2e 覆盖；
 - Auth 用户写：3001–3003 create/update/delete 并持久化 acl-runtime.json，e2e 覆盖；
