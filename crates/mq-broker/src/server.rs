@@ -3953,6 +3953,29 @@ async fn handle_command(
                     .with_body(bytes::Bytes::from(body)),
             ))
         }
+        request_code::GET_BROKER_MEMBER_GROUP => {
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.body = serde_json::to_vec(&serde_json::json!({
+                "brokerName": config.broker_name,
+                "cluster": config.cluster,
+            }))
+            .unwrap_or_default()
+            .into();
+            Ok(Some(resp))
+        }
+        request_code::GET_BROKER_HA_STATUS => {
+            let read_only = config.read_only.load(std::sync::atomic::Ordering::Relaxed);
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.body = serde_json::to_vec(&serde_json::json!({
+                "brokerName": config.broker_name,
+                "role": if config.broker_is_slave { "slave" } else { "master" },
+                "readOnly": read_only,
+                "raft": config.raft.is_some(),
+            }))
+            .unwrap_or_default()
+            .into();
+            Ok(Some(resp))
+        }
         request_code::AUTH_CREATE_USER | request_code::AUTH_UPDATE_USER => {
             let target = ext
                 .and_then(|fields| fields.get("accessKey"))

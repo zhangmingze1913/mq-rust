@@ -744,6 +744,24 @@ fn remoting_pop_ack_and_change_invisible() {
     let sub = runtime.block_on(invoke(&addr, sub)).expect("query subscription");
     assert_eq!(sub.code, response_code::SUBSCRIPTION_GROUP_NOT_EXIST);
 
+    // 901/907: broker member group and HA status.
+    let member = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::GET_BROKER_MEMBER_GROUP, 77),
+        ))
+        .expect("broker member group");
+    assert_eq!(member.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&member.body).contains("brokerName"));
+    let ha = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::GET_BROKER_HA_STATUS, 78),
+        ))
+        .expect("broker ha status");
+    assert_eq!(ha.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&ha.body).contains("role"));
+
     // 3005: read-only auth user listing (no ACL policy -> empty accounts).
     let users = runtime
         .block_on(invoke(
