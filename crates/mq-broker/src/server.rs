@@ -4020,6 +4020,59 @@ async fn handle_command(
             *config.cold_data_flow_ctr.write().unwrap() = serde_json::json!({});
             Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
         }
+        request_code::PEEK_MESSAGE => {
+            let topic = ext
+                .and_then(|fields| fields.get("topic"))
+                .map(String::as_str)
+                .unwrap_or_default();
+            let queue = ext
+                .and_then(|fields| fields.get("queueId"))
+                .and_then(|value| value.parse::<i32>().ok())
+                .unwrap_or(0);
+            let offset = ext
+                .and_then(|fields| fields.get("queueOffset"))
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(0);
+            let messages = config.store.read(topic, queue, offset, 1).unwrap_or_default().0;
+            match messages.first() {
+                Some(message) => {
+                    let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+                    resp.body = serde_json::to_vec(&serde_json::json!({
+                        "msgId": message.msg_id,
+                        "topic": message.topic,
+                        "queueId": message.queue_id,
+                        "queueOffset": message.queue_offset,
+                        "body": String::from_utf8_lossy(&message.body),
+                        "properties": message.properties,
+                    }))
+                    .unwrap_or_default()
+                    .into();
+                    Ok(Some(resp))
+                }
+                None => Ok(Some(
+                    RemotingCommand::response(response_code::PULL_NOT_FOUND, opaque)
+                        .with_remark("message not found"),
+                )),
+            }
+        }
+        request_code::GET_PARENT_TOPIC_INFO => {
+            let bind = ext
+                .and_then(|fields| fields.get("bindTopic").or_else(|| fields.get("parentTopic")))
+                .map(String::as_str)
+                .unwrap_or_default();
+            let lite = ext
+                .and_then(|fields| fields.get("liteTopic"))
+                .map(String::as_str)
+                .unwrap_or_default();
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.body = serde_json::to_vec(&serde_json::json!({
+                "parentTopic": bind,
+                "liteTopic": lite,
+            }))
+            .unwrap_or_default()
+            .into();
+            Ok(Some(resp))
+        }
         request_code::NOTIFY_UNSUBSCRIBE_LITE => {
             let group = ext
                 .and_then(|fields| fields.get("group").or_else(|| fields.get("consumerGroup")))

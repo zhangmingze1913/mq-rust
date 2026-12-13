@@ -744,6 +744,21 @@ fn remoting_pop_ack_and_change_invisible() {
     let sub = runtime.block_on(invoke(&addr, sub)).expect("query subscription");
     assert_eq!(sub.code, response_code::SUBSCRIPTION_GROUP_NOT_EXIST);
 
+    // 200052/200075: peek a stored message and lite parent topic info.
+    let mut peek = RemotingCommand::request(request_code::PEEK_MESSAGE, 89);
+    peek.put_ext("topic", "pop-e2e-topic");
+    peek.put_ext("queueId", "0");
+    peek.put_ext("queueOffset", "0");
+    let peek = runtime.block_on(invoke(&addr, peek)).expect("peek message");
+    assert_eq!(peek.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&peek.body).contains("msgId"));
+    let mut parent = RemotingCommand::request(request_code::GET_PARENT_TOPIC_INFO, 90);
+    parent.put_ext("bindTopic", "parent-topic");
+    parent.put_ext("liteTopic", "lite-a");
+    let parent = runtime.block_on(invoke(&addr, parent)).expect("parent topic");
+    assert_eq!(parent.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&parent.body).contains("parentTopic"));
+
     // 200073/200079: lite unsubscribe and dispatch trigger.
     let mut unsubscribe = RemotingCommand::request(request_code::NOTIFY_UNSUBSCRIBE_LITE, 87);
     unsubscribe.put_ext("group", "lite-group");
