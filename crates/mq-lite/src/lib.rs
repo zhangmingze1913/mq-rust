@@ -145,6 +145,18 @@ impl LiteSubscriptionRegistry {
             .unwrap_or_default()
     }
 
+    /// Snapshot of every group's subscriptions, sorted by group.
+    /// 所有消费组订阅的快照（按组排序）。
+    pub fn all_subscriptions(&self) -> Vec<(String, Vec<String>)> {
+        let subscriptions = self.subscriptions.lock().expect("lite subscription lock");
+        let mut groups: Vec<(String, Vec<String>)> = subscriptions
+            .iter()
+            .map(|(group, topics)| (group.clone(), topics.iter().cloned().collect()))
+            .collect();
+        groups.sort_by(|left, right| left.0.cmp(&right.0));
+        groups
+    }
+
     pub fn len(&self) -> usize {
         self.subscriptions
             .lock()
@@ -185,6 +197,20 @@ mod tests {
         assert!(registry.unsubscribe("g", "a"));
         assert!(!registry.unsubscribe("g", "a"));
         assert!(registry.subscribe("g", "c").unwrap());
+    }
+
+    #[test]
+    fn all_subscriptions_snapshot_is_sorted() {
+        let registry = LiteSubscriptionRegistry::new(10);
+        registry.subscribe("g2", "b").unwrap();
+        registry.subscribe("g1", "a").unwrap();
+        assert_eq!(
+            registry.all_subscriptions(),
+            vec![
+                ("g1".to_string(), vec!["a".to_string()]),
+                ("g2".to_string(), vec!["b".to_string()]),
+            ]
+        );
     }
 
     #[test]

@@ -541,6 +541,40 @@ fn remoting_pop_ack_and_change_invisible() {
     assert!(bodies.contains(&"merge-a".to_string()));
     assert!(bodies.contains(&"merge-b".to_string()));
 
+    // 200074/200076: broker-wide lite info and topic -> groups reverse lookup.
+    // 200074/200076：broker 级 lite 信息与 topic→groups 反查。
+    let broker_info = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::GET_BROKER_LITE_INFO, 32),
+        ))
+        .expect("broker lite info");
+    assert_eq!(broker_info.code, response_code::SUCCESS);
+    let broker_info: serde_json::Value = serde_json::from_slice(&broker_info.body).unwrap();
+    assert!(broker_info
+        .get("groups")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry.get("group").and_then(|v| v.as_str()) == Some("lite-client-group")));
+
+    let mut topic_info = RemotingCommand::request(request_code::GET_LITE_TOPIC_INFO, 33);
+    topic_info.body = serde_json::to_vec(&serde_json::json!({"topic": "c-lite"}))
+        .unwrap()
+        .into();
+    let topic_info = runtime
+        .block_on(invoke(&addr, topic_info))
+        .expect("lite topic info");
+    let topic_info: serde_json::Value = serde_json::from_slice(&topic_info.body).unwrap();
+    assert!(topic_info
+        .get("groups")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|group| group.as_str() == Some("lite-client-group")));
+
     // LMQ storage/read: a write to %LMQ%<name> is visible through the dedicated
     // LITE_PULL_MESSAGE code (same header layout as PULL_MESSAGE).
     // LMQ 存取：写入 %LMQ%<name> 后可通过 LITE_PULL_MESSAGE 读取（头部与 PULL 相同）。

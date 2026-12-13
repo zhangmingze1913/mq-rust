@@ -372,6 +372,8 @@ pub mod request_code {
     pub const RECALL_MESSAGE: i32 = 370;
     pub const GET_LITE_GROUP_INFO: i32 = 200078;
     pub const GET_LITE_CLIENT_INFO: i32 = 200077;
+    pub const GET_BROKER_LITE_INFO: i32 = 200074;
+    pub const GET_LITE_TOPIC_INFO: i32 = 200076;
     pub const SEND_MESSAGE_V2: i32 = 310;
     pub const SEND_BATCH_MESSAGE: i32 = 320;
     pub const PULL_MESSAGE: i32 = 11;
