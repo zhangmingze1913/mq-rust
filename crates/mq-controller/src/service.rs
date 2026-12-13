@@ -9,6 +9,7 @@
 //! 协议。broker 管理端点仍使用文件式状态；接入本服务是后续步骤。
 
 use serde_json::{json, Value};
+use std::time::Duration;
 
 use crate::{BrokerIdentity, ControllerState, ReplicaState};
 
@@ -56,6 +57,34 @@ impl ControllerService {
                 }
                 None => (400, json!({"error": "cluster and broker are required"})),
             },
+            ("POST", "/heartbeat") => match parse_broker(body) {
+                Some(broker) => {
+                    let known = self.state.heartbeat(&broker);
+                    (
+                        if known { 200 } else { 404 },
+                        json!({"heartbeat": known, "broker": broker}),
+                    )
+                }
+                None => (400, json!({"error": "cluster and broker are required"})),
+            },
+            ("POST", "/expire") => {
+                let Ok(request) = serde_json::from_str::<Value>(body) else {
+                    return (400, json!({"error": "invalid json"}));
+                };
+                let timeout_ms = request
+                    .get("timeout_ms")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0);
+                let expired = self.state.expire_stale(Duration::from_millis(timeout_ms));
+                (
+                    200,
+                    json!({
+                        "expired": expired,
+                        "leader": self.state.leader(),
+                        "epoch": self.state.epoch(),
+                    }),
+                )
+            }
             ("POST", "/elect") => {
                 let Ok(request) = serde_json::from_str::<Value>(body) else {
                     return (400, json!({"error": "invalid json"}));

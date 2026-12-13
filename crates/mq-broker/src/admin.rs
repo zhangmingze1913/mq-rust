@@ -1082,6 +1082,12 @@ fn remote_controller(path: &str, _method: &str) -> (&'static str, String) {
             "/register",
             serde_json::json!({"cluster": cluster, "broker": addr}).to_string(),
         )
+    } else if path.starts_with("/controller/heartbeat") {
+        (
+            "POST",
+            "/heartbeat",
+            serde_json::json!({"cluster": cluster, "broker": addr}).to_string(),
+        )
     } else if path.starts_with("/controller/elect") {
         (
             "POST",
@@ -1120,7 +1126,7 @@ fn remote_controller(path: &str, _method: &str) -> (&'static str, String) {
 
 /// Minimal blocking HTTP client for the controller proxy.
 /// controller 代理的最小阻塞 HTTP 客户端。
-fn controller_http(
+pub(crate) fn controller_http(
     base: &str,
     method: &str,
     path: &str,

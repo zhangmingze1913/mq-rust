@@ -124,6 +124,10 @@ fn admin_controller_routes_forward_to_external_service() {
     let (status, body) = http(admin, "POST", "/controller/elect?addr=broker-a");
     assert!(status.contains("200"), "{status} {body}");
 
+    let (status, body) = http(admin, "POST", "/controller/heartbeat?addr=broker-a");
+    assert!(status.contains("200"), "{status} {body}");
+    assert!(body.contains("heartbeat"), "{body}");
+
     let (status, body) = http(admin, "GET", "/controller/status");
     assert!(status.contains("200"), "{status} {body}");
     assert!(body.contains("broker-a"), "{body}");

@@ -17,6 +17,7 @@ pub use service::ControllerService;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 /// Stable identity of one broker replica.
 /// 一个 broker 副本的稳定标识。
@@ -48,6 +49,7 @@ pub enum ReplicaState {
 #[derive(Debug, Default)]
 pub struct ControllerState {
     replicas: BTreeMap<BrokerIdentity, ReplicaState>,
+    last_seen: BTreeMap<BrokerIdentity, Instant>,
     leader: Option<BrokerIdentity>,
     epoch: u64,
 }
@@ -60,7 +62,51 @@ impl ControllerState {
     /// Register or refresh a replica; a new replica starts online.
     /// 注册或刷新副本；新副本默认为在线。
     pub fn register(&mut self, broker: BrokerIdentity) {
-        self.replicas.entry(broker).or_insert(ReplicaState::Online);
+        self.replicas
+            .entry(broker.clone())
+            .or_insert(ReplicaState::Online);
+        self.last_seen.insert(broker, Instant::now());
+    }
+
+    /// Refresh the liveness timestamp of a registered replica.
+    /// 刷新已注册副本的存活时间。
+    pub fn heartbeat(&mut self, broker: &BrokerIdentity) -> bool {
+        if self.replicas.contains_key(broker) {
+            self.last_seen.insert(broker.clone(), Instant::now());
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Mark replicas whose last heartbeat is older than `timeout` offline. An
+    /// offline leader is cleared so a new election can proceed.
+    /// 将超过 `timeout` 未心跳的副本置为离线；离线 leader 会被清空以允许重新选举。
+    pub fn expire_stale(&mut self, timeout: Duration) -> usize {
+        let now = Instant::now();
+        let stale: Vec<BrokerIdentity> = self
+            .replicas
+            .iter()
+            .filter(|(broker, state)| {
+                **state == ReplicaState::Online
+                    && self
+                        .last_seen
+                        .get(*broker)
+                        .is_some_and(|seen| now.duration_since(*seen) >= timeout)
+            })
+            .map(|(broker, _)| broker.clone())
+            .collect();
+        for broker in &stale {
+            self.replicas.insert(broker.clone(), ReplicaState::Offline);
+        }
+        if self
+            .leader
+            .as_ref()
+            .is_some_and(|leader| stale.contains(leader))
+        {
+            self.leader = None;
+        }
+        stale.len()
     }
 
     /// Mark a replica online/offline. Returns false for unknown replicas.
@@ -171,5 +217,24 @@ mod tests {
         assert_eq!(state.online_replicas(), vec![broker("b2")]);
         assert_eq!(state.replica_count(), 2);
         assert!(!state.set_state(&broker("unknown"), ReplicaState::Offline));
+    }
+
+    #[test]
+    fn heartbeat_expires_stale_replicas_and_leader() {
+        let mut state = ControllerState::new();
+        let broker_id = broker("broker-a");
+        state.register(broker_id.clone());
+        assert!(state.heartbeat(&broker_id));
+        assert!(!state.heartbeat(&broker("missing")));
+        assert!(state.elect(broker_id.clone(), 1));
+        assert_eq!(state.expire_stale(std::time::Duration::from_secs(3600)), 0);
+        assert_eq!(state.expire_stale(std::time::Duration::ZERO), 1);
+        assert!(state.leader().is_none());
+        assert!(state.online_replicas().is_empty());
+        assert!(state.heartbeat(&broker_id));
+        assert!(state.leader().is_none());
+        assert!(state.online_replicas().is_empty());
+        assert!(state.heartbeat(&broker_id));
+        assert!(state.leader().is_none());
     }
 }

@@ -777,6 +777,32 @@ pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
             }
         });
     }
+    // Optional controller heartbeat so an external mq-controller can expire a
+    // dead broker. MQ_CONTROLLER_HEARTBEAT_MS=0 disables.
+    let controller_heartbeat_ms = std::env::var("MQ_CONTROLLER_HEARTBEAT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    if controller_heartbeat_ms > 0 {
+        if let Ok(base) = std::env::var("MQ_CONTROLLER_HTTP") {
+            let cluster = config.cluster.clone();
+            let broker = format!("{}:{}", config.listen.ip(), config.listen.port());
+            tokio::spawn(async move {
+                let interval = std::time::Duration::from_millis(controller_heartbeat_ms);
+                loop {
+                    tokio::time::sleep(interval).await;
+                    let body =
+                        serde_json::json!({"cluster": cluster.clone(), "broker": broker.clone()})
+                            .to_string();
+                    let base = base.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _ = crate::admin::controller_http(&base, "POST", "/heartbeat", &body);
+                    })
+                    .await;
+                }
+            });
+        }
+    }
     // Optional automatic tiered offload: copy closed segments periodically.
     // Eviction stays an explicit admin action. MQ_TIERED_AUTO_OFFLOAD_MS=0 disables.
     // 可选自动分层下沉：周期性复制已关闭段；淘汰仍由管理端显式触发。
