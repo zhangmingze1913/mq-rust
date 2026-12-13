@@ -15,8 +15,9 @@ mod pb {
     tonic::include_proto!("apache.rocketmq.v2");
 }
 
+use pb::admin_client::AdminClient;
 use pb::messaging_service_client::MessagingServiceClient;
-use pb::{QueryRouteRequest, Resource};
+use pb::{GetProxyRuntimeStatsRequest, QueryRouteRequest, Resource};
 
 fn free_port() -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
@@ -64,6 +65,17 @@ async fn query_route_through_proxy_binary() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let channel = channel.expect("proxy should accept connections");
+    let mut admin = AdminClient::new(channel.clone());
+    let stats = admin
+        .get_proxy_runtime_stats(GetProxyRuntimeStatsRequest {})
+        .await
+        .expect("proxy runtime stats")
+        .into_inner();
+    assert_eq!(
+        stats.status.as_ref().map(|s| s.code),
+        Some(pb::Code::Ok as i32)
+    );
+    assert_eq!(stats.version, env!("CARGO_PKG_VERSION"));
     let mut client = MessagingServiceClient::new(channel);
     let response = client
         .query_route(QueryRouteRequest {

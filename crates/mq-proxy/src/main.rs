@@ -26,21 +26,33 @@ pub mod pb {
     tonic::include_proto!("apache.rocketmq.v2");
 }
 
+use pb::admin_server::{Admin, AdminServer};
 use pb::messaging_service_client::MessagingServiceClient;
 use pb::messaging_service_server::{MessagingService, MessagingServiceServer};
 use pb::Code;
 use pb::{
-    AckMessageRequest, AckMessageResponse, Address, AddressScheme, Broker,
-    ChangeInvisibleDurationRequest, ChangeInvisibleDurationResponse, EndTransactionRequest,
+    AckMessageRequest, AckMessageResponse, Address, AddressScheme, AdminSendMessageRequest,
+    AdminSendMessageResponse, Broker, ChangeInvisibleDurationRequest,
+    ChangeInvisibleDurationResponse, ChangeLogLevelRequest, ChangeLogLevelResponse,
+    DeleteSubscriptionRequest, DeleteSubscriptionResponse, DescribeGroupAccumulationRequest,
+    DescribeGroupAccumulationResponse, DescribeSubscriptionRequest, DescribeSubscriptionResponse,
+    DescribeTopicStatusRequest, DescribeTopicStatusResponse, EndTransactionRequest,
     EndTransactionResponse, Endpoints, ForwardMessageToDeadLetterQueueRequest,
-    ForwardMessageToDeadLetterQueueResponse, GetOffsetRequest, GetOffsetResponse, HeartbeatRequest,
-    HeartbeatResponse, MessageQueue, NotifyClientTerminationRequest,
-    NotifyClientTerminationResponse, Permission, PullMessageRequest, PullMessageResponse,
-    QueryAssignmentRequest, QueryAssignmentResponse, QueryOffsetRequest, QueryOffsetResponse,
-    QueryRouteRequest, QueryRouteResponse, RecallMessageRequest, RecallMessageResponse,
-    ReceiveMessageRequest, ReceiveMessageResponse, SendMessageRequest, SendMessageResponse,
-    Status as RmqStatus, SyncLiteSubscriptionRequest, SyncLiteSubscriptionResponse,
-    TelemetryCommand, UpdateOffsetRequest, UpdateOffsetResponse,
+    ForwardMessageToDeadLetterQueueResponse, GetConsumerRunningInfoRequest,
+    GetConsumerRunningInfoResponse, GetOffsetRequest, GetOffsetResponse,
+    GetProxyRuntimeStatsRequest, GetProxyRuntimeStatsResponse, GetTopicRouteRequest,
+    GetTopicRouteResponse, HeartbeatRequest, HeartbeatResponse, ListConsumerConnectionRequest,
+    ListConsumerConnectionResponse, ListMessageRequest, ListMessageResponse,
+    ListSubscriptionRequest, ListSubscriptionResponse, MessageQueue,
+    NotifyClientTerminationRequest, NotifyClientTerminationResponse, Permission,
+    PrintThreadStackTraceRequest, PrintThreadStackTraceResponse, PullMessageRequest,
+    PullMessageResponse, QueryAssignmentRequest, QueryAssignmentResponse, QueryOffsetRequest,
+    QueryOffsetResponse, QueryRouteRequest, QueryRouteResponse, QueryTimeSpanRequest,
+    QueryTimeSpanResponse, RecallMessageRequest, RecallMessageResponse, ReceiveMessageRequest,
+    ReceiveMessageResponse, ResetGroupOffsetRequest, ResetGroupOffsetResponse, SendMessageRequest,
+    SendMessageResponse, Status as RmqStatus, SyncLiteSubscriptionRequest,
+    SyncLiteSubscriptionResponse, TelemetryCommand, UpdateOffsetRequest, UpdateOffsetResponse,
+    VerifyMessageRequest, VerifyMessageResponse,
 };
 
 type Client = Arc<MessagingServiceClient<Channel>>;
@@ -113,6 +125,144 @@ impl Proxy {
 type ReceiveMessageStream = StreamOf<ReceiveMessageResponse>;
 type PullMessageStream = StreamOf<PullMessageResponse>;
 type TelemetryStream = StreamOf<TelemetryCommand>;
+
+#[tonic::async_trait]
+impl Admin for Proxy {
+    async fn get_proxy_runtime_stats(
+        &self,
+        _request: Request<GetProxyRuntimeStatsRequest>,
+    ) -> Result<Response<GetProxyRuntimeStatsResponse>, Status> {
+        Ok(Response::new(GetProxyRuntimeStatsResponse {
+            status: Some(Self::ok()),
+            proxy_name: self.broker_name.clone(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            in_tps: 0.0,
+            out_tps: 0.0,
+            connections: 0,
+            producers: 0,
+            consumers: 0,
+        }))
+    }
+
+    async fn admin_send_message(
+        &self,
+        _request: Request<AdminSendMessageRequest>,
+    ) -> Result<Response<AdminSendMessageResponse>, Status> {
+        Err(Status::unimplemented("AdminSendMessage is not implemented"))
+    }
+
+    async fn describe_topic_status(
+        &self,
+        _request: Request<DescribeTopicStatusRequest>,
+    ) -> Result<Response<DescribeTopicStatusResponse>, Status> {
+        Err(Status::unimplemented(
+            "DescribeTopicStatus is not implemented",
+        ))
+    }
+
+    async fn get_topic_route(
+        &self,
+        _request: Request<GetTopicRouteRequest>,
+    ) -> Result<Response<GetTopicRouteResponse>, Status> {
+        Err(Status::unimplemented("GetTopicRoute is not implemented"))
+    }
+
+    async fn list_subscription(
+        &self,
+        _request: Request<ListSubscriptionRequest>,
+    ) -> Result<Response<ListSubscriptionResponse>, Status> {
+        Err(Status::unimplemented("ListSubscription is not implemented"))
+    }
+
+    async fn describe_group_accumulation(
+        &self,
+        _request: Request<DescribeGroupAccumulationRequest>,
+    ) -> Result<Response<DescribeGroupAccumulationResponse>, Status> {
+        Err(Status::unimplemented(
+            "DescribeGroupAccumulation is not implemented",
+        ))
+    }
+
+    async fn query_message(
+        &self,
+        _request: Request<ListMessageRequest>,
+    ) -> Result<Response<ListMessageResponse>, Status> {
+        Err(Status::unimplemented("QueryMessage is not implemented"))
+    }
+
+    async fn change_log_level(
+        &self,
+        _request: Request<ChangeLogLevelRequest>,
+    ) -> Result<Response<ChangeLogLevelResponse>, Status> {
+        Err(Status::unimplemented("ChangeLogLevel is not implemented"))
+    }
+
+    async fn list_consumer_connection(
+        &self,
+        _request: Request<ListConsumerConnectionRequest>,
+    ) -> Result<Response<ListConsumerConnectionResponse>, Status> {
+        Err(Status::unimplemented(
+            "ListConsumerConnection is not implemented",
+        ))
+    }
+
+    async fn get_consumer_running_info(
+        &self,
+        _request: Request<GetConsumerRunningInfoRequest>,
+    ) -> Result<Response<GetConsumerRunningInfoResponse>, Status> {
+        Err(Status::unimplemented(
+            "GetConsumerRunningInfo is not implemented",
+        ))
+    }
+
+    async fn describe_subscription(
+        &self,
+        _request: Request<DescribeSubscriptionRequest>,
+    ) -> Result<Response<DescribeSubscriptionResponse>, Status> {
+        Err(Status::unimplemented(
+            "DescribeSubscription is not implemented",
+        ))
+    }
+
+    async fn delete_subscription(
+        &self,
+        _request: Request<DeleteSubscriptionRequest>,
+    ) -> Result<Response<DeleteSubscriptionResponse>, Status> {
+        Err(Status::unimplemented(
+            "DeleteSubscription is not implemented",
+        ))
+    }
+
+    async fn query_time_span(
+        &self,
+        _request: Request<QueryTimeSpanRequest>,
+    ) -> Result<Response<QueryTimeSpanResponse>, Status> {
+        Err(Status::unimplemented("QueryTimeSpan is not implemented"))
+    }
+
+    async fn print_thread_stack_trace(
+        &self,
+        _request: Request<PrintThreadStackTraceRequest>,
+    ) -> Result<Response<PrintThreadStackTraceResponse>, Status> {
+        Err(Status::unimplemented(
+            "PrintThreadStackTrace is not implemented",
+        ))
+    }
+
+    async fn verify_message(
+        &self,
+        _request: Request<VerifyMessageRequest>,
+    ) -> Result<Response<VerifyMessageResponse>, Status> {
+        Err(Status::unimplemented("VerifyMessage is not implemented"))
+    }
+
+    async fn reset_group_offset(
+        &self,
+        _request: Request<ResetGroupOffsetRequest>,
+    ) -> Result<Response<ResetGroupOffsetResponse>, Status> {
+        Err(Status::unimplemented("ResetGroupOffset is not implemented"))
+    }
+}
 
 #[tonic::async_trait]
 impl MessagingService for Proxy {
@@ -325,7 +475,8 @@ async fn main() -> anyhow::Result<()> {
         "mq-proxy listening (Phase 1 scaffolding)"
     );
     Server::builder()
-        .add_service(MessagingServiceServer::new(proxy))
+        .add_service(MessagingServiceServer::new(proxy.clone()))
+        .add_service(AdminServer::new(proxy))
         .serve(args.grpc_listen)
         .await?;
     Ok(())
