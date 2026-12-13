@@ -117,6 +117,29 @@ fn call(stream: &mut TcpStream, cmd: RemotingCommand) -> RemotingCommand {
     }
 }
 
+fn signed_extra(
+    code: i32,
+    opaque: i32,
+    access_key: &str,
+    secret: &str,
+    extras: &[(&str, &str)],
+) -> RemotingCommand {
+    let mut cmd = RemotingCommand::request(code, opaque);
+    cmd.put_ext("AccessKey", access_key);
+    for (name, value) in extras {
+        cmd.put_ext(*name, *value);
+    }
+    let mut fields: Vec<(&String, &String)> = cmd.ext_fields.as_ref().unwrap().iter().collect();
+    fields.sort_by(|a, b| a.0.cmp(b.0));
+    let values: String = fields
+        .into_iter()
+        .map(|(_, value)| value.as_str())
+        .collect();
+    let signature = mq_broker::hmac::rocketmq_signature(secret, &values, &cmd.body);
+    cmd.put_ext("Signature", &signature);
+    cmd
+}
+
 fn signed(code: i32, opaque: i32, access_key: &str, secret: &str) -> RemotingCommand {
     let mut cmd = RemotingCommand::request(code, opaque);
     cmd.put_ext("AccessKey", access_key);
@@ -178,6 +201,35 @@ fn admin_commands_require_an_admin_account() {
     // Admin: the same command is accepted (topic does not exist, still SUCCESS).
     let allowed = call(&mut stream, signed(215, 2, "admin-key", "admin-secret"));
     assert_eq!(allowed.code, response_code::SUCCESS, "allowed: {allowed:?}");
+
+    // Auth write: create/list/delete a runtime user.
+    let created = call(
+        &mut stream,
+        signed_extra(
+            3001,
+            10,
+            "admin-key",
+            "admin-secret",
+            &[("accessKey", "new-key"), ("secretKey", "new-secret")],
+        ),
+    );
+    assert_eq!(created.code, response_code::SUCCESS, "created: {created:?}");
+    let listed = call(&mut stream, signed(3005, 11, "admin-key", "admin-secret"));
+    assert_eq!(listed.code, response_code::SUCCESS, "listed: {listed:?}");
+    assert!(String::from_utf8_lossy(&listed.body).contains("new-key"));
+    let deleted = call(
+        &mut stream,
+        signed_extra(
+            3003,
+            12,
+            "admin-key",
+            "admin-secret",
+            &[("accessKey", "new-key")],
+        ),
+    );
+    assert_eq!(deleted.code, response_code::SUCCESS, "deleted: {deleted:?}");
+    let listed = call(&mut stream, signed(3005, 13, "admin-key", "admin-secret"));
+    assert!(!String::from_utf8_lossy(&listed.body).contains("new-key"));
 
     // Heartbeat (34) must not be admin-gated: consumers/producers use it.
     let beat = call(&mut stream, signed(34, 20, "user-key", "user-secret"));

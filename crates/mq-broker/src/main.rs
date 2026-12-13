@@ -1192,6 +1192,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         acl_keys,
         acl_secrets,
         acl_policy,
+        acl_runtime_path: Some(acl_runtime_path.clone()),
         trace,
         tls_cert: args.tls_cert.clone(),
         tls_key: args.tls_key.clone(),

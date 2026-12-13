@@ -122,6 +122,8 @@ pub struct BrokerConfig {
     pub acl_keys: Arc<Vec<String>>,
     pub acl_secrets: Arc<std::collections::HashMap<String, String>>,
     pub acl_policy: Option<Arc<std::sync::RwLock<crate::acl::AclPolicy>>>,
+    /// Sidecar file for runtime ACL account changes. 运行期 ACL 账户变更的持久化文件。
+    pub acl_runtime_path: Option<std::path::PathBuf>,
     pub trace: Arc<crate::trace::TraceLog>,
     pub tls_cert: Option<String>,
     pub tls_key: Option<String>,
@@ -1287,6 +1289,18 @@ fn lite_subscriptions() -> &'static mq_lite::LiteSubscriptionRegistry {
             .unwrap_or(100_000);
         mq_lite::LiteSubscriptionRegistry::new(quota)
     })
+}
+
+/// Persist runtime ACL accounts to the configured sidecar file.
+/// 将运行期 ACL 账户写入配置文件。
+fn persist_acl_runtime(config: &BrokerConfig) {
+    let (Some(path), Some(policy)) = (&config.acl_runtime_path, &config.acl_policy) else {
+        return;
+    };
+    let accounts = policy.read().unwrap().runtime_snapshot();
+    if let Ok(bytes) = serde_json::to_vec(&accounts) {
+        let _ = std::fs::write(path, bytes);
+    }
 }
 
 /// Active timer engine: F (file timing wheel, the implemented one) or R (RocksDB,
@@ -3938,6 +3952,52 @@ async fn handle_command(
                 RemotingCommand::response(response_code::SUCCESS, opaque)
                     .with_body(bytes::Bytes::from(body)),
             ))
+        }
+        request_code::AUTH_CREATE_USER | request_code::AUTH_UPDATE_USER => {
+            let target = ext
+                .and_then(|fields| fields.get("accessKey"))
+                .map(String::as_str)
+                .unwrap_or_default();
+            let secret = ext
+                .and_then(|fields| fields.get("secretKey"))
+                .map(String::as_str)
+                .unwrap_or_default();
+            match (&config.acl_policy, target.is_empty() || secret.is_empty()) {
+                (Some(policy), false) => {
+                    policy
+                        .write()
+                        .unwrap()
+                        .upsert_account(target, secret, false);
+                    persist_acl_runtime(config);
+                    Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
+                }
+                _ => Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("acl policy and accessKey/secretKey are required"),
+                )),
+            }
+        }
+        request_code::AUTH_DELETE_USER => {
+            let target = ext
+                .and_then(|fields| fields.get("accessKey"))
+                .map(String::as_str)
+                .unwrap_or_default();
+            match &config.acl_policy {
+                Some(policy) if !target.is_empty() => {
+                    let removed = policy.write().unwrap().remove_account(target);
+                    persist_acl_runtime(config);
+                    Ok(Some(if removed {
+                        RemotingCommand::response(response_code::SUCCESS, opaque)
+                    } else {
+                        RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                            .with_remark("user not found")
+                    }))
+                }
+                _ => Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("acl policy and accessKey are required"),
+                )),
+            }
         }
         request_code::AUTH_LIST_USER | request_code::AUTH_GET_USER => {
             let body = config
