@@ -20,11 +20,13 @@ mod pb {
     tonic::include_proto!("apache.rocketmq.v2");
 }
 
+use pb::admin_client::AdminClient;
 use pb::messaging_service_client::MessagingServiceClient;
 use pb::receive_message_response::Content;
 use pb::{
-    AckMessageEntry, AckMessageRequest, FilterExpression, FilterType, Message,
-    QueryRouteRequest, ReceiveMessageRequest, Resource, SendMessageRequest, SystemProperties,
+    AckMessageEntry, AckMessageRequest, AdminSendMessageRequest, FilterExpression, FilterType,
+    Message, QueryRouteRequest, ReceiveMessageRequest, Resource, SendMessageRequest,
+    SystemProperties,
 };
 
 fn free_port() -> u16 {
@@ -135,6 +137,7 @@ async fn proxy_forwards_send_receive_ack() {
     let _guard = child;
 
     let proxy_channel = wait_channel(&proxy_url).await;
+    let mut admin = AdminClient::new(proxy_channel.clone());
     let mut client = MessagingServiceClient::new(proxy_channel);
 
     let route = client
@@ -214,4 +217,24 @@ async fn proxy_forwards_send_receive_ack() {
         .unwrap()
         .into_inner();
     assert_eq!(ack.status.unwrap().code, pb::Code::Ok as i32);
+
+    let admin_sent = admin
+        .admin_send_message(AdminSendMessageRequest {
+            topic: Some(Resource {
+                resource_namespace: "".into(),
+                name: "ProxyPopTopic".into(),
+            }),
+            tag: Some("admin".into()),
+            key: Some("admin-key".into()),
+            body: b"admin-body".to_vec(),
+            ..Default::default()
+        })
+        .await
+        .expect("admin send")
+        .into_inner();
+    assert_eq!(
+        admin_sent.status.as_ref().map(|status| status.code),
+        Some(pb::Code::Ok as i32)
+    );
+    assert!(!admin_sent.message_id.is_empty());
 }

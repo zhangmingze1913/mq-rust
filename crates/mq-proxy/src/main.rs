@@ -146,9 +146,39 @@ impl Admin for Proxy {
 
     async fn admin_send_message(
         &self,
-        _request: Request<AdminSendMessageRequest>,
+        request: Request<AdminSendMessageRequest>,
     ) -> Result<Response<AdminSendMessageResponse>, Status> {
-        Err(Status::unimplemented("AdminSendMessage is not implemented"))
+        let request = request.into_inner();
+        let message = pb::Message {
+            topic: request.topic,
+            user_properties: request.user_properties,
+            system_properties: Some(pb::SystemProperties {
+                tag: request.tag,
+                keys: request.key.into_iter().collect(),
+                message_type: MessageType::Normal as i32,
+                ..Default::default()
+            }),
+            body: request.body,
+        };
+        let mut client = (*self.client).clone();
+        let response = client
+            .send_message(Request::new(SendMessageRequest {
+                messages: vec![message],
+            }))
+            .await?
+            .into_inner();
+        let entry = response.entries.first();
+        Ok(Response::new(AdminSendMessageResponse {
+            status: Some(
+                entry
+                    .and_then(|entry| entry.status.clone())
+                    .or(response.status)
+                    .unwrap_or_else(Self::ok),
+            ),
+            message_id: entry
+                .map(|entry| entry.message_id.clone())
+                .unwrap_or_default(),
+        }))
     }
 
     async fn describe_topic_status(
