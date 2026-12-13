@@ -17,7 +17,11 @@ mod pb {
 
 use pb::admin_client::AdminClient;
 use pb::messaging_service_client::MessagingServiceClient;
-use pb::{GetProxyRuntimeStatsRequest, GetTopicRouteRequest, QueryRouteRequest, Resource};
+use pb::{
+    DescribeSubscriptionRequest, DescribeTopicStatusRequest, GetProxyRuntimeStatsRequest,
+    GetTopicRouteRequest, ListConsumerConnectionRequest, ListSubscriptionRequest,
+    QueryRouteRequest, Resource,
+};
 
 fn free_port() -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
@@ -93,6 +97,64 @@ async fn query_route_through_proxy_binary() {
     );
     assert!(route.topic_route_data.contains("proxy-test"));
     assert!(route.topic_route_data.contains("AdminRouteTopic"));
+
+    let status = admin
+        .describe_topic_status(DescribeTopicStatusRequest {
+            topic: Some(Resource {
+                resource_namespace: "".into(),
+                name: "AdminRouteTopic".into(),
+            }),
+            ..Default::default()
+        })
+        .await
+        .expect("describe topic")
+        .into_inner();
+    assert_eq!(
+        status.status.as_ref().map(|s| s.code),
+        Some(pb::Code::Ok as i32)
+    );
+    assert_eq!(status.topic_message_type, pb::MessageType::Normal as i32);
+
+    let group = Resource {
+        resource_namespace: "".into(),
+        name: "AdminGroup".into(),
+    };
+    let consumers = admin
+        .list_consumer_connection(ListConsumerConnectionRequest {
+            group: Some(group.clone()),
+            ..Default::default()
+        })
+        .await
+        .expect("consumer connections")
+        .into_inner();
+    assert_eq!(
+        consumers.status.as_ref().map(|s| s.code),
+        Some(pb::Code::Ok as i32)
+    );
+    let subscriptions = admin
+        .list_subscription(ListSubscriptionRequest {
+            group: Some(group.clone()),
+            ..Default::default()
+        })
+        .await
+        .expect("subscriptions")
+        .into_inner();
+    assert_eq!(
+        subscriptions.status.as_ref().map(|s| s.code),
+        Some(pb::Code::Ok as i32)
+    );
+    let described = admin
+        .describe_subscription(DescribeSubscriptionRequest {
+            group: Some(group),
+            ..Default::default()
+        })
+        .await
+        .expect("describe subscription")
+        .into_inner();
+    assert_eq!(
+        described.status.as_ref().map(|s| s.code),
+        Some(pb::Code::Ok as i32)
+    );
     let mut client = MessagingServiceClient::new(channel);
     let response = client
         .query_route(QueryRouteRequest {

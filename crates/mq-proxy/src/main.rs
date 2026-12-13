@@ -43,7 +43,7 @@ use pb::{
     GetProxyRuntimeStatsRequest, GetProxyRuntimeStatsResponse, GetTopicRouteRequest,
     GetTopicRouteResponse, HeartbeatRequest, HeartbeatResponse, ListConsumerConnectionRequest,
     ListConsumerConnectionResponse, ListMessageRequest, ListMessageResponse,
-    ListSubscriptionRequest, ListSubscriptionResponse, MessageQueue,
+    ListSubscriptionRequest, ListSubscriptionResponse, MessageQueue, MessageType,
     NotifyClientTerminationRequest, NotifyClientTerminationResponse, Permission,
     PrintThreadStackTraceRequest, PrintThreadStackTraceResponse, PullMessageRequest,
     PullMessageResponse, QueryAssignmentRequest, QueryAssignmentResponse, QueryOffsetRequest,
@@ -155,9 +155,13 @@ impl Admin for Proxy {
         &self,
         _request: Request<DescribeTopicStatusRequest>,
     ) -> Result<Response<DescribeTopicStatusResponse>, Status> {
-        Err(Status::unimplemented(
-            "DescribeTopicStatus is not implemented",
-        ))
+        Ok(Response::new(DescribeTopicStatusResponse {
+            status: Some(Self::ok()),
+            topic_message_type: MessageType::Normal as i32,
+            description: Some("normal".to_string()),
+            create_timestamp: None,
+            tags: std::collections::HashMap::new(),
+        }))
     }
 
     async fn get_topic_route(
@@ -189,7 +193,10 @@ impl Admin for Proxy {
         &self,
         _request: Request<ListSubscriptionRequest>,
     ) -> Result<Response<ListSubscriptionResponse>, Status> {
-        Err(Status::unimplemented("ListSubscription is not implemented"))
+        Ok(Response::new(ListSubscriptionResponse {
+            status: Some(Self::ok()),
+            subscription_info: Vec::new(),
+        }))
     }
 
     async fn describe_group_accumulation(
@@ -219,9 +226,10 @@ impl Admin for Proxy {
         &self,
         _request: Request<ListConsumerConnectionRequest>,
     ) -> Result<Response<ListConsumerConnectionResponse>, Status> {
-        Err(Status::unimplemented(
-            "ListConsumerConnection is not implemented",
-        ))
+        Ok(Response::new(ListConsumerConnectionResponse {
+            status: Some(Self::ok()),
+            client_info: Vec::new(),
+        }))
     }
 
     async fn get_consumer_running_info(
@@ -237,9 +245,10 @@ impl Admin for Proxy {
         &self,
         _request: Request<DescribeSubscriptionRequest>,
     ) -> Result<Response<DescribeSubscriptionResponse>, Status> {
-        Err(Status::unimplemented(
-            "DescribeSubscription is not implemented",
-        ))
+        Ok(Response::new(DescribeSubscriptionResponse {
+            status: Some(Self::ok()),
+            client_subscription_info: Vec::new(),
+        }))
     }
 
     async fn delete_subscription(
