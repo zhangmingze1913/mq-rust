@@ -20,7 +20,7 @@ use pb::messaging_service_client::MessagingServiceClient;
 use pb::{
     DescribeSubscriptionRequest, DescribeTopicStatusRequest, GetProxyRuntimeStatsRequest,
     GetTopicRouteRequest, ListConsumerConnectionRequest, ListSubscriptionRequest,
-    QueryRouteRequest, Resource,
+    PrintThreadStackTraceRequest, QueryRouteRequest, Resource,
 };
 
 fn free_port() -> u16 {
@@ -155,6 +155,22 @@ async fn query_route_through_proxy_binary() {
         described.status.as_ref().map(|s| s.code),
         Some(pb::Code::Ok as i32)
     );
+    let trace = admin
+        .print_thread_stack_trace(PrintThreadStackTraceRequest {
+            ..Default::default()
+        })
+        .await
+        .expect("thread trace")
+        .into_inner();
+    assert_eq!(
+        trace.status.as_ref().map(|s| s.code),
+        Some(pb::Code::Ok as i32)
+    );
+    assert!(trace
+        .thread_stack_trace
+        .as_deref()
+        .unwrap_or_default()
+        .contains("mqproxy"));
     let mut client = MessagingServiceClient::new(channel);
     let response = client
         .query_route(QueryRouteRequest {

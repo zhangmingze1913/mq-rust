@@ -301,9 +301,10 @@ impl Admin for Proxy {
         &self,
         _request: Request<PrintThreadStackTraceRequest>,
     ) -> Result<Response<PrintThreadStackTraceResponse>, Status> {
-        Err(Status::unimplemented(
-            "PrintThreadStackTrace is not implemented",
-        ))
+        Ok(Response::new(PrintThreadStackTraceResponse {
+            status: Some(Self::ok()),
+            thread_stack_trace: Some(format!("{:?}", std::backtrace::Backtrace::force_capture())),
+        }))
     }
 
     async fn verify_message(
