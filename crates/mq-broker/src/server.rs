@@ -805,6 +805,25 @@ pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
             });
         }
     }
+    // Optional Remoting controller registration (5.5.1 1003). Retries so a
+    // restarted controller gets the broker back. 可选 Remoting controller 注册。
+    if let Ok(controller) = std::env::var("MQ_CONTROLLER_REMOTING") {
+        let cluster = config.cluster.clone();
+        let broker_name = config.broker_name.clone();
+        tokio::spawn(async move {
+            loop {
+                let controller = controller.clone();
+                let cluster = cluster.clone();
+                let broker_name = broker_name.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    register_with_remoting_controller(&controller, &cluster, &broker_name)
+                })
+                .await;
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+        });
+    }
+
     // Optional automatic tiered offload: copy closed segments periodically.
     // Eviction stays an explicit admin action. MQ_TIERED_AUTO_OFFLOAD_MS=0 disables.
     // 可选自动分层下沉：周期性复制已关闭段；淘汰仍由管理端显式触发。
@@ -1289,6 +1308,41 @@ fn lite_subscriptions() -> &'static mq_lite::LiteSubscriptionRegistry {
             .unwrap_or(100_000);
         mq_lite::LiteSubscriptionRegistry::new(quota)
     })
+}
+
+/// Send CONTROLLER_REGISTER_BROKER(1003) to a Remoting controller.
+/// 向 Remoting controller 发送 1003 注册。
+fn register_with_remoting_controller(addr: &str, cluster: &str, broker_name: &str) -> bool {
+    use std::io::{Read, Write};
+    let Ok(mut stream) = std::net::TcpStream::connect(addr) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+    let mut request = RemotingCommand::request(request_code::CONTROLLER_REGISTER_BROKER, 1);
+    request.put_ext("cluster", cluster);
+    request.put_ext("brokerName", broker_name);
+    let Ok(bytes) = request.encode() else {
+        return false;
+    };
+    if stream.write_all(&bytes).is_err() {
+        return false;
+    }
+    let mut buffer = bytes::BytesMut::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let Ok(read) = stream.read(&mut chunk) else {
+            return false;
+        };
+        if read == 0 {
+            return false;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Ok(Some(frame)) = mq_protocol::decode_frame(&mut buffer) {
+            if let Ok(response) = RemotingCommand::decode(frame) {
+                return response.code == response_code::SUCCESS;
+            }
+        }
+    }
 }
 
 /// Persist runtime ACL accounts to the configured sidecar file.
@@ -4019,7 +4073,10 @@ async fn handle_command(
                         .unwrap()
                         .upsert_account(target, secret, false);
                     persist_acl_runtime(config);
-                    Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
+                    Ok(Some(RemotingCommand::response(
+                        response_code::SUCCESS,
+                        opaque,
+                    )))
                 }
                 _ => Ok(Some(
                     RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
