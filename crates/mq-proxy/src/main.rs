@@ -52,8 +52,8 @@ use pb::{
     PullMessageResponse, QueryAssignmentRequest, QueryAssignmentResponse, QueryOffsetRequest,
     QueryOffsetResponse, QueryRouteRequest, QueryRouteResponse, QueryTimeSpanRequest,
     QueryTimeSpanResponse, RecallMessageRequest, RecallMessageResponse, ReceiveMessageRequest,
-    ReceiveMessageResponse, ResetGroupOffsetRequest, ResetGroupOffsetResponse, SendMessageRequest,
-    SendMessageResponse, Status as RmqStatus, SyncLiteSubscriptionRequest,
+    ReceiveMessageResponse, ResetGroupOffsetRequest, ResetGroupOffsetResponse, Resource,
+    SendMessageRequest, SendMessageResponse, Status as RmqStatus, SyncLiteSubscriptionRequest,
     SyncLiteSubscriptionResponse, TelemetryCommand, UpdateOffsetRequest, UpdateOffsetResponse,
     VerifyMessageRequest, VerifyMessageResponse,
 };
@@ -78,6 +78,11 @@ struct Args {
     /// 面向 5.x 客户端的 gRPC 监听地址。
     #[arg(long, default_value = "0.0.0.0:8080")]
     grpc_listen: SocketAddr,
+
+    /// Optional broker admin HTTP base for QueryMessage.
+    /// 可选 broker admin HTTP 地址，用于 QueryMessage。
+    #[arg(long)]
+    broker_admin: Option<String>,
 
     /// Upstream broker gRPC endpoint, e.g. http://127.0.0.1:8081.
     /// 上游 broker 的 gRPC 地址，例如 http://127.0.0.1:8081。
@@ -104,9 +109,48 @@ struct Proxy {
     broker_host: String,
     broker_port: i32,
     queues: i32,
+    broker_admin: Option<String>,
 }
 
 impl Proxy {
+    async fn admin_get(&self, path: &str) -> Result<serde_json::Value, Status> {
+        let Some(base) = self.broker_admin.clone() else {
+            return Err(Status::failed_precondition(
+                "proxy started without --broker-admin",
+            ));
+        };
+        let path = path.to_string();
+        tokio::task::spawn_blocking(move || {
+            use std::io::{Read, Write};
+            let host = base.trim_start_matches("http://");
+            let mut stream = std::net::TcpStream::connect(host)
+                .map_err(|err| Status::unavailable(err.to_string()))?;
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+                .ok();
+            write!(
+                stream,
+                "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+            )
+            .map_err(|err| Status::internal(err.to_string()))?;
+            let mut raw = Vec::new();
+            stream
+                .read_to_end(&mut raw)
+                .map_err(|err| Status::internal(err.to_string()))?;
+            let text = String::from_utf8_lossy(&raw);
+            let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+            if !head.starts_with("HTTP/1.1 200") {
+                return Err(Status::internal(format!(
+                    "broker admin returned {}",
+                    head.lines().next().unwrap_or("")
+                )));
+            }
+            serde_json::from_str(body).map_err(|err| Status::internal(err.to_string()))
+        })
+        .await
+        .map_err(|err| Status::internal(err.to_string()))?
+    }
+
     fn ok() -> RmqStatus {
         RmqStatus {
             code: Code::Ok as i32,
@@ -247,9 +291,57 @@ impl Admin for Proxy {
 
     async fn query_message(
         &self,
-        _request: Request<ListMessageRequest>,
+        request: Request<ListMessageRequest>,
     ) -> Result<Response<ListMessageResponse>, Status> {
-        Err(Status::unimplemented("QueryMessage is not implemented"))
+        use pb::list_message_request::SearchKey;
+        let request = request.into_inner();
+        let topic = request
+            .topic
+            .as_ref()
+            .map(|resource| resource.name.clone())
+            .unwrap_or_default();
+        let Some(SearchKey::MessageKey(key)) = request.search_key else {
+            return Err(Status::unimplemented(
+                "QueryMessage currently supports message_key only",
+            ));
+        };
+        let max = request.max_message_nums.max(1);
+        let body = self
+            .admin_get(&format!(
+                "/messages/query?topic={topic}&key={key}&max={max}"
+            ))
+            .await?;
+        let messages: Vec<pb::Message> = body["messages"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .map(|item| pb::Message {
+                        topic: Some(Resource {
+                            resource_namespace: String::new(),
+                            name: item["topic"].as_str().unwrap_or(&topic).to_string(),
+                        }),
+                        user_properties: std::collections::HashMap::new(),
+                        system_properties: Some(pb::SystemProperties {
+                            message_id: item["msg_id"].as_str().unwrap_or_default().to_string(),
+                            queue_id: item["queue_id"].as_i64().unwrap_or(0) as i32,
+                            queue_offset: item["queue_offset"].as_i64(),
+                            ..Default::default()
+                        }),
+                        body: item["body"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .as_bytes()
+                            .to_vec(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Response::new(ListMessageResponse {
+            status: Some(Self::ok()),
+            messages,
+            scroll_id: String::new(),
+        }))
     }
 
     async fn change_log_level(
@@ -548,6 +640,7 @@ async fn main() -> anyhow::Result<()> {
         broker_host,
         broker_port,
         queues: args.queues.max(1),
+        broker_admin: args.broker_admin.clone(),
     };
     tracing::info!(
         listen = %args.grpc_listen,

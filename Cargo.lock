@@ -1036,6 +1036,7 @@ dependencies = [
  "mq-broker",
  "prost",
  "prost-types",
+ "serde_json",
  "tokio",
  "tokio-stream",
  "tonic",

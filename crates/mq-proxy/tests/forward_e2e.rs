@@ -21,12 +21,13 @@ mod pb {
 }
 
 use pb::admin_client::AdminClient;
+use pb::list_message_request::SearchKey;
 use pb::messaging_service_client::MessagingServiceClient;
 use pb::receive_message_response::Content;
 use pb::{
     AckMessageEntry, AckMessageRequest, AdminSendMessageRequest, FilterExpression, FilterType,
-    Message, QueryRouteRequest, ReceiveMessageRequest, Resource, SendMessageRequest,
-    SystemProperties,
+    ListMessageRequest, Message, QueryRouteRequest, ReceiveMessageRequest, Resource,
+    SendMessageRequest, SystemProperties,
 };
 
 fn free_port() -> u16 {
@@ -98,6 +99,21 @@ fn test_message(topic: &str) -> Message {
 async fn proxy_forwards_send_receive_ack() {
     let broker_port = free_port();
     let proxy_port = free_port();
+    let admin_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let admin_port = admin_listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = admin_listener.accept() {
+            use std::io::{Read, Write};
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"count":1,"messages":[{"msg_id":"Q1","topic":"ProxyPopTopic","queue_id":0,"queue_offset":1,"body":"admin-body"}]}"#;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
     let broker_addr: std::net::SocketAddr = format!("127.0.0.1:{broker_port}").parse().unwrap();
     let broker_url = format!("http://127.0.0.1:{broker_port}");
     let proxy_url = format!("http://127.0.0.1:{proxy_port}");
@@ -130,6 +146,8 @@ async fn proxy_forwards_send_receive_ack() {
             "proxy-e2e",
             "--queues",
             "2",
+            "--broker-admin",
+            &format!("http://127.0.0.1:{admin_port}"),
         ])
         .kill_on_drop(true)
         .spawn()
@@ -237,4 +255,24 @@ async fn proxy_forwards_send_receive_ack() {
         Some(pb::Code::Ok as i32)
     );
     assert!(!admin_sent.message_id.is_empty());
+
+    let queried = admin
+        .query_message(ListMessageRequest {
+            topic: Some(Resource {
+                resource_namespace: "".into(),
+                name: "ProxyPopTopic".into(),
+            }),
+            max_message_nums: 1,
+            search_key: Some(SearchKey::MessageKey("admin-key".into())),
+            ..Default::default()
+        })
+        .await
+        .expect("query message")
+        .into_inner();
+    assert_eq!(
+        queried.status.as_ref().map(|status| status.code),
+        Some(pb::Code::Ok as i32)
+    );
+    assert_eq!(queried.messages.len(), 1);
+    assert_eq!(queried.messages[0].body, b"admin-body");
 }
