@@ -905,6 +905,10 @@ dependencies = [
 [[package]]
 name = "mq-auth"
 version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "mq-broker"

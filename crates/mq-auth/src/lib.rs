@@ -10,6 +10,9 @@
 //! 资源上授予若干动作，评估器给出明确 Allow/Deny（默认 Deny）。本 crate 建模该核心；
 //! 认证 provider（静态凭证、mTLS 上下文）与 broker 接入在后续步骤完成。
 
+pub mod policy;
+pub use policy::Acl2Policy;
+
 use std::collections::HashSet;
 
 /// Action requested on a resource.
