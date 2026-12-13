@@ -644,6 +644,22 @@ fn remoting_pop_ack_and_change_invisible() {
     let metrics: serde_json::Value = serde_json::from_slice(&metrics.body).unwrap();
     assert!(metrics.get("timerDeliverTotal").is_some());
     assert!(metrics.get("lastReadTimeMs").is_some());
+    assert_eq!(metrics.get("engine").and_then(|v| v.as_str()), Some("F"));
+
+    // SWITCH_TIMER_ENGINE: F is the implemented engine, R is unavailable.
+    let mut switch = RemotingCommand::request(request_code::SWITCH_TIMER_ENGINE, 28);
+    switch.put_ext("E_T", "F");
+    let switched = runtime.block_on(invoke(&addr, switch)).expect("switch F");
+    assert_eq!(switched.code, response_code::SUCCESS);
+    let mut switch = RemotingCommand::request(request_code::SWITCH_TIMER_ENGINE, 29);
+    switch.put_ext("E_T", "R");
+    let rejected = runtime.block_on(invoke(&addr, switch)).expect("switch R");
+    assert_ne!(rejected.code, response_code::SUCCESS);
+    assert!(rejected
+        .remark
+        .as_deref()
+        .unwrap_or_default()
+        .contains("timerRocksDBEnable"));
 
     // Delayed delivery: a message with __STARTDELIVERTIME is invisible until due,
     // then the delayed loop appends it and the metric advances.

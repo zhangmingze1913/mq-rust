@@ -364,6 +364,9 @@ pub mod request_code {
     // 5.x 定时器管理：checkpoint 与 metrics。
     pub const GET_TIMER_CHECK_POINT: i32 = 60;
     pub const GET_TIMER_METRICS: i32 = 61;
+    // 5.x timer engine switch: ext `E_T` = F (file wheel) or R (RocksDB).
+    // 5.x 定时引擎切换：ext `E_T` = F（文件时间轮）或 R（RocksDB）。
+    pub const SWITCH_TIMER_ENGINE: i32 = 5001;
     // 5.x lite POP: no queueId, the broker fans out over the group's lite topics.
     // 5.x lite POP：无 queueId，broker 按该组订阅的 lite topic 展开。
     pub const POP_LITE_MESSAGE: i32 = 200070;

@@ -1197,6 +1197,42 @@ fn lite_subscriptions() -> &'static mq_lite::LiteSubscriptionRegistry {
     })
 }
 
+/// Active timer engine: F (file timing wheel, the implemented one) or R (RocksDB,
+/// not available in this build).
+/// 当前定时引擎：F（已实现的文件时间轮）或 R（本构建不可用的 RocksDB）。
+fn timer_engine() -> &'static std::sync::Mutex<String> {
+    static ENGINE: std::sync::OnceLock<std::sync::Mutex<String>> = std::sync::OnceLock::new();
+    ENGINE.get_or_init(|| {
+        let engine = std::env::var("MQ_TIMER_ENGINE")
+            .ok()
+            .filter(|value| value == "R" || value == "F")
+            .unwrap_or_else(|| "F".to_string());
+        std::sync::Mutex::new(engine)
+    })
+}
+
+/// SWITCH_TIMER_ENGINE (5001): accept `E_T=F`; reject `E_T=R` because this build
+/// has no RocksDB timeline store.
+/// SWITCH_TIMER_ENGINE（5001）：接受 `E_T=F`；因无 RocksDB timeline store 拒绝 `E_T=R`。
+fn handle_switch_timer_engine(
+    ext: Option<&std::collections::BTreeMap<String, String>>,
+    opaque: i32,
+) -> RemotingCommand {
+    let engine = pop_ext(ext, "E_T");
+    match engine.as_str() {
+        "F" => {
+            *timer_engine().lock().expect("timer engine lock") = "F".to_string();
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.remark = Some("switch timer engine success".to_string());
+            resp
+        }
+        "R" => RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+            .with_remark("timerRocksDBEnable must be configured true when broker start"),
+        _ => RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+            .with_remark("param error"),
+    }
+}
+
 /// Last timestamp processed by the delayed-message loop.
 /// 延迟消息循环最近处理的时间戳。
 static TIMER_CHECKPOINT_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
@@ -1240,6 +1276,7 @@ fn handle_timer_metrics(opaque: i32) -> RemotingCommand {
     resp.body = serde_json::to_vec(&serde_json::json!({
         "timerDeliverTotal": TIMER_DELIVERED_TOTAL.load(std::sync::atomic::Ordering::Relaxed),
         "lastReadTimeMs": TIMER_CHECKPOINT_MS.load(std::sync::atomic::Ordering::Relaxed),
+        "engine": timer_engine().lock().expect("timer engine lock").clone(),
     }))
     .unwrap_or_default()
     .into();
@@ -2989,6 +3026,7 @@ async fn handle_command(
             Ok(Some(resp))
         }
         request_code::GET_TIMER_CHECK_POINT => Ok(Some(handle_timer_checkpoint(opaque))),
+        request_code::SWITCH_TIMER_ENGINE => Ok(Some(handle_switch_timer_engine(ext, opaque))),
         request_code::GET_TIMER_METRICS => Ok(Some(handle_timer_metrics(opaque))),
         request_code::SET_MESSAGE_REQUEST_MODE => Ok(Some(handle_set_message_request_mode(
             config, &cmd.body, opaque,

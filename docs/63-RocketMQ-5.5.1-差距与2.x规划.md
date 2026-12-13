@@ -256,6 +256,9 @@
   e2e 覆盖小段轮转后淘汰；冷读回源可继续读取被淘汰段；
   `MQ_TIERED_AUTO_OFFLOAD_MS` 可启用后台周期下沉；`MQ_TIERED_AUTO_EVICT_MS` +
   `MQ_TIERED_ALLOW_EVICT=1` 可启用后台淘汰，`MQ_TIERED_EVICT_MIN_AGE_MS` 保护新段；
+- `SWITCH_TIMER_ENGINE(5001)`：接受 `E_T=F`（文件时间轮，当前实现），
+  `E_T=R`（RocksDB timeline）因无 store 返回失败；`GET_TIMER_METRICS` 暴露 engine；
+  e2e 覆盖；
 - Timer 管理面：`GET_TIMER_CHECK_POINT(60)` 返回 56 字节 TimerCheckpoint 布局，
   `GET_TIMER_METRICS(61)` 返回 JSON 计数；延迟投递循环每 200ms 更新
   checkpoint/投递总数；e2e 覆盖到期前不可见、到期后投递、metrics 递增；
