@@ -744,6 +744,22 @@ fn remoting_pop_ack_and_change_invisible() {
     let sub = runtime.block_on(invoke(&addr, sub)).expect("query subscription");
     assert_eq!(sub.code, response_code::SUBSCRIPTION_GROUP_NOT_EXIST);
 
+    // 200073/200079: lite unsubscribe and dispatch trigger.
+    let mut unsubscribe = RemotingCommand::request(request_code::NOTIFY_UNSUBSCRIBE_LITE, 87);
+    unsubscribe.put_ext("group", "lite-group");
+    unsubscribe.put_ext("bindTopic", "lite-bind");
+    unsubscribe.put_ext("liteTopic", "lite-a");
+    assert_eq!(
+        runtime.block_on(invoke(&addr, unsubscribe)).expect("lite unsubscribe").code,
+        response_code::SUCCESS
+    );
+    let mut trigger = RemotingCommand::request(request_code::TRIGGER_LITE_DISPATCH, 88);
+    trigger.put_ext("group", "lite-group");
+    trigger.put_ext("bindTopic", "lite-bind");
+    let trigger = runtime.block_on(invoke(&addr, trigger)).expect("lite trigger");
+    assert_eq!(trigger.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&trigger.body).contains("liteTopics"));
+
     // 354/355: RocksDB backend status is explicitly disabled.
     let progress = runtime
         .block_on(invoke(

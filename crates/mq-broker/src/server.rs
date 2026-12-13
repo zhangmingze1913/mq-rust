@@ -4020,6 +4020,69 @@ async fn handle_command(
             *config.cold_data_flow_ctr.write().unwrap() = serde_json::json!({});
             Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
         }
+        request_code::NOTIFY_UNSUBSCRIBE_LITE => {
+            let group = ext
+                .and_then(|fields| fields.get("group").or_else(|| fields.get("consumerGroup")))
+                .map(String::as_str)
+                .unwrap_or_default();
+            let bind = ext
+                .and_then(|fields| fields.get("bindTopic"))
+                .map(String::as_str)
+                .unwrap_or_default();
+            let lite_topic = ext
+                .and_then(|fields| fields.get("liteTopic"))
+                .map(String::as_str)
+                .unwrap_or_default();
+            if group.is_empty() || bind.is_empty() || lite_topic.is_empty() {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                        .with_remark("group/bindTopic/liteTopic are required"),
+                ));
+            }
+            config.store.sync_lite_subscription(
+                group,
+                bind,
+                "PARTIAL_REMOVE",
+                &[lite_topic.to_string()],
+            );
+            lite_events().publish(mq_lite::LiteEvent {
+                group: group.to_string(),
+                topic: bind.to_string(),
+                action: "PARTIAL_REMOVE".to_string(),
+                lite_topics: vec![lite_topic.to_string()],
+            });
+            Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
+        }
+        request_code::TRIGGER_LITE_DISPATCH => {
+            let group = ext
+                .and_then(|fields| fields.get("group").or_else(|| fields.get("consumerGroup")))
+                .map(String::as_str)
+                .unwrap_or_default();
+            let bind = ext
+                .and_then(|fields| fields.get("bindTopic"))
+                .map(String::as_str)
+                .unwrap_or_default();
+            let lite_topics = if group.is_empty() || bind.is_empty() {
+                Vec::new()
+            } else {
+                config.store.lite_subscriptions(group, bind)
+            };
+            lite_events().publish(mq_lite::LiteEvent {
+                group: group.to_string(),
+                topic: bind.to_string(),
+                action: "TRIGGER".to_string(),
+                lite_topics: lite_topics.clone(),
+            });
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.body = serde_json::to_vec(&serde_json::json!({
+                "group": group,
+                "bindTopic": bind,
+                "liteTopics": lite_topics,
+            }))
+            .unwrap_or_default()
+            .into();
+            Ok(Some(resp))
+        }
         request_code::CHECK_ROCKSDB_CQ_WRITE_PROGRESS => {
             let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
             resp.body = serde_json::to_vec(&serde_json::json!({
