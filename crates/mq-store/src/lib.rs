@@ -14,6 +14,9 @@ use mq_common::{MqError, Result};
 
 pub mod index;
 pub use index::{IndexFile, IndexHit};
+#[cfg(feature = "rocksdb")]
+pub mod rocks_cq;
+
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};

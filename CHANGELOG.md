@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0-dev
+
+- `mq-store` 新增可选 `rocksdb` feature：`RocksCq`（open/put/get/delete/entries/flush）
+  与单元测试；默认构建不启用，尚未接入 broker CQ 主路径。
+- 435 tests（默认 feature），`cargo test -p mq-store --features rocksdb` 34 tests。
+
+
 ## 2.0.0 — 2026-12-14
 
 2.0 GA：文件 CQ/时间轮、HTTP+Remoting controller、冷数据管理面、Proxy Admin 16/16、
