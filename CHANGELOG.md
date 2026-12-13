@@ -13,9 +13,9 @@ mTLS 身份上下文、DLedger/controller Raft 复制、完整 5.5.1 Proxy/RPC �
 GA 门槛与 beta.2 计划见 [docs/66](docs/66-2.0-GA门槛与beta2计划.md)：RocksDB CQ/timeline、
 DLedger wire protocol、Proxy Admin RPC 仍是明确阻塞项。
 
-性能基线（单机 release，1024B）：beta.1 复测 async 18,567/20,653 TPS（两次，
-50k/0 failed），同步 8,091 TPS（20k/0 failed，p99 5.9ms）；与 alpha.1 的
-22,351/8,529 同一量级，存在运行间波动。
+性能基线（单机 release，1024B，三次取中位）：async 28,090 TPS（50k/0 failed），
+同步 11,891 TPS（20k/0 failed，p99 2.7–3.1ms）；早前 beta 复测为 18.6–20.7k/8.1k，
+存在运行间波动。
 
 ## 2.0.0-alpha.1 — 2026-12-13
 
