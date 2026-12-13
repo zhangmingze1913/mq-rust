@@ -1014,6 +1014,33 @@ async fn handle(
             "200 OK",
             serde_json::json!({"group": group, "subscriptions": subscriptions}).to_string(),
         )
+    } else if path.starts_with("/messages/verify") {
+        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let mut topic = String::new();
+        let mut msg_id = String::new();
+        for pair in query.split('&') {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            match name {
+                "topic" => topic = value.to_string(),
+                "msg_id" => msg_id = value.to_string(),
+                _ => {}
+            }
+        }
+        if topic.is_empty() || msg_id.is_empty() {
+            (
+                "400 Bad Request",
+                serde_json::json!({"error": "topic and msg_id are required"}).to_string(),
+            )
+        } else {
+            let found = store
+                .message_by_id(&msg_id)
+                .is_some_and(|message| message.topic == topic);
+            (
+                "200 OK",
+                serde_json::json!({"found": found, "topic": topic, "msg_id": msg_id})
+                    .to_string(),
+            )
+        }
     } else if path.starts_with("/messages/query") {
         let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
         let mut topic = String::new();

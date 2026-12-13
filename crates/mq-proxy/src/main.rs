@@ -598,9 +598,43 @@ impl Admin for Proxy {
 
     async fn verify_message(
         &self,
-        _request: Request<VerifyMessageRequest>,
+        request: Request<VerifyMessageRequest>,
     ) -> Result<Response<VerifyMessageResponse>, Status> {
-        Err(Status::unimplemented("VerifyMessage is not implemented"))
+        let request = request.into_inner();
+        let topic = request
+            .topic
+            .as_ref()
+            .map(|resource| resource.name.clone())
+            .unwrap_or_default();
+        if topic.is_empty() || request.message_id.is_empty() {
+            return Ok(Response::new(VerifyMessageResponse {
+                status: Some(RmqStatus {
+                    code: Code::BadRequest as i32,
+                    message: "topic and message_id are required".to_string(),
+                }),
+            }));
+        }
+        let body = self
+            .admin_get(&format!(
+                "/messages/verify?topic={topic}&msg_id={}",
+                request.message_id
+            ))
+            .await?;
+        let found = body["found"].as_bool().unwrap_or(false);
+        Ok(Response::new(VerifyMessageResponse {
+            status: Some(RmqStatus {
+                code: if found {
+                    Code::Ok as i32
+                } else {
+                    Code::MessageNotFound as i32
+                },
+                message: if found {
+                    String::new()
+                } else {
+                    "message not found".to_string()
+                },
+            }),
+        }))
     }
 
     async fn reset_group_offset(

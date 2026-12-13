@@ -28,7 +28,7 @@ use pb::{
     AckMessageEntry, AckMessageRequest, AdminSendMessageRequest, DeleteSubscriptionRequest,
     DescribeGroupAccumulationRequest, FilterExpression, FilterType, GetConsumerRunningInfoRequest,
     ListMessageRequest, Message, QueryRouteRequest, QueryTimeSpanRequest, ReceiveMessageRequest,
-    ResetGroupOffsetRequest, Resource, SendMessageRequest, SystemProperties,
+    ResetGroupOffsetRequest, Resource, SendMessageRequest, SystemProperties, VerifyMessageRequest,
 };
 
 fn free_port() -> u16 {
@@ -115,6 +115,8 @@ async fn proxy_forwards_send_receive_ack() {
                 r#"{"count":1,"messages":[{"msg_id":"Q1","topic":"ProxyPopTopic","queue_id":0,"queue_offset":1,"body":"admin-body"}]}"#.to_string()
             } else if request.starts_with("POST /groups/reset-offset-by-time") {
                 r#"{"offsets":{"0":0}}"#.to_string()
+            } else if request.starts_with("GET /messages/verify") {
+                r#"{"found":true,"topic":"ProxyPopTopic","msg_id":"Q1"}"#.to_string()
             } else if request.starts_with("GET /groups/subscriptions") {
                 r#"{"group":"proxy-e2e-group","subscriptions":[{"topic":"ProxyPopTopic","sub_string":"*","expression_type":"TAG"}]}"#.to_string()
             } else if request.starts_with("GET /groups/accumulation") {
@@ -402,4 +404,25 @@ async fn proxy_forwards_send_receive_ack() {
         Some("proxy-e2e-group")
     );
     assert!(info.subscriptions.contains_key("ProxyPopTopic"));
+
+    let verified = admin
+        .verify_message(VerifyMessageRequest {
+            group: Some(Resource {
+                resource_namespace: "".into(),
+                name: "proxy-e2e-group".into(),
+            }),
+            topic: Some(Resource {
+                resource_namespace: "".into(),
+                name: "ProxyPopTopic".into(),
+            }),
+            message_id: "Q1".into(),
+            ..Default::default()
+        })
+        .await
+        .expect("verify message")
+        .into_inner();
+    assert_eq!(
+        verified.status.as_ref().map(|status| status.code),
+        Some(pb::Code::Ok as i32)
+    );
 }

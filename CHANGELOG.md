@@ -78,8 +78,7 @@ ACL 2.0 策略模型与 broker 强制。当前 416 个测试通过，clippy 与 
 - Proxy Admin：注册 Admin gRPC 服务；stats/route/AdminSendMessage/DescribeTopicStatus/
   ListSubscription/ListConsumerConnection/DescribeSubscription/PrintThreadStackTrace/
   ChangeLogLevel/QueryMessage/DeleteSubscription/ResetGroupOffset/QueryTimeSpan/
-  DescribeGroupAccumulation/GetConsumerRunningInfo 可用，仅 VerifyMessage 显式
-  UNIMPLEMENTED；
+  DescribeGroupAccumulation/GetConsumerRunningInfo/VerifyMessage 可用；Admin 16/16 RPC；
 - CQ 压缩基础：ConsumeQueue::truncate_to + BrokerStore::truncate_cq + /cq/truncate，2 个测试；
 - mTLS 认证：MQ_ACL2_MTLS=1 以客户端证书 SHA-256 指纹作为 ACL2 主体（需 ACL 1.x 账户文件），
   e2e 覆盖 Publish 允许与 Admin 拒绝；
