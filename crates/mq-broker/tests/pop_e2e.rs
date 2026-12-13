@@ -771,6 +771,14 @@ fn remoting_pop_ack_and_change_invisible() {
         .expect("auth list users");
     assert_eq!(users.code, response_code::SUCCESS);
     assert!(String::from_utf8_lossy(&users.body).contains("accounts"));
+    let acls = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::AUTH_LIST_ACL, 79),
+        ))
+        .expect("auth list acl");
+    assert_eq!(acls.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&acls.body).contains("accounts"));
 
     // 351/352: topic and subscription-group config are queryable.
     let mut topic_cfg = RemotingCommand::request(request_code::GET_TOPIC_CONFIG, 72);

@@ -4022,7 +4022,10 @@ async fn handle_command(
                 )),
             }
         }
-        request_code::AUTH_LIST_USER | request_code::AUTH_GET_USER => {
+        request_code::AUTH_LIST_USER
+        | request_code::AUTH_GET_USER
+        | request_code::AUTH_GET_ACL
+        | request_code::AUTH_LIST_ACL => {
             let body = config
                 .acl_policy
                 .as_ref()
