@@ -24,6 +24,7 @@
   200077 客户端快照，e2e 覆盖；
 - LMQ 存取：`%LMQ%<name>` 写入 + 361 `LITE_PULL_MESSAGE` 读取，e2e 覆盖；
 - Timer 管理面：60 checkpoint（56 字节）+ 61 metrics（JSON），延迟循环更新，e2e 覆盖；
+- `RECALL_MESSAGE(370)` v1 句柄撤回延迟消息，发送结果 msgId 对齐 UNIQ_KEY，e2e 覆盖；
 - lite 事件分发：LiteEventBus（mpsc 扇出）+ 订阅变更唤醒 delivery_notify（3 个单测）；
 - `POP_LITE_MESSAGE(200070)`：按组订阅的 lite topic 收集候选并按 store timestamp
   合并投递（避免饥饿），e2e 覆盖单/双 lite topic；

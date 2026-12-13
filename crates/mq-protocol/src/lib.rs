@@ -367,6 +367,9 @@ pub mod request_code {
     // 5.x lite POP: no queueId, the broker fans out over the group's lite topics.
     // 5.x lite POP：无 queueId，broker 按该组订阅的 lite topic 展开。
     pub const POP_LITE_MESSAGE: i32 = 200070;
+    // 5.x recall of a scheduled message (v1 handle).
+    // 5.x 定时消息撤回（v1 handle）。
+    pub const RECALL_MESSAGE: i32 = 370;
     pub const GET_LITE_GROUP_INFO: i32 = 200078;
     pub const GET_LITE_CLIENT_INFO: i32 = 200077;
     pub const SEND_MESSAGE_V2: i32 = 310;

@@ -1589,6 +1589,67 @@ async fn handle_pop_message(
     Ok(resp)
 }
 
+/// RECALL_MESSAGE (370): cancel a scheduled message identified by a v1 recall
+/// handle (`v1 topic brokerName timestamp messageId`, base64 URL).
+/// RECALL_MESSAGE（370）：按 v1 撤回句柄取消定时消息。
+fn handle_recall_message(
+    config: &BrokerConfig,
+    ext: Option<&std::collections::BTreeMap<String, String>>,
+    opaque: i32,
+) -> Result<RemotingCommand, MqError> {
+    use base64::Engine;
+    let topic = pop_ext(ext, "topic");
+    let handle = pop_ext(ext, "recallHandle");
+    let decoded = base64::engine::general_purpose::URL_SAFE
+        .decode(handle.as_bytes())
+        .or_else(|_| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(handle.as_bytes()));
+    let Ok(decoded) = decoded else {
+        return Ok(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("recall failed, handle is invalid"),
+        );
+    };
+    let Ok(text) = String::from_utf8(decoded) else {
+        return Ok(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("recall failed, handle is invalid"),
+        );
+    };
+    let parts: Vec<&str> = text.split(' ').collect();
+    if parts.len() < 5 || parts[0] != "v1" {
+        return Ok(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("recall failed, handle is invalid"),
+        );
+    }
+    let (handle_topic, timestamp, message_id) = (parts[1], parts[3], parts[4]);
+    if handle_topic != topic {
+        return Ok(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("recall failed, topic not match"),
+        );
+    }
+    let Ok(deliver_at) = timestamp.parse::<i64>() else {
+        return Ok(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("recall failed, timestamp invalid"),
+        );
+    };
+    if deliver_at <= mq_common::now_ms() {
+        return Ok(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("recall failed, message is not pending"),
+        );
+    }
+    if config.store.cancel_delay(message_id).is_none() {
+        return Ok(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("recall failed, message is not pending"),
+        );
+    }
+    Ok(RemotingCommand::response(response_code::SUCCESS, opaque))
+}
+
 /// POP_LITE_MESSAGE (200070): fan out over the group's subscribed lite topics and
 /// lease messages from their `%LMQ%<name>` queues.
 /// POP_LITE_MESSAGE（200070）：按组订阅的 lite topic 逐个从 `%LMQ%<name>` 队列租出消息。
@@ -2054,7 +2115,9 @@ async fn finish_send(
         opaque,
     );
     SendMessageResponse {
-        msg_id: offset_msg_id(config.store_port, saved.physical_offset.max(0) as u64),
+        // 5.x SendResult.msgId is the client uniq id; keep it aligned with the
+        // stored message so recall/query use the same key.
+        msg_id: saved.msg_id.clone(),
         queue_id: saved.queue_id,
         queue_offset: saved.queue_offset,
         transaction_id: if is_transaction {
@@ -2391,7 +2454,7 @@ async fn handle_command(
                     tracing::info!(topic = %topic, msg_id, delay_ms, "delayed message scheduled");
                     let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
                     SendMessageResponse {
-                        msg_id: offset_msg_id(config.store_port, 0),
+                        msg_id: msg_id.clone(),
                         queue_id: 0,
                         queue_offset: 0,
                         transaction_id: None,
@@ -2687,6 +2750,7 @@ async fn handle_command(
         request_code::POP_LITE_MESSAGE => {
             Ok(Some(handle_pop_lite_message(config, ext, opaque).await?))
         }
+        request_code::RECALL_MESSAGE => Ok(Some(handle_recall_message(config, ext, opaque)?)),
         request_code::ACK_MESSAGE => Ok(Some(handle_pop_ack(config, ext, opaque)?)),
         request_code::CHANGE_MESSAGE_INVISIBLE_TIME => {
             Ok(Some(handle_pop_change_invisible(config, ext, opaque)?))

@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+base64 = "0.22"
 mq-common = { path = "../mq-common" }
 mq-protocol = { path = "../mq-protocol" }
 mq-store = { path = "../mq-store" }
@@ -44,6 +45,7 @@ path = "src/bin/mq-bench.rs"
 tonic-build = "0.12"
 
 [dev-dependencies]
+base64 = "0.22"
 mq-client = { path = "../mq-client" }
 mq-protocol = { path = "../mq-protocol" }
 mq-namesrv = { path = "../mq-namesrv" }

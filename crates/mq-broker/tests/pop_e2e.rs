@@ -1,6 +1,6 @@
 //! End-to-end Remoting POP: real broker binary, send then POP/ACK/ChangeInvisible.
 
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -31,6 +31,28 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 }
 
 fn spawn_broker(dir: &std::path::Path, port: u16) -> Child {
+    // Hold the admin/metrics sockets until the child is spawned so the kernel
+    // cannot hand the same port to both (or to the broker port).
+    // 在子进程启动前持有 admin/metrics socket，避免内核把同一端口分配给两者。
+    let admin_listener = loop {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        if listener.local_addr().unwrap().port() != port {
+            break listener;
+        }
+    };
+    let admin_port = admin_listener.local_addr().unwrap().port();
+    let metrics_listener = loop {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let candidate = listener.local_addr().unwrap().port();
+        if candidate != port && candidate != admin_port {
+            break listener;
+        }
+    };
+    let metrics_port = metrics_listener.local_addr().unwrap().port();
+    // Release the reservations before the child binds them.
+    // 子进程绑定前释放端口预留。
+    drop(admin_listener);
+    drop(metrics_listener);
     let mut child = Command::new(env!("CARGO_BIN_EXE_mq-broker"))
         .arg("--listen")
         .arg(format!("127.0.0.1:{port}"))
@@ -39,11 +61,11 @@ fn spawn_broker(dir: &std::path::Path, port: u16) -> Child {
         .arg("--advertise-addr")
         .arg(format!("127.0.0.1:{port}"))
         .arg("--admin-listen")
-        .arg(format!("127.0.0.1:{}", free_port()))
+        .arg(format!("127.0.0.1:{admin_port}"))
         .arg("--metrics-listen")
-        .arg(format!("127.0.0.1:{}", free_port()))
+        .arg(format!("127.0.0.1:{metrics_port}"))
         .arg("--queues")
-        .arg("1")
+        .arg("18")
         .arg("--register-interval-ms")
         .arg("0")
         .arg("--trace-enabled")
@@ -53,8 +75,12 @@ fn spawn_broker(dir: &std::path::Path, port: u16) -> Child {
         .arg("--inbox-path")
         .arg(dir.join("inbox.log"))
         .env("MQ_POP_MAX_ATTEMPTS", "2")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(Stdio::from(
+            std::fs::File::create(dir.join("broker.out")).unwrap(),
+        ))
+        .stderr(Stdio::from(
+            std::fs::File::create(dir.join("broker.err")).unwrap(),
+        ))
         .spawn()
         .expect("spawn mq-broker");
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -66,7 +92,9 @@ fn spawn_broker(dir: &std::path::Path, port: u16) -> Child {
     }
     let _ = child.kill();
     let _ = child.wait();
-    panic!("broker did not start listening on {port}");
+    let stderr = std::fs::read_to_string(dir.join("broker.err")).unwrap_or_default();
+    let stdout = std::fs::read_to_string(dir.join("broker.out")).unwrap_or_default();
+    panic!("broker did not start listening on {port}\nstdout:\n{stdout}\nstderr:\n{stderr}");
 }
 
 fn pop_request(group: &str, topic: &str, max: i32) -> RemotingCommand {
@@ -560,6 +588,36 @@ fn remoting_pop_ack_and_change_invisible() {
     let metrics: serde_json::Value = serde_json::from_slice(&metrics.body).unwrap();
     assert!(metrics.get("timerDeliverTotal").is_some());
     assert!(metrics.get("lastReadTimeMs").is_some());
+
+    // RECALL_MESSAGE cancels a pending delayed message through its v1 handle.
+    // RECALL_MESSAGE 通过 v1 句柄取消尚未到期的延迟消息。
+    use base64::Engine;
+    let recall_topic = "pop-recall-topic";
+    let deliver_at = mq_common::now_ms() + 2_000;
+    let mut delayed = Message::new(recall_topic, "recall-body");
+    delayed
+        .properties
+        .insert("__STARTDELIVERTIME".to_string(), deliver_at.to_string());
+    let sent = runtime
+        .block_on(producer.send(delayed))
+        .expect("delayed send");
+    let raw_handle = format!("v1 {recall_topic} mq-broker {deliver_at} {}", sent.msg_id);
+    let recall_handle = base64::engine::general_purpose::URL_SAFE.encode(raw_handle.as_bytes());
+    let mut recall = RemotingCommand::request(request_code::RECALL_MESSAGE, 26);
+    recall.put_ext("producerGroup", "pop-recall-producer");
+    recall.put_ext("topic", recall_topic);
+    recall.put_ext("recallHandle", recall_handle);
+    let recalled = runtime.block_on(invoke(&addr, recall)).expect("recall");
+    assert_eq!(recalled.code, response_code::SUCCESS);
+    std::thread::sleep(Duration::from_millis(2_200));
+    let consumer = Consumer::new("pop-recall-probe", vec![]).with_broker(addr.clone());
+    let after = runtime
+        .block_on(consumer.pull(recall_topic, 0, 0, 10))
+        .expect("pull recall topic");
+    assert!(
+        after.messages.is_empty(),
+        "recalled delayed message must not be delivered"
+    );
 
     // Restart the broker on the same store root: the mode must be reloaded from
     // broker-kv.json.

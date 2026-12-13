@@ -222,6 +222,9 @@
   3 个单测；
 - Lite 客户端信息：`GET_LITE_CLIENT_INFO(200077)` 返回 `LITE_SUBSCRIPTION_CTL` 中
   `clientId` 最近一次生效的 `{group, liteTopicSet}` 快照；e2e 覆盖；
+- `RECALL_MESSAGE(370)`：解析 v1 撤回句柄（base64 URL：`v1 topic brokerName ts msgId`），
+  校验 topic/时间后调用 `cancel_delay` 取消未到期延迟消息；发送结果 `msgId` 对齐
+  UNIQ_KEY（5.x SendResult 语义）；e2e 覆盖撤回后不再投递；
 - Timer 管理面：`GET_TIMER_CHECK_POINT(60)` 返回 56 字节 TimerCheckpoint 布局，
   `GET_TIMER_METRICS(61)` 返回 JSON 计数；延迟投递循环每 200ms 更新
   checkpoint/投递总数；e2e 覆盖；

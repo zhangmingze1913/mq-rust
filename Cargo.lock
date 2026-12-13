@@ -906,6 +906,7 @@ dependencies = [
 name = "mq-broker"
 version = "1.0.0"
 dependencies = [
+ "base64",
  "bytes",
  "clap",
  "crc32fast",
