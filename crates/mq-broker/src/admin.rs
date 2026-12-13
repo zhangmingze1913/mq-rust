@@ -771,6 +771,50 @@ async fn handle(
             })
             .to_string(),
         )
+    } else if path.starts_with("/messages/query") {
+        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let mut topic = String::new();
+        let mut key = String::new();
+        let mut max = 32usize;
+        for pair in query.split('&') {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            match name {
+                "topic" => topic = value.to_string(),
+                "key" => key = value.to_string(),
+                "max" => max = value.parse().unwrap_or(32),
+                _ => {}
+            }
+        }
+        if topic.is_empty() || key.is_empty() {
+            (
+                "400 Bad Request",
+                serde_json::json!({"error": "topic and key are required"}).to_string(),
+            )
+        } else {
+            match store.query_by_key(&topic, &key, max) {
+                Ok(messages) => (
+                    "200 OK",
+                    serde_json::json!({
+                        "count": messages.len(),
+                        "messages": messages.iter().map(|msg| serde_json::json!({
+                            "msg_id": msg.msg_id,
+                            "topic": msg.topic,
+                            "queue_id": msg.queue_id,
+                            "queue_offset": msg.queue_offset,
+                            "physical_offset": msg.physical_offset,
+                            "born_timestamp": msg.born_timestamp,
+                            "properties": msg.properties,
+                            "body": String::from_utf8_lossy(&msg.body),
+                        })).collect::<Vec<_>>()
+                    })
+                    .to_string(),
+                ),
+                Err(err) => (
+                    "500 Internal Server Error",
+                    serde_json::json!({"error": err.to_string()}).to_string(),
+                ),
+            }
+        }
     } else if path == "/stats" {
         let (topics, queues, messages, bytes) = store.stats();
         (

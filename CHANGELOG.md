@@ -3,7 +3,7 @@
 ## 2.0.0-beta.1 — 2026-12-13
 
 2.x beta：在 alpha.1 基础上补齐 Tiered 冷读/下沉/淘汰、BATCH_ACK、timer engine 切换、
-ACL 2.0 group/Admin、controller 转发、CQ 截断/悬空尾压缩。当前 431 个测试通过，
+ACL 2.0 group/Admin、controller 转发、CQ 截断/悬空尾压缩。当前 432 个测试通过，
 clippy/docs 门禁通过；2.0.0-beta.1 复测官方 4.9.8 客户端矩阵 38/38、5.2.2 矩阵 7/7；mTLS/controller/CQ
 变更后再次复测仍全部通过。
 
@@ -72,6 +72,7 @@ ACL 2.0 策略模型与 broker 强制。当前 416 个测试通过，clippy 与 
 - Timer 管理面：60 checkpoint（56 字节）+ 61 metrics（JSON），延迟循环更新，e2e 覆盖；
 - 新增 `mq-auth`：ACL 2.0 授权模型（Resource/Action/Policy/evaluate，3 个单测）；
 - CQ 自动压缩：compact_cq_tail/compact_all_cqs + /cq/compact，MQ_CQ_COMPACT_MS 周期执行；
+- Broker 消息查询：GET /messages/query?topic=&key=&max=，e2e 覆盖；
 - Proxy Admin：注册 Admin gRPC 服务；stats/route/AdminSendMessage/DescribeTopicStatus/
   ListSubscription/ListConsumerConnection/DescribeSubscription/PrintThreadStackTrace/
   ChangeLogLevel 可用，其余 7 个显式 UNIMPLEMENTED；
