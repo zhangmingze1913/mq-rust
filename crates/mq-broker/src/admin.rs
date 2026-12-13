@@ -1032,7 +1032,7 @@ fn tiered_root(store_root: &str) -> std::path::PathBuf {
 /// re-run and does not delete local data.
 /// 把本地 commitlog 段文件复制到分层 provider。当前是快照/管理式下沉：本地存储继续
 /// 提供读取，因此可重复执行且不会删除本地数据。
-fn tiered_offload(store_root: &str) -> Result<serde_json::Value, String> {
+pub(crate) fn tiered_offload(store_root: &str) -> Result<serde_json::Value, String> {
     use mq_tiered::{PosixTieredStore, TieredStore};
     let root = std::path::Path::new(store_root);
     let store = PosixTieredStore::new(tiered_root(store_root)).map_err(|err| err.to_string())?;
@@ -1128,7 +1128,7 @@ fn tiered_messages(store_root: &str, path: &str) -> Result<serde_json::Value, St
 /// requires MQ_TIERED_ALLOW_EVICT=1.
 /// 删除已有相同分层副本的本地已关闭段；每 shard 最新段永不删除；需
 /// MQ_TIERED_ALLOW_EVICT=1。
-fn tiered_evict(store_root: &str) -> Result<serde_json::Value, String> {
+pub(crate) fn tiered_evict(store_root: &str) -> Result<serde_json::Value, String> {
     use mq_tiered::{PosixTieredStore, TieredStore};
     if !matches!(
         std::env::var("MQ_TIERED_ALLOW_EVICT").as_deref(),

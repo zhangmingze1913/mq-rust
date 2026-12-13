@@ -44,6 +44,7 @@ ACL 2.0 策略模型与 broker 强制。当前 410 个测试通过，clippy 与 
 - 新增 `mq-auth`：ACL 2.0 授权模型（Resource/Action/Policy/evaluate，3 个单测）；
 - ACL 2.0 接入：MQ_ACL2_FILE 策略在签名后生效（Publish/Subscribe），e2e 覆盖；
 - Tiered 淘汰：POST /tiered/evict 删除已下沉的已关闭段（需 MQ_TIERED_ALLOW_EVICT=1），e2e 覆盖；
+- Tiered 自动下沉：MQ_TIERED_AUTO_OFFLOAD_MS 后台周期复制已关闭段，e2e 覆盖；
 - Tiered 冷读回源：本地 commitlog 段缺失时从分层段恢复消息，集成测试覆盖；
 - Tiered 管理面：offload/stat/list/messages/restore；`mq-store::decode_segment` 解码段内消息，e2e 覆盖；
 - `mq-auth` 新增 Acl2Policy JSON 策略文件加载（subject/resource/action/effect，3 个单测）；

@@ -58,6 +58,7 @@ fn start(dir: &std::path::Path) -> (Broker, u16, u16) {
         .arg("--inbox-path")
         .arg(dir.join("inbox.log"))
         .env("MQ_TIERED_ALLOW_EVICT", "1")
+        .env("MQ_TIERED_AUTO_OFFLOAD_MS", "150")
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(err));
     let broker = Broker {
@@ -125,6 +126,16 @@ fn evicts_closed_segments_after_offload() {
             )))
             .unwrap();
     }
+
+    // The background offloader should have copied segments by now.
+    std::thread::sleep(Duration::from_millis(900));
+    let (status, body) = http(admin, "GET", "/tiered/stat");
+    assert!(status.contains("200"), "{status} {body}");
+    let stat: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        stat["segments"].as_u64().unwrap_or(0) >= 1,
+        "auto offload stat: {body}"
+    );
 
     let (status, body) = http(admin, "POST", "/tiered/offload");
     assert!(status.contains("200"), "{status} {body}");

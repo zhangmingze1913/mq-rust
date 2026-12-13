@@ -719,6 +719,29 @@ pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(1_000);
+    // Optional automatic tiered offload: copy closed segments periodically.
+    // Eviction stays an explicit admin action. MQ_TIERED_AUTO_OFFLOAD_MS=0 disables.
+    // 可选自动分层下沉：周期性复制已关闭段；淘汰仍由管理端显式触发。
+    let tiered_offload_ms = std::env::var("MQ_TIERED_AUTO_OFFLOAD_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    if tiered_offload_ms > 0 {
+        let store_root = config.store.root().display().to_string();
+        tokio::spawn(async move {
+            let interval = std::time::Duration::from_millis(tiered_offload_ms);
+            loop {
+                tokio::time::sleep(interval).await;
+                let root = store_root.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Err(err) = crate::admin::tiered_offload(&root) {
+                        tracing::warn!(%err, "automatic tiered offload failed");
+                    }
+                })
+                .await;
+            }
+        });
+    }
     if revive_interval_ms > 0 {
         let store = Arc::clone(&config.store);
         tokio::spawn(async move {
