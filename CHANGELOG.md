@@ -3,7 +3,7 @@
 ## 2.0.0-beta.1 — 2026-12-13
 
 2.x beta：在 alpha.1 基础上补齐 Tiered 冷读/下沉/淘汰、BATCH_ACK、timer engine 切换、
-ACL 2.0 group/Admin、controller 转发、CQ 截断/悬空尾压缩。当前 424 个测试通过，
+ACL 2.0 group/Admin、controller 转发、CQ 截断/悬空尾压缩。当前 425 个测试通过，
 clippy/docs 门禁通过；2.0.0-beta.1 复测官方 4.9.8 客户端矩阵 38/38、5.2.2 矩阵 7/7。
 
 仍未完成（GA 阻塞）：RocksDB CQ/CqCompactionFilter、RocksDB timer timeline、
@@ -37,6 +37,7 @@ ACL 2.0 策略模型与 broker 强制。当前 416 个测试通过，clippy 与 
 - `mq-lite` 新增 CombineConsumeQueue 合并位点模型（read/ack，3 个单测）；
 - `mq-tiered` 新增 TieredManager（下沉段→provider+index、跨段读、快照重载，3 个单测）；
 - `mq-tiered` 新增 TieredIndex 段索引（有序/二分 lookup/JSON 持久化，3 个单测）；
+- Raft 选举状态机：start_election/become_leader，单测覆盖；
 - Controller Raft 路由：/raft/vote、/raft/append、/raft/status，3 节点复制/commit 测试；
 - Controller Raft 原语：投票/日志复制/冲突截断/多数派 commit，3 个单测；
 - Controller 持久化：ControllerService::persistent 快照保存/恢复 leader/epoch；

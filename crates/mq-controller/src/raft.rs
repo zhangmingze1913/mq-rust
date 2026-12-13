@@ -139,6 +139,41 @@ impl RaftNode {
         (self.term, true, self.last_index())
     }
 
+    /// Start an election: increment the term, vote for self and become a
+    /// candidate. Returns (term, candidate id, last log index, last log term).
+    /// 开始选举：term+1、自投、转为 candidate；返回投票请求所需信息。
+    pub fn start_election(&mut self) -> (u64, String, u64, u64) {
+        if self.role == Role::Leader {
+            return (
+                self.term,
+                self.id.clone(),
+                self.last_index(),
+                self.last_term(),
+            );
+        }
+        self.term += 1;
+        self.voted_for = Some(self.id.clone());
+        self.role = Role::Candidate;
+        self.leader = None;
+        (
+            self.term,
+            self.id.clone(),
+            self.last_index(),
+            self.last_term(),
+        )
+    }
+
+    /// Promote the candidate to leader when it has a quorum of votes.
+    /// 获得多数票后转为 leader。
+    pub fn become_leader(&mut self, cluster_size: usize, votes: usize) -> bool {
+        if self.role != Role::Candidate || votes < cluster_size / 2 + 1 {
+            return false;
+        }
+        self.role = Role::Leader;
+        self.leader = Some(self.id.clone());
+        true
+    }
+
     /// Leader-side append; returns the new entry index. Leader 追加日志。
     pub fn propose(&mut self, command: impl Into<String>) -> u64 {
         let index = self.last_index() + 1;
@@ -220,6 +255,28 @@ mod tests {
         assert_eq!(follower.log[1].command, "b");
         assert_eq!(follower.commit, 2);
         assert_eq!(follower.committed().count(), 2);
+    }
+
+    #[test]
+    fn election_needs_a_quorum_and_increments_term() {
+        let mut node = RaftNode::new("n1");
+        let (term, candidate, last_index, last_term) = node.start_election();
+        assert_eq!(
+            (term, candidate.as_str(), last_index, last_term),
+            (1, "n1", 0, 0)
+        );
+        assert_eq!(node.role, Role::Candidate);
+        assert_eq!(node.voted_for.as_deref(), Some("n1"));
+        assert!(!node.become_leader(3, 1));
+        assert!(node.become_leader(3, 2));
+        assert_eq!(node.role, Role::Leader);
+        assert_eq!(node.leader.as_deref(), Some("n1"));
+
+        let mut follower = RaftNode::new("n2");
+        let (term, _, _, _) = follower.start_election();
+        assert_eq!(term, 1);
+        assert!(!follower.become_leader(3, 1));
+        assert_eq!(follower.role, Role::Candidate);
     }
 
     #[test]
