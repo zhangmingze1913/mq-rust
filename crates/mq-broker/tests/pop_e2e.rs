@@ -744,6 +744,24 @@ fn remoting_pop_ack_and_change_invisible() {
     let sub = runtime.block_on(invoke(&addr, sub)).expect("query subscription");
     assert_eq!(sub.code, response_code::SUBSCRIPTION_GROUP_NOT_EXIST);
 
+    // 1004/1005: controller replica and metadata info.
+    let replicas = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::CONTROLLER_GET_REPLICA_INFO, 80),
+        ))
+        .expect("controller replicas");
+    assert_eq!(replicas.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&replicas.body).contains("epoch"));
+    let metadata = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::CONTROLLER_GET_METADATA_INFO, 81),
+        ))
+        .expect("controller metadata");
+    assert_eq!(metadata.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&metadata.body).contains("brokerName"));
+
     // 901/907: broker member group and HA status.
     let member = runtime
         .block_on(invoke(

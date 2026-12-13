@@ -3953,6 +3953,33 @@ async fn handle_command(
                     .with_body(bytes::Bytes::from(body)),
             ))
         }
+        request_code::CONTROLLER_GET_REPLICA_INFO => {
+            let path = config.store.root().join("controller.json");
+            let state = crate::controller::ControllerState::load(&path);
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.body = serde_json::to_vec(&serde_json::json!({
+                "master": state.master,
+                "syncStateSet": state.sync_state_set,
+                "epoch": state.epoch,
+            }))
+            .unwrap_or_default()
+            .into();
+            Ok(Some(resp))
+        }
+        request_code::CONTROLLER_GET_METADATA_INFO => {
+            let path = config.store.root().join("controller.json");
+            let state = crate::controller::ControllerState::load(&path);
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.body = serde_json::to_vec(&serde_json::json!({
+                "brokerName": config.broker_name,
+                "cluster": config.cluster,
+                "master": state.master,
+                "epoch": state.epoch,
+            }))
+            .unwrap_or_default()
+            .into();
+            Ok(Some(resp))
+        }
         request_code::GET_BROKER_MEMBER_GROUP => {
             let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
             resp.body = serde_json::to_vec(&serde_json::json!({
