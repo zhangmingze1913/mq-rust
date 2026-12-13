@@ -771,6 +771,50 @@ async fn handle(
             })
             .to_string(),
         )
+    } else if path.starts_with("/groups/reset-offset-by-time") && method == "POST" {
+        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let mut group = String::new();
+        let mut topic = String::new();
+        let mut timestamp = 0i64;
+        for pair in query.split('&') {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            match name {
+                "group" => group = value.to_string(),
+                "topic" => topic = value.to_string(),
+                "timestamp" => timestamp = value.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+        if group.is_empty() || topic.is_empty() {
+            (
+                "400 Bad Request",
+                serde_json::json!({"error": "group and topic are required"}).to_string(),
+            )
+        } else {
+            let messages = store
+                .query_by_time(timestamp, i64::MAX, 100_000)
+                .unwrap_or_default();
+            let mut first_offset = std::collections::HashMap::new();
+            for message in messages.iter().filter(|message| message.topic == topic) {
+                first_offset
+                    .entry(message.queue_id)
+                    .or_insert(message.queue_offset);
+            }
+            let mut offsets = std::collections::BTreeMap::new();
+            for queue in 0..store.queue_nums() {
+                let offset = first_offset
+                    .get(&queue)
+                    .copied()
+                    .unwrap_or_else(|| store.max_offset(&topic, queue));
+                store.update_offset(&group, &topic, queue, offset);
+                offsets.insert(queue.to_string(), offset);
+            }
+            (
+                "200 OK",
+                serde_json::json!({"group": group, "topic": topic, "offsets": offsets})
+                    .to_string(),
+            )
+        }
     } else if path.starts_with("/groups/delete-subscription") && method == "POST" {
         let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
         let mut group = String::new();

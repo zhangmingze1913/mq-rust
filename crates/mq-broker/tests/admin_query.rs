@@ -145,4 +145,23 @@ fn queries_messages_by_key() {
     assert!(status.contains("200"), "{status} {body}");
     let offset: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(offset["offset"], 7, "{body}");
+
+    let (status, body) = http_method(
+        admin,
+        "POST",
+        "/groups/reset-offset-by-time?group=time-group&topic=QueryTopic&timestamp=0",
+    );
+    assert!(status.contains("200"), "{status} {body}");
+    let reset: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(reset["offsets"]["0"], 0, "{body}");
+
+    let future = i64::MAX / 2;
+    let (status, body) = http_method(
+        admin,
+        "POST",
+        &format!("/groups/reset-offset-by-time?group=time-group&topic=QueryTopic&timestamp={future}"),
+    );
+    assert!(status.contains("200"), "{status} {body}");
+    let reset: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(reset["offsets"]["0"], 1, "{body}");
 }

@@ -487,9 +487,33 @@ impl Admin for Proxy {
 
     async fn reset_group_offset(
         &self,
-        _request: Request<ResetGroupOffsetRequest>,
+        request: Request<ResetGroupOffsetRequest>,
     ) -> Result<Response<ResetGroupOffsetResponse>, Status> {
-        Err(Status::unimplemented("ResetGroupOffset is not implemented"))
+        let request = request.into_inner();
+        let group = request
+            .group
+            .as_ref()
+            .map(|resource| resource.name.clone())
+            .unwrap_or_default();
+        let topic = request
+            .topic
+            .as_ref()
+            .map(|resource| resource.name.clone())
+            .unwrap_or_default();
+        if group.is_empty() || topic.is_empty() {
+            return Err(Status::invalid_argument("group and topic are required"));
+        }
+        let timestamp = request
+            .reset_timestamp
+            .map(|ts| ts.seconds.saturating_mul(1000) + i64::from(ts.nanos) / 1_000_000)
+            .unwrap_or(0);
+        self.admin_post(&format!(
+            "/groups/reset-offset-by-time?group={group}&topic={topic}&timestamp={timestamp}"
+        ))
+        .await?;
+        Ok(Response::new(ResetGroupOffsetResponse {
+            status: Some(Self::ok()),
+        }))
     }
 }
 
