@@ -225,4 +225,5 @@ fn acl2_denies_topic_outside_policy() {
         .as_deref()
         .unwrap_or_default()
         .contains("ACL 2.0 denied"));
+
 }

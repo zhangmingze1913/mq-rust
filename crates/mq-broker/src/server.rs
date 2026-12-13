@@ -3939,6 +3939,16 @@ async fn handle_command(
                     .with_body(bytes::Bytes::from(body)),
             ))
         }
+        request_code::AUTH_LIST_USER | request_code::AUTH_GET_USER => {
+            let body = config
+                .acl_policy
+                .as_ref()
+                .map(|policy| policy.read().unwrap().describe())
+                .unwrap_or_else(|| serde_json::json!({"accounts": []}));
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.body = serde_json::to_vec(&body).unwrap_or_default().into();
+            Ok(Some(resp))
+        }
         request_code::QUERY_TOPICS_BY_CONSUMER => {
             let group = ext
                 .and_then(|fields| fields.get("consumerGroup").or_else(|| fields.get("group")))

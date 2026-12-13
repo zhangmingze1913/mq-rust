@@ -744,6 +744,16 @@ fn remoting_pop_ack_and_change_invisible() {
     let sub = runtime.block_on(invoke(&addr, sub)).expect("query subscription");
     assert_eq!(sub.code, response_code::SUBSCRIPTION_GROUP_NOT_EXIST);
 
+    // 3005: read-only auth user listing (no ACL policy -> empty accounts).
+    let users = runtime
+        .block_on(invoke(
+            &addr,
+            RemotingCommand::request(request_code::AUTH_LIST_USER, 76),
+        ))
+        .expect("auth list users");
+    assert_eq!(users.code, response_code::SUCCESS);
+    assert!(String::from_utf8_lossy(&users.body).contains("accounts"));
+
     // 351/352: topic and subscription-group config are queryable.
     let mut topic_cfg = RemotingCommand::request(request_code::GET_TOPIC_CONFIG, 72);
     topic_cfg.put_ext("topic", "pop-topic");

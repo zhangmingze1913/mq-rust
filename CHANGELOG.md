@@ -75,6 +75,7 @@ ACL 2.0 策略模型与 broker 强制。当前 416 个测试通过，clippy 与 
 - Broker 消费组管理：/groups/offset、/groups/reset-offset、/groups/subscriptions，
   e2e 覆盖 reset→query；
 - Broker 消息查询：GET /messages/query?topic=&key=&max=，e2e 覆盖；
+- Auth 只读：3004 GET_USER、3005 LIST_USER 返回 ACL 账户 JSON，e2e 覆盖；
 - 消费者查询：343 QUERY_TOPICS_BY_CONSUMER、345 QUERY_SUBSCRIPTION_BY_CONSUMER，
   e2e 覆盖；
 - 配置查询：351 GET_TOPIC_CONFIG、352 GET_SUBSCRIPTIONGROUP_CONFIG，e2e 覆盖；
