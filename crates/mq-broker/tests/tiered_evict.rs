@@ -139,6 +139,12 @@ fn evicts_closed_segments_after_offload() {
 
     let (status, body) = http(admin, "POST", "/tiered/offload");
     assert!(status.contains("200"), "{status} {body}");
+    let (status, body) = http(admin, "POST", "/tiered/evict?max_bytes=1");
+    assert!(status.contains("200"), "{status} {body}");
+    let limited: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(limited["limited"].as_bool(), Some(true), "{body}");
+    assert!(limited["bytes"].as_u64().unwrap_or(1) <= 1, "{body}");
+
     let (status, body) = http(admin, "POST", "/tiered/evict");
     assert!(status.contains("200"), "{status} {body}");
     let report: serde_json::Value = serde_json::from_str(&body).unwrap();

@@ -512,8 +512,13 @@ async fn handle(
                 serde_json::json!({"error": err}).to_string(),
             ),
         }
-    } else if path == "/tiered/evict" && method == "POST" {
-        match tiered_evict(&store_root) {
+    } else if path.starts_with("/tiered/evict") && method == "POST" {
+        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let max_bytes = query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("max_bytes="))
+            .and_then(|value| value.parse::<u64>().ok());
+        match tiered_evict_with_limit(&store_root, max_bytes) {
             Ok(report) => ("200 OK", report.to_string()),
             Err(err) => (
                 "400 Bad Request",
@@ -1604,7 +1609,12 @@ fn tiered_messages(store_root: &str, path: &str) -> Result<serde_json::Value, St
 /// requires MQ_TIERED_ALLOW_EVICT=1.
 /// 删除已有相同分层副本的本地已关闭段；每 shard 最新段永不删除；需
 /// MQ_TIERED_ALLOW_EVICT=1。
-pub(crate) fn tiered_evict(store_root: &str) -> Result<serde_json::Value, String> {
+/// Evict tiered-backed closed segments, optionally stopping after `limit` bytes.
+/// 淘汰分层已关闭段；可选在达到 `limit` 字节后停止。
+pub(crate) fn tiered_evict_with_limit(
+    store_root: &str,
+    limit: Option<u64>,
+) -> Result<serde_json::Value, String> {
     use mq_tiered::{PosixTieredStore, TieredStore};
     if !matches!(
         std::env::var("MQ_TIERED_ALLOW_EVICT").as_deref(),
@@ -1621,7 +1631,8 @@ pub(crate) fn tiered_evict(store_root: &str) -> Result<serde_json::Value, String
     let mut evicted = 0u64;
     let mut bytes = 0u64;
     let mut skipped = 0u64;
-    for entry in std::fs::read_dir(root).map_err(|err| err.to_string())? {
+    let mut limited = false;
+    'outer: for entry in std::fs::read_dir(root).map_err(|err| err.to_string())? {
         let entry = entry.map_err(|err| err.to_string())?;
         let dir = entry.path();
         if !dir.is_dir() {
@@ -1675,6 +1686,16 @@ pub(crate) fn tiered_evict(store_root: &str) -> Result<serde_json::Value, String
                     continue;
                 }
             }
+            if let Some(limit) = limit {
+                if bytes >= limit {
+                    limited = true;
+                    break 'outer;
+                }
+                if bytes + size > limit {
+                    limited = true;
+                    continue;
+                }
+            }
             std::fs::remove_file(file).map_err(|err| err.to_string())?;
             evicted += 1;
             bytes += size;
@@ -1684,6 +1705,7 @@ pub(crate) fn tiered_evict(store_root: &str) -> Result<serde_json::Value, String
         "evicted": evicted,
         "bytes": bytes,
         "skipped": skipped,
+        "limited": limited,
     }))
 }
 

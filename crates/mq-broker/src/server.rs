@@ -745,13 +745,20 @@ pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
     );
     if tiered_evict_ms > 0 && tiered_evict_allowed {
         let store_root = config.store.root().display().to_string();
+        let cold_data_flow_ctr = std::sync::Arc::clone(&config.cold_data_flow_ctr);
         tokio::spawn(async move {
             let interval = std::time::Duration::from_millis(tiered_evict_ms);
             loop {
                 tokio::time::sleep(interval).await;
                 let root = store_root.clone();
+                let cold_data = std::sync::Arc::clone(&cold_data_flow_ctr);
+                let limit = cold_data
+                    .read()
+                    .unwrap()
+                    .get("evictMaxBytesPerRound")
+                    .and_then(|value| value.as_u64());
                 let _ = tokio::task::spawn_blocking(move || {
-                    if let Err(err) = crate::admin::tiered_evict(&root) {
+                    if let Err(err) = crate::admin::tiered_evict_with_limit(&root, limit) {
                         tracing::warn!(%err, "automatic tiered eviction failed");
                     }
                 })
