@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0-dev
+
+- Controller Remoting 新增 1006 GET_SYNC_STATE_DATA 与 1010 GET_CONTROLLER_CONFIG
+  只读查询（syncStateSet/leader/epoch），remoting 测试覆盖。默认 436 tests。
+
+
 ## 2.1.0 — 2026-12-14 (tag `v2.1.0`)
 
 - 冷数据执行：下沉/淘汰预算、冷读限速、2004 读取模式真实生效。

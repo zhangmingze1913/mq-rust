@@ -112,6 +112,43 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
                 .to_string(),
             )
         }
+        request_code::CONTROLLER_GET_SYNC_STATE_DATA => {
+            let snapshot = service.state().snapshot();
+            let sync_state_set: Vec<serde_json::Value> = snapshot
+                .replicas
+                .iter()
+                .filter(|(_, state)| !matches!(state, crate::ReplicaState::Offline))
+                .map(|(broker, state)| {
+                    serde_json::json!({
+                        "cluster": broker.cluster,
+                        "brokerName": broker.broker_name,
+                        "state": format!("{state:?}"),
+                    })
+                })
+                .collect();
+            (
+                response_code::SUCCESS,
+                serde_json::json!({
+                    "leader": snapshot.leader.map(|broker| broker.broker_name),
+                    "epoch": snapshot.epoch,
+                    "syncStateSet": sync_state_set,
+                })
+                .to_string(),
+            )
+        }
+        request_code::GET_CONTROLLER_CONFIG => {
+            let snapshot = service.state().snapshot();
+            (
+                response_code::SUCCESS,
+                serde_json::json!({
+                    "backend": "http+remoting",
+                    "leader": snapshot.leader.map(|broker| broker.broker_name),
+                    "epoch": snapshot.epoch,
+                    "replicas": snapshot.replicas.len(),
+                })
+                .to_string(),
+            )
+        }
         request_code::CONTROLLER_GET_METADATA_INFO => {
             let state = service.state();
             (
@@ -191,5 +228,14 @@ mod tests {
         );
         assert_eq!(info.code, response_code::SUCCESS);
         assert!(String::from_utf8_lossy(&info.body).contains("b1"));
+
+        let sync = call(
+            &mut stream,
+            RemotingCommand::request(request_code::CONTROLLER_GET_SYNC_STATE_DATA, 4),
+        );
+        assert_eq!(sync.code, response_code::SUCCESS);
+        let body = String::from_utf8_lossy(&sync.body);
+        assert!(body.contains("syncStateSet"), "{body}");
+        assert!(body.contains("b1"), "{body}");
     }
 }
