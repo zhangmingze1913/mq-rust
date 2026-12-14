@@ -362,20 +362,19 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
                 .state()
                 .leader()
                 .map(|broker| broker.broker_name.clone());
-            if let Some(leader) = &leader {
-                if leader != &local {
-                    let reply = dledger_reply(
-                        &body,
-                        &local,
-                        Some(leader.clone()),
-                        service.state().epoch(),
-                        404,
-                        serde_json::json!({}),
-                    );
-                    let mut response = RemotingCommand::response(response_code::SUCCESS, opaque);
-                    response.body = reply.into_bytes().into();
-                    return response;
-                }
+            let allowed = leader.as_deref() == Some(local.as_str());
+            if !allowed {
+                let reply = dledger_reply(
+                    &body,
+                    &local,
+                    leader,
+                    service.state().epoch(),
+                    404,
+                    serde_json::json!({}),
+                );
+                let mut response = RemotingCommand::response(response_code::SUCCESS, opaque);
+                response.body = reply.into_bytes().into();
+                return response;
             }
             let index = service.raft_mut().propose(&payload);
             service.persist_now();
@@ -764,6 +763,33 @@ mod tests {
             .into();
         let reply = call(&mut stream, push);
         assert_eq!(reply.code, response_code::SUCCESS);
+        let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(body["code"], 200, "{body}");
+        let mut slave = RemotingCommand::request(request_code::NOTIFY_BROKER_ROLE_CHANGED, 20);
+        slave.put_ext("cluster", "c");
+        slave.put_ext("brokerName", "b3");
+        slave.put_ext("role", "slave");
+        assert_eq!(call(&mut stream, slave).code, response_code::SUCCESS);
+
+        let mut no_leader = RemotingCommand::request(mq_protocol::dledger_code::APPEND, 21);
+        no_leader.body = br#"{"group":"g","localId":"b3","term":1,"body":"x"}"#
+            .to_vec()
+            .into();
+        let reply = call(&mut stream, no_leader);
+        let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(body["code"], 404, "{body}");
+
+        let mut master = RemotingCommand::request(request_code::NOTIFY_BROKER_ROLE_CHANGED, 22);
+        master.put_ext("cluster", "c");
+        master.put_ext("brokerName", "b1");
+        master.put_ext("role", "master");
+        assert_eq!(call(&mut stream, master).code, response_code::SUCCESS);
+
+        let mut new_leader = RemotingCommand::request(mq_protocol::dledger_code::APPEND, 23);
+        new_leader.body = br#"{"group":"g","localId":"b1","term":1,"body":"y"}"#
+            .to_vec()
+            .into();
+        let reply = call(&mut stream, new_leader);
         let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
         assert_eq!(body["code"], 200, "{body}");
     }

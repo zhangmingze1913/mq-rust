@@ -33,8 +33,9 @@
    （`broker_dledger_mode` 测试覆盖）；与 `--raft-listen` 的二选一互斥仍待加。
 3. **CommitLog 路由**（部分完成）：启用 DLedger 时 broker SEND 在本地 append
    前通过 DLedger APPEND 提交（`broker_dledger_mode` 用真实 Producer 覆盖）；
-   APPEND 校验 localId 与当前 leader，非 leader 返回 DLedger 404（NOT_LEADER）；
-   follower 自动转发与 GET/PUSH 回放仍待实现。
+   APPEND 校验 localId 与当前 leader，无 leader 或非 leader 返回 DLedger 404
+   （测试覆盖 slave 清除 leader → 404、重新 master → 200）；follower 自动转发与
+   GET/PUSH 回放仍待实现。
 4. **恢复与切换**：启动时从 `ServiceSnapshot` 恢复日志并回放未提交 entries；
    选主切换时 follower 停止接受写入并返回 NOT_LEADER(305)。
 5. **Broker 注册**（已完成）：启用 DLedger 时注册循环改用 `dledger_leader`
