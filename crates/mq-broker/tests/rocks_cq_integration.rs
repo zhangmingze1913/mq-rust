@@ -66,6 +66,14 @@ fn broker_appends_create_a_rocksdb_mirror() {
     let store = BrokerStore::open_lazy(&dir, 4, 1).unwrap();
     store.append(message("rocks-body")).unwrap();
     assert!(find_rocksdb(&dir), "no rocksdb mirror under {dir:?}");
+
+    // RocksDB timer timeline mirrors scheduled/cancelled delays.
+    mq_broker::store::enable_timer_timeline(&dir).unwrap();
+    store.schedule_delay(message("delay-body"), mq_common::now_ms() + 60_000);
+    assert_eq!(mq_broker::store::timer_timeline_len(), 1);
+    let _ = store.cancel_delay("rocks-cq-1");
+    assert_eq!(mq_broker::store::timer_timeline_len(), 0);
+
     std::env::remove_var("MQ_ROCKSDB_CQ");
     let _ = std::fs::remove_dir_all(&dir);
 }

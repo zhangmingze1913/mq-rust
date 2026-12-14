@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-rocksdb = ["mq-store/rocksdb"]
+rocksdb = ["mq-store/rocksdb", "mq-timer/rocksdb"]
 
 [dependencies]
 sha2 = "0.10"
@@ -13,6 +13,7 @@ base64 = "0.22"
 mq-common = { path = "../mq-common" }
 mq-protocol = { path = "../mq-protocol" }
 mq-store = { path = "../mq-store" }
+mq-timer = { path = "../mq-timer", optional = true }
 mq-observability = { path = "../mq-observability" }
 mq-lite = { path = "../mq-lite" }
 mq-auth = { path = "../mq-auth" }

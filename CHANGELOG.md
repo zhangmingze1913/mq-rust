@@ -2,7 +2,8 @@
 
 ## 2.1.0-dev
 
-- `mq-timer` 可选 `rocksdb` feature：`RocksTimeline`（insert/remove/advance）；
+- `mq-timer` 可选 `rocksdb` feature：`RocksTimeline`；broker 在 feature+env 下
+  镜像延迟 schedule/cancel 并接受 `E_T=R`（投递仍为内存队列）；
 - `mq-store`/`mq-broker` 可选 `rocksdb` feature：`RocksCq` + CQ append 镜像；
   `MQ_ROCKSDB_CQ=1` 时 broker 自动启用，文件段缺失时读取回退 RocksDB；354/355 反映状态。
 - 436 tests（默认 feature），`cargo test -p mq-store --features rocksdb` 34 tests。

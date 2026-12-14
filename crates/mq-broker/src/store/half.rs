@@ -132,6 +132,8 @@ impl BrokerStore {
             ..msg.clone()
         };
         let _ = self.append(scheduled);
+        #[cfg(feature = "rocksdb")]
+        super::timer_timeline_insert(&msg.msg_id, due_at_ms);
         self.delayed
             .write()
             .unwrap()
@@ -208,6 +210,10 @@ impl BrokerStore {
     /// Cancel a scheduled delay message before it is delivered.
     pub fn cancel_delay(&self, msg_id: &str) -> Option<StoredMessage> {
         let removed = self.delayed.write().unwrap().remove(msg_id);
+        #[cfg(feature = "rocksdb")]
+        if let Some((_, due_at_ms)) = &removed {
+            super::timer_timeline_remove(msg_id, *due_at_ms);
+        }
         if let Some((msg, due_at_ms)) = &removed {
             self.persist_delay_event(msg, *due_at_ms, "recalled");
         }

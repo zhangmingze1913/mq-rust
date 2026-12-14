@@ -735,6 +735,56 @@ pub struct BrokerStore {
     notify: Notify,
 }
 
+/// Optional RocksDB timer timeline shared by the delayed-message scheduler.
+/// 延迟消息调度器共享的可选 RocksDB 时间线。
+#[cfg(feature = "rocksdb")]
+static TIMER_TIMELINE: std::sync::Mutex<Option<mq_timer::rocks_timeline::RocksTimeline>> =
+    std::sync::Mutex::new(None);
+
+/// Open the RocksDB timer timeline at `<root>/timer.rocksdb`.
+/// 在 `<root>/timer.rocksdb` 打开 RocksDB 时间线。
+#[cfg(feature = "rocksdb")]
+pub fn enable_timer_timeline(root: &std::path::Path) -> std::result::Result<(), String> {
+    let timeline = mq_timer::rocks_timeline::RocksTimeline::open(&root.join("timer.rocksdb"))?;
+    *TIMER_TIMELINE.lock().unwrap() = Some(timeline);
+    Ok(())
+}
+
+#[cfg(feature = "rocksdb")]
+fn timer_timeline_insert(id: &str, due_at_ms: i64) {
+    if let Some(timeline) = TIMER_TIMELINE.lock().unwrap().as_ref() {
+        let _ = timeline.insert(hash_id(id), due_at_ms);
+    }
+}
+
+#[cfg(feature = "rocksdb")]
+fn timer_timeline_remove(id: &str, due_at_ms: i64) {
+    if let Some(timeline) = TIMER_TIMELINE.lock().unwrap().as_ref() {
+        let _ = timeline.remove(hash_id(id), due_at_ms);
+    }
+}
+
+#[cfg(feature = "rocksdb")]
+fn hash_id(id: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in id.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// Number of pending RocksDB timeline entries (feature only).
+#[cfg(feature = "rocksdb")]
+pub fn timer_timeline_len() -> usize {
+    TIMER_TIMELINE
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|timeline| timeline.len())
+        .unwrap_or(0)
+}
+
 impl BrokerStore {
     pub fn new(queue_nums: i32) -> Self {
         Self {

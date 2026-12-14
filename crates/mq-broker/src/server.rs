@@ -816,6 +816,19 @@ pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
             });
         }
     }
+    // Optional RocksDB timer timeline for E_T=R.
+    #[cfg(feature = "rocksdb")]
+    if matches!(
+        std::env::var("MQ_TIMER_ROCKSDB_ENABLE").as_deref(),
+        Ok("1") | Ok("true")
+    ) {
+        if let Err(err) = crate::store::enable_timer_timeline(config.store.root()) {
+            tracing::warn!(%err, "cannot open RocksDB timer timeline");
+        } else {
+            *timer_engine().lock().expect("timer engine lock") = "R".to_string();
+        }
+    }
+
     // Optional Remoting controller registration (5.5.1 1003). Retries so a
     // restarted controller gets the broker back. 可选 Remoting controller 注册。
     if let Ok(controller) = std::env::var("MQ_CONTROLLER_REMOTING") {
@@ -1400,6 +1413,17 @@ fn handle_switch_timer_engine(
     match engine.as_str() {
         "F" => {
             *timer_engine().lock().expect("timer engine lock") = "F".to_string();
+            let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+            resp.remark = Some("switch timer engine success".to_string());
+            resp
+        }
+        "R" if cfg!(feature = "rocksdb")
+            && matches!(
+                std::env::var("MQ_TIMER_ROCKSDB_ENABLE").as_deref(),
+                Ok("1") | Ok("true")
+            ) =>
+        {
+            *timer_engine().lock().expect("timer engine lock") = "R".to_string();
             let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
             resp.remark = Some("switch timer engine success".to_string());
             resp
@@ -4033,12 +4057,18 @@ async fn handle_command(
                 .unwrap_or(0);
             mq_store::set_cold_read_bytes_per_second(read_bps);
             *config.cold_data_flow_ctr.write().unwrap() = body;
-            Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
+            Ok(Some(RemotingCommand::response(
+                response_code::SUCCESS,
+                opaque,
+            )))
         }
         request_code::REMOVE_COLD_DATA_FLOW_CTR_CONFIG => {
             mq_store::set_cold_read_bytes_per_second(0);
             *config.cold_data_flow_ctr.write().unwrap() = serde_json::json!({});
-            Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
+            Ok(Some(RemotingCommand::response(
+                response_code::SUCCESS,
+                opaque,
+            )))
         }
         request_code::POP_ROLLBACK => {
             // 5.5.1 transfers POP state from the KV store to the FS store; this
@@ -4065,7 +4095,11 @@ async fn handle_command(
                 .and_then(|fields| fields.get("queueOffset"))
                 .and_then(|value| value.parse::<i64>().ok())
                 .unwrap_or(0);
-            let messages = config.store.read(topic, queue, offset, 1).unwrap_or_default().0;
+            let messages = config
+                .store
+                .read(topic, queue, offset, 1)
+                .unwrap_or_default()
+                .0;
             match messages.first() {
                 Some(message) => {
                     let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
@@ -4089,7 +4123,11 @@ async fn handle_command(
         }
         request_code::GET_PARENT_TOPIC_INFO => {
             let bind = ext
-                .and_then(|fields| fields.get("bindTopic").or_else(|| fields.get("parentTopic")))
+                .and_then(|fields| {
+                    fields
+                        .get("bindTopic")
+                        .or_else(|| fields.get("parentTopic"))
+                })
                 .map(String::as_str)
                 .unwrap_or_default();
             let lite = ext
@@ -4136,7 +4174,10 @@ async fn handle_command(
                 action: "PARTIAL_REMOVE".to_string(),
                 lite_topics: vec![lite_topic.to_string()],
             });
-            Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
+            Ok(Some(RemotingCommand::response(
+                response_code::SUCCESS,
+                opaque,
+            )))
         }
         request_code::TRIGGER_LITE_DISPATCH => {
             let group = ext
@@ -4210,7 +4251,10 @@ async fn handle_command(
                 .unwrap_or("memory");
             *config.commitlog_read_mode.write().unwrap() = mode.to_string();
             mq_store::set_read_mode_file(mode == "file");
-            Ok(Some(RemotingCommand::response(response_code::SUCCESS, opaque)))
+            Ok(Some(RemotingCommand::response(
+                response_code::SUCCESS,
+                opaque,
+            )))
         }
         request_code::CONTROLLER_GET_REPLICA_INFO => {
             let path = config.store.root().join("controller.json");
