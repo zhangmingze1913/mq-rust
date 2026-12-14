@@ -392,9 +392,37 @@ fn dispatch(
                 response.body = reply.into_bytes().into();
                 return response;
             }
+            let push_enabled = service
+                .config()
+                .get("push")
+                .is_some_and(|value| value == "1" || value == "true");
+            let peers = service
+                .config()
+                .get("peers")
+                .map(|value| dledger_peers(value))
+                .unwrap_or_default();
             let index = service.raft_mut().propose(&payload);
             service.persist_now();
             applier(payload.clone().into_bytes());
+            if push_enabled {
+                let group = body
+                    .get("group")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("mq-rust-dledger");
+                let term = service
+                    .raft()
+                    .entry(index)
+                    .map(|entry| entry.term)
+                    .unwrap_or(1);
+                for (peer_id, address) in peers {
+                    let address = address.as_str().unwrap_or("").to_string();
+                    if peer_id == local || address.is_empty() {
+                        continue;
+                    }
+                    let _ =
+                        send_dledger_push(&address, group, &local, &local, index, term, &payload);
+                }
+            }
             let reply = dledger_reply(
                 &body,
                 &local,
@@ -420,13 +448,11 @@ fn dispatch(
                 .get("term")
                 .and_then(|value| value.as_u64())
                 .unwrap_or(0);
-            use base64::Engine;
             let command = entry
                 .get("body")
                 .and_then(|value| value.as_str())
-                .and_then(|value| base64::engine::general_purpose::STANDARD.decode(value).ok())
-                .map(|bytes| String::from_utf8_lossy(&bytes).to_string())
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .to_string();
             let leader = body
                 .get("leaderId")
                 .and_then(|value| value.as_str())
@@ -450,7 +476,7 @@ fn dispatch(
                     vec![crate::raft::LogEntry {
                         index,
                         term,
-                        command,
+                        command: command.clone(),
                     }],
                     commit,
                 );
@@ -460,6 +486,7 @@ fn dispatch(
             };
             if accepted {
                 service.persist_now();
+                applier(command.clone().into_bytes());
             }
             let reply = dledger_reply(
                 &body,
@@ -554,6 +581,63 @@ fn dispatch(
     let mut response = RemotingCommand::response(code, opaque);
     response.body = body.into_bytes().into();
     response
+}
+
+/// Push one accepted entry to a follower endpoint (blocking).
+#[allow(clippy::too_many_arguments)]
+fn send_dledger_push(
+    addr: &str,
+    group: &str,
+    local_id: &str,
+    leader_id: &str,
+    index: u64,
+    term: u64,
+    body: &str,
+) -> bool {
+    use std::io::{Read, Write};
+    let Ok(mut stream) = std::net::TcpStream::connect(addr) else {
+        return false;
+    };
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .ok();
+    let mut request = RemotingCommand::request(mq_protocol::dledger_code::PUSH, 1);
+    let payload = serde_json::json!({
+        "group": group,
+        "localId": local_id,
+        "leaderId": leader_id,
+        "commitIndex": index,
+        "entry": { "index": index, "term": term, "body": body },
+    });
+    let Ok(bytes) = serde_json::to_vec(&payload) else {
+        return false;
+    };
+    request.body = bytes.into();
+    let Ok(encoded) = request.encode() else {
+        return false;
+    };
+    if stream.write_all(&encoded).is_err() {
+        return false;
+    }
+    let mut buffer = bytes::BytesMut::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let Ok(read) = stream.read(&mut chunk) else {
+            return false;
+        };
+        if read == 0 {
+            return false;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Ok(Some(frame)) = mq_protocol::decode_frame(&mut buffer) {
+            let Ok(response) = RemotingCommand::decode(frame) else {
+                return false;
+            };
+            let reply: serde_json::Value =
+                serde_json::from_slice(&response.body).unwrap_or_default();
+            return reply["code"] == 200;
+        }
+    }
 }
 
 fn dledger_peers(value: &str) -> serde_json::Map<String, serde_json::Value> {

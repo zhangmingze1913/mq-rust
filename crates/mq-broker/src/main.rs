@@ -1423,6 +1423,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                 let register =
                     serde_json::json!({"cluster": group, "broker": self_id.clone()}).to_string();
                 service.handle("POST", "/register", &register);
+                let is_leader = leader_id.as_deref().is_none_or(|leader| leader == self_id);
                 let elect_id = leader_id
                     .filter(|leader| leader != &self_id)
                     .unwrap_or_else(|| self_id.clone());
@@ -1441,7 +1442,11 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                 })
                 .to_string();
                 service.handle("POST", "/elect", &elect);
-                service.update_config(&serde_json::json!({"peers": peers, "selfId": self_id}));
+                service.update_config(&serde_json::json!({
+                    "peers": peers,
+                    "selfId": self_id,
+                    "push": if is_leader { "1" } else { "0" }
+                }));
                 if service
                     .state()
                     .leader()

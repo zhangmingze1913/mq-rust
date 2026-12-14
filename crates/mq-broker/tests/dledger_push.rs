@@ -1,0 +1,150 @@
+//! Leader pushes accepted DLedger entries to followers, which apply them locally.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct Broker {
+    child: Child,
+}
+
+impl Drop for Broker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn spawn(dir: &std::path::Path, port: u16, admin: u16, metrics: u16, extra: &[&str]) -> Broker {
+    let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
+    let err = log.try_clone().unwrap();
+    Broker {
+        child: Command::new(env!("CARGO_BIN_EXE_mq-broker"))
+            .arg("--listen")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--advertise-addr")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--store-root")
+            .arg(dir)
+            .arg("--queues")
+            .arg("1")
+            .arg("--admin-listen")
+            .arg(format!("127.0.0.1:{admin}"))
+            .arg("--metrics-listen")
+            .arg(format!("127.0.0.1:{metrics}"))
+            .arg("--audit-path")
+            .arg(dir.join("audit.log"))
+            .arg("--inbox-path")
+            .arg(dir.join("inbox.log"))
+            .args(extra)
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(err))
+            .spawn()
+            .expect("spawn mq-broker"),
+    }
+}
+
+#[test]
+fn leader_pushes_entries_to_follower_store() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-dledger-push-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(dir.join("leader")).unwrap();
+    std::fs::create_dir_all(dir.join("follower")).unwrap();
+    let leader_port = free_port();
+    let follower_port = free_port();
+    let leader_listen = format!("127.0.0.1:{}", free_port());
+    let follower_listen = format!("127.0.0.1:{}", free_port());
+    let follower_admin = free_port();
+    let peers = format!("leader@{leader_listen};follower@{follower_listen}");
+    let _leader = spawn(
+        &dir.join("leader"),
+        leader_port,
+        free_port(),
+        free_port(),
+        &[
+            "--enable-dledger",
+            "--dledger-self-id",
+            "leader",
+            "--dledger-listen",
+            &leader_listen,
+            "--dledger-peers",
+            &peers,
+        ],
+    );
+    let _follower = spawn(
+        &dir.join("follower"),
+        follower_port,
+        follower_admin,
+        free_port(),
+        &[
+            "--enable-dledger",
+            "--dledger-self-id",
+            "follower",
+            "--dledger-listen",
+            &follower_listen,
+            "--dledger-peers",
+            &peers,
+        ],
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut sent = false;
+    while Instant::now() < deadline {
+        if TcpStream::connect(("127.0.0.1", leader_port)).is_ok() {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let producer = mq_client::Producer::new("dl-push", vec![])
+                .with_broker(format!("127.0.0.1:{leader_port}"));
+            if runtime
+                .block_on(producer.send(mq_common::Message::new("dl-push-topic", "pushed")))
+                .is_ok()
+            {
+                sent = true;
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(sent, "leader send failed");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut replicated = false;
+    while Instant::now() < deadline {
+        if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", follower_admin)) {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let request = "GET /stats HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+            if stream.write_all(request.as_bytes()).is_ok() {
+                let mut response = String::new();
+                if stream.read_to_string(&mut response).is_ok()
+                    && response.contains("dl-push-topic")
+                {
+                    replicated = true;
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(replicated, "follower did not receive pushed entry");
+    let _ = std::fs::remove_dir_all(&dir);
+}

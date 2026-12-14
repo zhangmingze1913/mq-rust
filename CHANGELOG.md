@@ -2,7 +2,7 @@
 
 ## 2.3.0 — 2026-12-14 (tag `v2.3.0`)
 
-> 验证：442 tests、clippy/docs gate；矩阵 38/38、7/7；性能复测首轮受宿主
+> 验证：443 tests、clippy/docs gate；矩阵 38/38、7/7；性能复测受宿主
 > CPU 限制低于门槛（三次复测含 WSL 重启均为 async 16.8–24.2k / sync 7.6–9.0k），
 > 待重测（2.2.0 基线 26,082/11,799 TPS）。
 
@@ -15,7 +15,8 @@
   `--dledger-leader-id/addr` 转发（两 broker e2e）；broker 通过
   `serve_remoting_with_applier` 将接受 APPEND 写入本地 store（leader `/stats`
   验证）；follower 后台 GET 拉取并写入本地 store（leader 直发消息到达 follower
-  `/stats`，默认 442 tests）；GET entry body 单层 base64；PUSH 推送仍按 docs/83。
+  `/stats`）；leader 按 peers PUSH entries、follower 应用（`dledger_push` e2e）；
+  GET entry body 单层 base64（默认 443 tests）。
   mq-broker 将 mq-controller 提升为运行时依赖。
 
 
