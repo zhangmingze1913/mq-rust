@@ -10,7 +10,8 @@
   Controller Remoting 1002–1005 + broker 注册。
 - 验证：默认 436 tests；feature 测试 mq-store 36、mq-timer 7、broker 集成与
   `E_T=R` 进程 e2e 通过。
-- 性能复测（三次中位）：async 26,567 TPS、sync 10,076 TPS、p99 最大 8.38ms。
+- 性能复测：async 26,567 TPS；sync 5 次中位 9,629 暴露默认 CQ 逐条读取回归，
+  恢复批量读取后 11,044 TPS、p99 ≤4.04ms。
 - 新增 `scripts/check-rocksdb-features.sh` 与 docs/74 后端矩阵。
 
 

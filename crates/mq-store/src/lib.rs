@@ -1395,6 +1395,7 @@ impl ConsumeQueue {
     }
 
     /// Entry count including the RocksDB mirror.
+    #[cfg(feature = "rocksdb")]
     fn effective_entries(&self) -> Result<u64> {
         #[cfg(feature = "rocksdb")]
         if let Some(db) = &self.rocks {
@@ -1406,6 +1407,7 @@ impl ConsumeQueue {
     }
 
     /// Read one entry from file/mmap, falling back to RocksDB.
+    #[cfg(feature = "rocksdb")]
     fn read_index(&mut self, index: u64) -> Result<Option<CqEntry>> {
         let segment = (index / self.segment_entries) as usize;
         let offset = (index % self.segment_entries) * CQ_ENTRY_LEN as u64;
@@ -1670,6 +1672,64 @@ impl ConsumeQueue {
         Ok(())
     }
 
+    #[cfg(not(feature = "rocksdb"))]
+    pub fn read(&mut self, start: u64, max: usize) -> Result<Vec<CqEntry>> {
+        if start >= self.entries || max == 0 {
+            return Ok(Vec::new());
+        }
+        let count = ((self.entries - start) as usize).min(max);
+        let mut out = Vec::with_capacity(count);
+        let mut index = start;
+        let mut remaining = count;
+        let mut buf = [0u8; CQ_ENTRY_LEN];
+        while remaining > 0 {
+            let segment = (index / self.segment_entries) as usize;
+            let offset = (index % self.segment_entries) * CQ_ENTRY_LEN as u64;
+            let in_segment = (self.segment_entries - index % self.segment_entries) as usize;
+            let take = remaining.min(in_segment);
+            let needed = offset + take as u64 * CQ_ENTRY_LEN as u64;
+            let mapped = self
+                .maps
+                .get(segment)
+                .and_then(|map| map.as_ref())
+                .filter(|map| map.len() as u64 >= needed);
+            if let Some(map) = mapped {
+                for i in 0..take {
+                    let start = offset as usize + i * CQ_ENTRY_LEN;
+                    out.push(CqEntry {
+                        commitlog_offset: i64::from_be_bytes(
+                            map[start..start + 8].try_into().unwrap(),
+                        ),
+                        msg_size: i32::from_be_bytes(
+                            map[start + 8..start + 12].try_into().unwrap(),
+                        ),
+                        tag_hash: i64::from_be_bytes(
+                            map[start + 12..start + 20].try_into().unwrap(),
+                        ),
+                    });
+                }
+            } else {
+                let file = self
+                    .segments
+                    .get_mut(segment)
+                    .ok_or_else(|| MqError::Store(format!("missing CQ segment {segment}")))?;
+                file.seek(SeekFrom::Start(offset))?;
+                for _ in 0..take {
+                    file.read_exact(&mut buf)?;
+                    out.push(CqEntry {
+                        commitlog_offset: i64::from_be_bytes(buf[0..8].try_into().unwrap()),
+                        msg_size: i32::from_be_bytes(buf[8..12].try_into().unwrap()),
+                        tag_hash: i64::from_be_bytes(buf[12..20].try_into().unwrap()),
+                    });
+                }
+            }
+            index += take as u64;
+            remaining -= take;
+        }
+        Ok(out)
+    }
+
+    #[cfg(feature = "rocksdb")]
     pub fn read(&mut self, start: u64, max: usize) -> Result<Vec<CqEntry>> {
         let entries = self.effective_entries()?;
         if start >= entries || max == 0 {
