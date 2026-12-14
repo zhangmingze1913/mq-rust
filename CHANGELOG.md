@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.1.0 — 2026-12-14 (tag `v2.1.0`)
+
+- 冷数据执行：下沉/淘汰预算、冷读限速、2004 读取模式真实生效。
+- 可选 RocksDB CQ：镜像、读取回退、354/355 状态。
+- 可选 RocksDB Timer：`RocksTimeline`、`E_T=R`、到期集合 timeline 驱动、重启重建。
+- Lite/POP 200052/200056/200073/200075/200079；Auth 3001–3010；Controller
+  Remoting 1002–1005 + broker 注册。
+- 验证：436 tests、4.9.8 38/38、5.2.2 7/7；async 25,826 / sync 11,933 TPS、
+  p99 ≤3.37ms；3 节点长跑 85,000 条、0 失败、0 重选。详见
+  [docs/79](docs/79-2.1.0-发布说明.md)。
+- 已知限制：DLedger wire 未实现；RocksDB 均 opt-in。
+
+
 ## 2.1.0-beta.1 — 2026-12-14 (tag `v2.1.0-beta.1`)
 
 - 修复 sync 性能回归：默认 CQ 恢复批量读取（alpha 复测 11,044 TPS、async 26,567）；
