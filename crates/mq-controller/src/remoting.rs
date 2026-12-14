@@ -112,6 +112,25 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
                 .to_string(),
             )
         }
+        request_code::CONTROLLER_ALTER_SYNC_STATE_SET => {
+            let names: Vec<String> = ext
+                .get("syncStateSet")
+                .map(|value| {
+                    value
+                        .split(',')
+                        .map(|name| name.trim().to_string())
+                        .filter(|name| !name.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut service = service;
+            let sync = service.state_mut().alter_sync_state_set(&cluster, &names);
+            (
+                response_code::SUCCESS,
+                serde_json::json!({ "syncStateSet": sync, "epoch": service.state().epoch() })
+                    .to_string(),
+            )
+        }
         request_code::CONTROLLER_GET_SYNC_STATE_DATA => {
             let snapshot = service.state().snapshot();
             let sync_state_set: Vec<serde_json::Value> = snapshot
@@ -289,5 +308,18 @@ mod tests {
             String::from_utf8_lossy(&next.body).contains("6"),
             "{next:?}"
         );
+        let mut register = RemotingCommand::request(request_code::CONTROLLER_REGISTER_BROKER, 8);
+        register.put_ext("cluster", "c");
+        register.put_ext("brokerName", "b3");
+        assert_eq!(call(&mut stream, register).code, response_code::SUCCESS);
+
+        let mut alter = RemotingCommand::request(request_code::CONTROLLER_ALTER_SYNC_STATE_SET, 9);
+        alter.put_ext("cluster", "c");
+        alter.put_ext("syncStateSet", "b1");
+        let altered = call(&mut stream, alter);
+        assert_eq!(altered.code, response_code::SUCCESS);
+        let body = String::from_utf8_lossy(&altered.body);
+        assert!(body.contains("b1"), "{body}");
+        assert!(!body.contains("b3"), "{body}");
     }
 }

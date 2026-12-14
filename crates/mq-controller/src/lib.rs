@@ -193,6 +193,25 @@ impl ControllerState {
         self.broker_ids.get(broker).copied()
     }
 
+    /// Replace the sync state set for a cluster: listed brokers Online, others
+    /// Offline. Returns the resulting sync set names.
+    pub fn alter_sync_state_set(&mut self, cluster: &str, names: &[String]) -> Vec<String> {
+        let mut sync = Vec::new();
+        for (broker, state) in self.replicas.iter_mut() {
+            if broker.cluster != cluster {
+                continue;
+            }
+            if names.iter().any(|name| name == &broker.broker_name) {
+                *state = ReplicaState::Online;
+                sync.push(broker.broker_name.clone());
+            } else {
+                *state = ReplicaState::Offline;
+            }
+        }
+        sync.sort();
+        sync
+    }
+
     pub fn leader(&self) -> Option<&BrokerIdentity> {
         self.leader.as_ref()
     }
