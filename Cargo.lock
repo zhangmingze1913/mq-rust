@@ -1192,6 +1192,9 @@ dependencies = [
 [[package]]
 name = "mq-timer"
 version = "2.0.0"
+dependencies = [
+ "rocksdb",
+]
 
 [[package]]
 name = "mq-txn"

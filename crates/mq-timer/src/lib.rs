@@ -10,6 +10,8 @@
 //! broker 接入在后续步骤完成。
 
 pub mod log;
+#[cfg(feature = "rocksdb")]
+pub mod rocks_timeline;
 
 use std::collections::HashMap;
 
