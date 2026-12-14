@@ -3,7 +3,8 @@
 ## 2.3.0 — 2026-12-14 (tag `v2.3.0`)
 
 > 验证：442 tests、clippy/docs gate；矩阵 38/38、7/7；性能复测首轮受宿主
-> CPU 限制低于门槛，待重测（2.2.0 基线 26,082/11,799 TPS）。
+> CPU 限制低于门槛（三次复测含 WSL 重启均为 async 16.8–24.2k / sync 7.6–9.0k），
+> 待重测（2.2.0 基线 26,082/11,799 TPS）。
 
 - broker DLedger 模式：`--enable-dledger`/`--dledger-*` 配置 + 内嵌 DLedger endpoint
   （HEARTBEAT/APPEND/GET e2e）；SEND 先走 DLedger APPEND（真实 Producer 覆盖，
