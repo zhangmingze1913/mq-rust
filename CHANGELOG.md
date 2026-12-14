@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.1.0-beta.1 — 2026-12-14 (tag `v2.1.0-beta.1`)
+
+- 修复 sync 性能回归：默认 CQ 恢复批量读取（alpha 复测 11,044 TPS、async 26,567）；
+  beta 三次复测 async 21,496 / sync 9,430 中位，未达门槛，GA 前排查。
+- 承接 alpha.1：RocksDB CQ 镜像/回退、RocksTimeline + `E_T=R`、冷数据预算/限速、
+  扩展码与 controller 注册；`scripts/check-rocksdb-features.sh`、docs/74。
+- 已知限制：RocksDB opt-in、DLedger wire 未实现。详见
+  [docs/76](docs/76-2.1.0-beta.1-发布说明.md)。
+
+
 ## 2.1.0-alpha.1 — 2026-12-14 (tag `v2.1.0-alpha.1`)
 
 - 冷数据执行路径：下沉/淘汰字节预算、冷读限速、2004 file/memory 读取模式真实生效。
