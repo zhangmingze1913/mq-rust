@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.2.0 — 2026-12-14 (tag `v2.2.0`)
+
+- DLedger wire：请求码常量、Remoting dispatcher（METADATA/HEARTBEAT/VOTE/APPEND/
+  GET/PULL/PUSH/LEADERSHIP_TRANSFER）；真实 DLedger 0.3.1.2 客户端 APPEND/GET 通过；
+  APPEND/PUSH 后 Raft 日志随快照持久化。
+- Controller 补全：1001/1006/1007/1008/1009/1010/1011/1012/1013；broker id/epoch/config
+  持久化；snapshot 用 Vec 表示 map，修复持久化。
+- 验证：438 tests、clippy/docs gate；矩阵 38/38、7/7；性能复测时宿主 CPU 仅
+  51–64%，结果低于门槛，待恢复后重测（2.1.0 基线达标）。
+- 已知限制：broker DLedger 模式未接入。详见 [docs/82](docs/82-2.2.0-发布说明.md)。
+
+
 ## 2.2.0-dev
 
 - `mq-protocol` 新增 `dledger_code`（50000–51005）；mq-controller Remoting 已实现
