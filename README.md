@@ -6,7 +6,7 @@
 > 同时提供 **5.x gRPC** 接口；内置 CommitLog/ConsumeQueue 存储、事务/延时/重试/顺序消息、
 > **Broker Raft 三副本复制**、TC（事务协调）三副本、Kubernetes 部署资产与可观测性。
 
-- **版本**：`2.1.0`（2.x beta，5.5.1 功能面见 [docs/79](docs/79-2.1.0-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
+- **版本**：`2.1.0`（2.x GA，5.5.1 功能面见 [docs/79](docs/79-2.1.0-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
 - **测试**：`cargo test --workspace` → **436 passed / 0 failed**；fmt/clippy 干净
 - **功能矩阵**：官方 4.9.8 Java 客户端 **38/38 场景**、官方 5.2.2 客户端 **7/7 场景** 稳定通过
 - **集群**：Broker Raft 三副本（日志/快照/组提交/连接复用）、仅 leader 注册 namesrv、
