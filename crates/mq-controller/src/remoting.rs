@@ -162,6 +162,20 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
                 serde_json::json!({ "nextBrokerId": next }).to_string(),
             )
         }
+        request_code::CLEAN_BROKER_DATA => {
+            if broker.is_empty() {
+                (
+                    response_code::SYSTEM_ERROR,
+                    serde_json::json!({ "error": "brokerName is required" }).to_string(),
+                )
+            } else {
+                let cleaned = service.clean_broker(&cluster, &broker);
+                (
+                    response_code::SUCCESS,
+                    serde_json::json!({ "cleaned": cleaned, "brokerName": broker }).to_string(),
+                )
+            }
+        }
         request_code::CONTROLLER_APPLY_BROKER_ID => {
             let id = ext
                 .get("brokerId")
@@ -321,5 +335,14 @@ mod tests {
         let body = String::from_utf8_lossy(&altered.body);
         assert!(body.contains("b1"), "{body}");
         assert!(!body.contains("b3"), "{body}");
+        let mut clean = RemotingCommand::request(request_code::CLEAN_BROKER_DATA, 10);
+        clean.put_ext("cluster", "c");
+        clean.put_ext("brokerName", "b3");
+        let cleaned = call(&mut stream, clean);
+        assert_eq!(cleaned.code, response_code::SUCCESS);
+        assert!(
+            String::from_utf8_lossy(&cleaned.body).contains("true"),
+            "{cleaned:?}"
+        );
     }
 }

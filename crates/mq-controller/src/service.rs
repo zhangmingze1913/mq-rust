@@ -215,6 +215,13 @@ impl ControllerService {
         }
     }
 
+    /// Remove a broker's controller state and persist the result.
+    pub fn clean_broker(&mut self, cluster: &str, broker_name: &str) -> bool {
+        let removed = self.state.clean_broker_data(cluster, broker_name);
+        self.persist();
+        removed
+    }
+
     pub fn state_mut(&mut self) -> &mut ControllerState {
         &mut self.state
     }

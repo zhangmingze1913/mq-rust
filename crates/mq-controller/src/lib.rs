@@ -193,6 +193,18 @@ impl ControllerState {
         self.broker_ids.get(broker).copied()
     }
 
+    /// Remove every trace of a broker (replicas, liveness, id, leader).
+    pub fn clean_broker_data(&mut self, cluster: &str, broker_name: &str) -> bool {
+        let target = BrokerIdentity::new(cluster, broker_name);
+        let removed =
+            self.replicas.remove(&target).is_some() | self.broker_ids.remove(&target).is_some();
+        self.last_seen.remove(&target);
+        if self.leader.as_ref() == Some(&target) {
+            self.leader = None;
+        }
+        removed
+    }
+
     /// Replace the sync state set for a cluster: listed brokers Online, others
     /// Offline. Returns the resulting sync set names.
     pub fn alter_sync_state_set(&mut self, cluster: &str, names: &[String]) -> Vec<String> {
