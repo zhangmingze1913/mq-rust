@@ -370,10 +370,11 @@ fn dledger_request_vote(
     candidate: &str,
     term: u64,
     last_index: u64,
-) -> bool {
+    last_term: u64,
+) -> (bool, u64) {
     use std::io::{Read, Write};
     let Ok(mut stream) = std::net::TcpStream::connect(addr) else {
-        return false;
+        return (false, 0);
     };
     stream
         .set_read_timeout(Some(std::time::Duration::from_secs(2)))
@@ -386,34 +387,36 @@ fn dledger_request_vote(
         "candidateId": candidate,
         "term": term,
         "lastIndex": last_index,
+        "lastTerm": last_term,
     });
     let Ok(bytes) = serde_json::to_vec(&body) else {
-        return false;
+        return (false, 0);
     };
     request.body = bytes.into();
     let Ok(encoded) = request.encode() else {
-        return false;
+        return (false, 0);
     };
     if stream.write_all(&encoded).is_err() {
-        return false;
+        return (false, 0);
     }
     let mut buffer = bytes::BytesMut::new();
     let mut chunk = [0u8; 16 * 1024];
     loop {
         let Ok(read) = stream.read(&mut chunk) else {
-            return false;
+            return (false, 0);
         };
         if read == 0 {
-            return false;
+            return (false, 0);
         }
         buffer.extend_from_slice(&chunk[..read]);
         if let Ok(Some(frame)) = mq_protocol::decode_frame(&mut buffer) {
             let Ok(response) = RemotingCommand::decode(frame) else {
-                return false;
+                return (false, 0);
             };
             let reply: serde_json::Value =
                 serde_json::from_slice(&response.body).unwrap_or_default();
-            return reply["code"] == 200 && reply["voteResult"] == "PASS";
+            let term = reply["term"].as_u64().unwrap_or(0);
+            return (reply["code"] == 200 && reply["voteResult"] == "PASS", term);
         }
     }
 }
@@ -1546,28 +1549,55 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                                 election_leader.store(false, std::sync::atomic::Ordering::Relaxed);
                                 *auto.lock().unwrap() = None;
                             } else if let Some((lowest, address)) = alive.first() {
+                                eprintln!(
+                                    "DLedger candidate self={} alive={:?} quorum={}",
+                                    election_self, alive, quorum
+                                );
                                 if lowest == &election_self {
-                                    let term = election_service.lock().unwrap().state().epoch() + 1;
-                                    let mut grants = 1usize;
-                                    for (peer_id, peer_addr) in alive.iter().skip(1) {
-                                        if peer_id != &election_self
-                                            && dledger_request_vote(
+                                    let mut term = {
+                                        let guard = election_service.lock().unwrap();
+                                        guard.state().epoch().max(guard.dledger_term()) + 1
+                                    };
+                                    let (last_index, last_term) = {
+                                        let guard = election_service.lock().unwrap();
+                                        let raft = guard.raft();
+                                        let index = raft.last_index();
+                                        let term =
+                                            raft.entry(index).map(|entry| entry.term).unwrap_or(0);
+                                        (index, term)
+                                    };
+                                    let mut elected = false;
+                                    for _ in 0..5 {
+                                        let mut grants = 1usize;
+                                        let mut max_term = term;
+                                        for (_peer_id, peer_addr) in alive.iter().skip(1) {
+                                            let (pass, seen_term) = dledger_request_vote(
                                                 peer_addr,
                                                 &election_group,
                                                 &election_self,
                                                 &election_self,
                                                 term,
-                                                election_service
-                                                    .lock()
-                                                    .unwrap()
-                                                    .raft()
-                                                    .last_index(),
-                                            )
-                                        {
-                                            grants += 1;
+                                                last_index,
+                                                last_term,
+                                            );
+                                            if pass {
+                                                grants += 1;
+                                            }
+                                            if seen_term > max_term {
+                                                max_term = seen_term;
+                                            }
+                                        }
+                                        if grants >= quorum {
+                                            elected = true;
+                                            break;
+                                        }
+                                        if max_term >= term {
+                                            term = max_term + 1;
+                                        } else {
+                                            break;
                                         }
                                     }
-                                    if grants < quorum {
+                                    if !elected {
                                         std::thread::sleep(std::time::Duration::from_millis(300));
                                         continue;
                                     }

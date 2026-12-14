@@ -2,9 +2,10 @@
 
 ## 2.6.0-dev
 
-- DLedger 候选 VOTE 轮：候选携带 term/lastIndex 发起 VOTE，要求 PASS 票 + 自身
-  达到 quorum 才 `/elect`；term/voted-for 持久化并拒绝同 term 重复投票；3 节点
-  故障切换 e2e 连续通过（445 tests）。详见 [docs/89](docs/89-DLedger-Term投票选主.md)。
+- DLedger 候选 VOTE 轮：候选携带 term/lastIndex/lastTerm 发起 VOTE，要求 PASS 票
+  + 自身达到 quorum 才 `/elect`；term/voted-for 持久化并拒绝同 term 重复投票；
+  遇到更高 term 响应自动提升 term 重试；3 节点故障切换 e2e 连续 5 次通过
+  （445 tests）。详见 [docs/89](docs/89-DLedger-Term投票选主.md)。
 
 
 ## 2.5.0 — 2026-12-15 (tag `v2.5.0`)
