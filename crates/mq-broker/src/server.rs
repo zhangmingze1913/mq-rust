@@ -108,6 +108,9 @@ fn rebalance_lock_ttl_ms() -> i64 {
 #[derive(Clone)]
 pub struct BrokerConfig {
     pub listen: SocketAddr,
+    pub dledger_append: Option<String>,
+    pub dledger_group: String,
+    pub dledger_self_id: String,
     pub store: Arc<BrokerStore>,
     pub store_port: u16,
     pub broker_name: String,
@@ -690,6 +693,54 @@ fn acl2_target(
         _ => return None,
     };
     Some((action, topic))
+}
+
+/// Append commitlog bytes through the broker's DLedger endpoint (blocking).
+fn dledger_append_rpc(
+    addr: &str,
+    group: &str,
+    self_id: &str,
+    payload: &[u8],
+) -> std::result::Result<(), String> {
+    use base64::Engine;
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(addr).map_err(|err| err.to_string())?;
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .ok();
+    let mut request = RemotingCommand::request(mq_protocol::dledger_code::APPEND, 1);
+    let body = serde_json::json!({
+        "group": group,
+        "localId": self_id,
+        "remoteId": self_id,
+        "term": 1,
+        "body": base64::engine::general_purpose::STANDARD.encode(payload),
+    });
+    request.body = serde_json::to_vec(&body)
+        .map_err(|err| err.to_string())?
+        .into();
+    stream
+        .write_all(&request.encode().map_err(|err| err.to_string())?)
+        .map_err(|err| err.to_string())?;
+    let mut buffer = bytes::BytesMut::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let read = stream.read(&mut chunk).map_err(|err| err.to_string())?;
+        if read == 0 {
+            return Err("DLedger endpoint closed".to_string());
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Ok(Some(frame)) = mq_protocol::decode_frame(&mut buffer) {
+            let response = RemotingCommand::decode(frame).map_err(|err| err.to_string())?;
+            let reply: serde_json::Value =
+                serde_json::from_slice(&response.body).unwrap_or_default();
+            return if reply["code"] == 200 {
+                Ok(())
+            } else {
+                Err(format!("DLedger APPEND failed: {reply}"))
+            };
+        }
+    }
 }
 
 pub async fn run(config: BrokerConfig) -> std::io::Result<()> {
@@ -3022,6 +3073,17 @@ async fn handle_command(
                             })?
                     }
                 } else {
+                    if let Some(addr) = config.dledger_append.clone() {
+                        let payload = msg.encode();
+                        let group = config.dledger_group.clone();
+                        let self_id = config.dledger_self_id.clone();
+                        tokio::task::spawn_blocking(move || {
+                            dledger_append_rpc(&addr, &group, &self_id, &payload)
+                        })
+                        .await
+                        .map_err(|err| MqError::Store(err.to_string()))?
+                        .map_err(MqError::Store)?;
+                    }
                     {
                         let saved = config.store.append(msg)?;
                         config.delivery_notify.notify_waiters();

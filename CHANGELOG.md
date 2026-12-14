@@ -2,10 +2,9 @@
 
 ## 2.3.0-dev
 
-- broker DLedger 模式：
-新增 `--enable-dledger`/`--dledger-*` 配置与嵌入式 DLedger
-  Remoting endpoint（HEARTBEAT/APPEND/GET e2e 覆盖，默认 439 tests）；CommitLog 路由/选主切换仍按
-  docs/83 推进。
+- broker DLedger 模式：`--enable-dledger`/`--dledger-*` 配置 + 内嵌 DLedger endpoint
+  （HEARTBEAT/APPEND/GET e2e）；SEND 先走 DLedger APPEND（真实 Producer 覆盖，
+  默认 439 tests）；follower 转发/选主切换仍按 docs/83。
   mq-broker 将 mq-controller 提升为运行时依赖。
 
 

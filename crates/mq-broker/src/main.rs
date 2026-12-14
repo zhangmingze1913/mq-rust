@@ -1203,6 +1203,12 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         acl_secrets,
         acl_policy,
         acl_runtime_path: Some(acl_runtime_path.clone()),
+        dledger_append: args.dledger_listen.clone().filter(|_| args.enable_dledger),
+        dledger_group: args.dledger_group.clone(),
+        dledger_self_id: args
+            .dledger_self_id
+            .clone()
+            .unwrap_or_else(|| broker_name.clone()),
         cold_data_flow_ctr: Arc::new(std::sync::RwLock::new(serde_json::json!({}))),
         commitlog_read_mode: Arc::new(std::sync::RwLock::new("memory".to_string())),
         trace,

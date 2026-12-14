@@ -139,5 +139,17 @@ fn broker_dledger_endpoint_answers_heartbeat() {
     let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
     let entries = body["entries"].as_array().unwrap();
     assert!(!entries.is_empty(), "{body}");
+
+    // A broker SEND is routed through DLedger APPEND before local append.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let producer =
+        mq_client::Producer::new("dl-producer", vec![]).with_broker(format!("127.0.0.1:{port}"));
+    runtime
+        .block_on(producer.send(mq_common::Message::new("dl-topic", "routed-body")))
+        .expect("send through DLedger routing");
     drop(broker);
 }

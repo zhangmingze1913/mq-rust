@@ -30,9 +30,9 @@
 2. **嵌入式 DLedger endpoint**（已完成）：启用时 broker 启动 mq-controller
    Remoting dispatcher，注册/选举自身并回答 HEARTBEAT/APPEND/GET
    （`broker_dledger_mode` 测试覆盖）；与 `--raft-listen` 的二选一互斥仍待加。
-3. **CommitLog 路由**：leader 的发送路径在本地 append 前调用 DLedger APPEND；
-   follower 拒绝写入并转发；提交成功后由 GET/PUSH 还原的 entries 驱动本地
-   commitlog 追加/恢复。
+3. **CommitLog 路由**（部分完成）：启用 DLedger 时 broker SEND 在本地 append
+   前通过 DLedger APPEND 提交（`broker_dledger_mode` 用真实 Producer 覆盖）；
+   follower 拒绝/转发与 GET/PUSH 回放仍待实现。
 4. **恢复与切换**：启动时从 `ServiceSnapshot` 恢复日志并回放未提交 entries；
    选主切换时 follower 停止接受写入并返回 NOT_LEADER(305)。
 5. **Broker 注册**：启用 DLedger 时只让 leader 向 namesrv 注册（现有
