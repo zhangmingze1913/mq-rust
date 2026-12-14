@@ -1,4 +1,4 @@
-//! Automatic leader election by peer priority: the lowest live peer is leader.
+//! Automatic leader election by peer priority with a majority quorum.
 
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
@@ -52,6 +52,10 @@ fn spawn(dir: &std::path::Path, port: u16, extra: &[&str]) -> Broker {
     }
 }
 
+fn as_refs(args: &[String]) -> Vec<&str> {
+    args.iter().map(String::as_str).collect()
+}
+
 fn send(port: u16, topic: &str) -> bool {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -75,46 +79,39 @@ fn auto_leader_fails_over_to_next_peer() {
             .unwrap()
             .as_nanos()
     ));
-    std::fs::create_dir_all(dir.join("a")).unwrap();
-    std::fs::create_dir_all(dir.join("b")).unwrap();
+    for name in ["a", "b", "c"] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+    }
     let port_a = free_port();
     let port_b = free_port();
+    let port_c = free_port();
     let listen_a = format!("127.0.0.1:{}", free_port());
     let listen_b = format!("127.0.0.1:{}", free_port());
-    let peers = format!("a@{listen_a};b@{listen_b}");
-    let leader = spawn(
-        &dir.join("a"),
-        port_a,
-        &[
-            "--enable-dledger",
-            "--dledger-auto-leader",
-            "--dledger-self-id",
-            "a",
-            "--dledger-listen",
-            &listen_a,
-            "--dledger-peers",
-            &peers,
-        ],
-    );
-    let _follower = spawn(
-        &dir.join("b"),
-        port_b,
-        &[
-            "--enable-dledger",
-            "--dledger-auto-leader",
-            "--dledger-self-id",
-            "b",
-            "--dledger-listen",
-            &listen_b,
-            "--dledger-peers",
-            &peers,
-        ],
-    );
+    let listen_c = format!("127.0.0.1:{}", free_port());
+    let peers = format!("a@{listen_a};b@{listen_b};c@{listen_c}");
+    let extra = |listen: &str, id: &str| {
+        vec![
+            "--enable-dledger".to_string(),
+            "--dledger-auto-leader".to_string(),
+            "--dledger-self-id".to_string(),
+            id.to_string(),
+            "--dledger-listen".to_string(),
+            listen.to_string(),
+            "--dledger-peers".to_string(),
+            peers.clone(),
+        ]
+    };
+    let args_a = extra(&listen_a, "a");
+    let args_b = extra(&listen_b, "b");
+    let args_c = extra(&listen_c, "c");
+    let a = spawn(&dir.join("a"), port_a, &as_refs(&args_a));
+    let _b = spawn(&dir.join("b"), port_b, &as_refs(&args_b));
+    let _c = spawn(&dir.join("c"), port_c, &as_refs(&args_c));
 
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut sent = false;
     while Instant::now() < deadline {
-        if TcpStream::connect(("127.0.0.1", port_b)).is_ok() && send(port_b, "auto-before") {
+        if TcpStream::connect(("127.0.0.1", port_c)).is_ok() && send(port_c, "auto-before") {
             sent = true;
             break;
         }
@@ -122,13 +119,13 @@ fn auto_leader_fails_over_to_next_peer() {
     }
     assert!(sent, "follower was not able to send to the elected leader");
 
-    drop(leader);
-    // Give the remaining peer's election loop time to observe the dead port.
+    drop(a);
+    // Give the remaining peers time to observe the dead port and elect b.
     std::thread::sleep(Duration::from_secs(2));
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut failed_over = false;
     while Instant::now() < deadline {
-        if send(port_b, "auto-after") {
+        if send(port_c, "auto-after") {
             failed_over = true;
             break;
         }

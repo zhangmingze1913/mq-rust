@@ -1472,7 +1472,24 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                                 }
                             }
                             alive.sort_by(|a, b| a.0.cmp(&b.0));
-                            if let Some((lowest, address)) = alive.first() {
+                            let quorum = peer_list.len() / 2 + 1;
+                            if alive.len() < quorum {
+                                let mut guard = election_service.lock().unwrap();
+                                let current = guard
+                                    .state()
+                                    .leader()
+                                    .map(|leader| leader.broker_name.clone());
+                                if let Some(current) = current {
+                                    guard.set_role(&election_group, &current, false);
+                                }
+                                guard.update_config(&serde_json::json!({
+                                    "peers": election_peers,
+                                    "selfId": election_self,
+                                    "push": "0"
+                                }));
+                                election_leader.store(false, std::sync::atomic::Ordering::Relaxed);
+                                *auto.lock().unwrap() = None;
+                            } else if let Some((lowest, address)) = alive.first() {
                                 let mut guard = election_service.lock().unwrap();
                                 let current = guard
                                     .state()

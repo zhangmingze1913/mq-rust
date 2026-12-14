@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.0-dev
+
+- DLedger 自动选主加入多数派门槛：存活 peer `< peers/2+1` 时清除 leader 并停止
+  转发/推送；达到 quorum 时选存活最小 id 并递增 epoch；`dledger_auto_leader` 改为
+  3 节点故障切换 e2e（444 tests）。详见 [docs/87](docs/87-DLedger-Quorum选主.md)。
+
+
 ## 2.4.0 — 2026-12-15 (tag `v2.4.0`)
 
 > 验证：444 tests、clippy/docs gate；矩阵 38/38、7/7；性能三次中位
