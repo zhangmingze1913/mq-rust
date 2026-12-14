@@ -14,7 +14,7 @@
 - **验收**：`scripts/acceptance.sh quick|full|docker`；quick 含 gate、4.x/5.x SDK、lazy、admin smoke
 - **性能（单机 release，同批中位）**：异步 17,123 vs RocketMQ 15,049 TPS（R929）；
   同步 8,065 vs 5,056，p99 约 1/3（R907）；集群性能见 §8
-- **仓库**：`zhangmingze1913/mq-rust`（`main`），版本 `2.1.0-alpha.1`（tag 由发布流程创建）
+- **仓库**：`zhangmingze1913/mq-rust`（`main`），版本 `2.1.0-alpha.1`（tag/release `v2.1.0-alpha.1`）
 
 ---
 

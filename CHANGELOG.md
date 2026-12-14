@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.1.0-alpha.1 — 2026-12-14
+## 2.1.0-alpha.1 — 2026-12-14 (tag `v2.1.0-alpha.1`)
 
 - 冷数据执行路径：下沉/淘汰字节预算、冷读限速、2004 file/memory 读取模式真实生效。
 - 可选 RocksDB CQ（feature + `MQ_ROCKSDB_CQ=1`）：append 镜像、读取回退、354/355 状态。

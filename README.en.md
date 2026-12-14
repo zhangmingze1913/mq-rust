@@ -20,7 +20,7 @@
 - **Performance (single node, release, same-batch median)**: async 17,123 vs
   RocketMQ 15,049 TPS (R929); sync 8,065 vs 5,056, p99 about 1/3 (R907); cluster
   numbers in §8
-- **Repository**: `zhangmingze1913/mq-rust` (`main`), version `2.1.0-alpha.1` (the tag
+- **Repository**: `zhangmingze1913/mq-rust` (`main`), version `2.1.0-alpha.1` (tag/release `v2.1.0-alpha.1`; the tag
   is created by the release process)
 
 ---
