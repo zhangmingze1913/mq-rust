@@ -230,7 +230,7 @@ impl BrokerStore {
     }
 
     pub fn due_delayed(&self, now_ms: i64) -> Vec<StoredMessage> {
-        let due: Vec<String> = self
+        let mut due: Vec<String> = self
             .delayed
             .read()
             .unwrap()
@@ -238,6 +238,14 @@ impl BrokerStore {
             .filter(|(_, (_, due))| *due <= now_ms)
             .map(|(id, _)| id.clone())
             .collect();
+        #[cfg(feature = rocksdb)]
+        if let Some(timeline_due) = super::timer_timeline_due(now_ms) {
+            for id in timeline_due {
+                if !due.contains(&id) {
+                    due.push(id);
+                }
+            }
+        }
         let mut out = Vec::with_capacity(due.len());
         let mut delayed = self.delayed.write().unwrap();
         for id in due {

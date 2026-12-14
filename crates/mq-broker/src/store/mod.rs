@@ -753,25 +753,28 @@ pub fn enable_timer_timeline(root: &std::path::Path) -> std::result::Result<(), 
 #[cfg(feature = "rocksdb")]
 fn timer_timeline_insert(id: &str, due_at_ms: i64) {
     if let Some(timeline) = TIMER_TIMELINE.lock().unwrap().as_ref() {
-        let _ = timeline.insert(hash_id(id), due_at_ms);
+        let _ = timeline.insert_key(id, due_at_ms);
     }
 }
 
 #[cfg(feature = "rocksdb")]
 fn timer_timeline_remove(id: &str, due_at_ms: i64) {
     if let Some(timeline) = TIMER_TIMELINE.lock().unwrap().as_ref() {
-        let _ = timeline.remove(hash_id(id), due_at_ms);
+        let _ = timeline.remove_key(id, due_at_ms);
     }
 }
 
+/// Pop due message ids from the RocksDB timeline (feature only).
 #[cfg(feature = "rocksdb")]
-fn hash_id(id: &str) -> u64 {
-    let mut hash = 0xcbf29ce484222325u64;
-    for byte in id.as_bytes() {
-        hash ^= *byte as u64;
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    hash
+pub(crate) fn timer_timeline_due(now_ms: i64) -> Option<Vec<String>> {
+    let timeline = TIMER_TIMELINE.lock().unwrap();
+    let timeline = timeline.as_ref()?;
+    let keys = timeline.advance_keys(now_ms).ok()?;
+    Some(
+        keys.into_iter()
+            .filter_map(|key| String::from_utf8(key).ok())
+            .collect(),
+    )
 }
 
 /// Number of pending RocksDB timeline entries (feature only).
