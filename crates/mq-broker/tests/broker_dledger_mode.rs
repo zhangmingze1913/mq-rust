@@ -155,3 +155,46 @@ fn broker_dledger_endpoint_answers_heartbeat() {
         .expect("send through DLedger routing");
     drop(broker);
 }
+
+#[test]
+fn enable_dledger_requires_a_listen_address() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-dledger-invalid-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let port = free_port();
+    let admin = free_port();
+    let metrics = free_port();
+    let output = Command::new(env!("CARGO_BIN_EXE_mq-broker"))
+        .arg("--listen")
+        .arg(format!("127.0.0.1:{port}"))
+        .arg("--advertise-addr")
+        .arg(format!("127.0.0.1:{port}"))
+        .arg("--store-root")
+        .arg(&dir)
+        .arg("--queues")
+        .arg("1")
+        .arg("--admin-listen")
+        .arg(format!("127.0.0.1:{admin}"))
+        .arg("--metrics-listen")
+        .arg(format!("127.0.0.1:{metrics}"))
+        .arg("--audit-path")
+        .arg(dir.join("audit.log"))
+        .arg("--inbox-path")
+        .arg(dir.join("inbox.log"))
+        .arg("--enable-dledger")
+        .output()
+        .expect("run mq-broker");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "stderr: {stderr}");
+    assert!(
+        stderr.contains("--enable-dledger requires --dledger-listen"),
+        "stderr: {stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

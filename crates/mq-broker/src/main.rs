@@ -1301,6 +1301,23 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         });
     }
     if args.enable_dledger {
+        if args.raft_listen.is_some() {
+            eprintln!("--enable-dledger and --raft-listen are mutually exclusive");
+            std::process::exit(2);
+        }
+        if args.dledger_listen.is_none() {
+            eprintln!("--enable-dledger requires --dledger-listen");
+            std::process::exit(2);
+        }
+        if let (Some(peers), Some(self_id)) = (&args.dledger_peers, &args.dledger_self_id) {
+            let present = peers.split(';').any(|pair| {
+                pair.starts_with(&format!("{self_id}@")) || pair.starts_with(&format!("{self_id}-"))
+            });
+            if !present {
+                eprintln!("--dledger-self-id {self_id} is not present in --dledger-peers");
+                std::process::exit(2);
+            }
+        }
         if let Some(listen) = args.dledger_listen.clone() {
             let addr: std::net::SocketAddr = listen.parse().map_err(|err| {
                 std::io::Error::new(
