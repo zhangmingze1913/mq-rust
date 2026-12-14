@@ -364,6 +364,77 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
             );
             (response_code::SUCCESS, reply)
         }
+        code if code == mq_protocol::dledger_code::PUSH => {
+            let body = dledger_request_body(&request);
+            let local = body
+                .get("localId")
+                .and_then(|value| value.as_str())
+                .unwrap_or("mq-rust-controller");
+            let entry = body.get("entry").cloned().unwrap_or(serde_json::json!({}));
+            let index = entry
+                .get("index")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
+            let term = entry
+                .get("term")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
+            use base64::Engine;
+            let command = entry
+                .get("body")
+                .and_then(|value| value.as_str())
+                .and_then(|value| base64::engine::general_purpose::STANDARD.decode(value).ok())
+                .map(|bytes| String::from_utf8_lossy(&bytes).to_string())
+                .unwrap_or_default();
+            let leader = body
+                .get("leaderId")
+                .and_then(|value| value.as_str())
+                .unwrap_or("controller");
+            let commit = body
+                .get("commitIndex")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
+            let prev_index = index.saturating_sub(1);
+            let prev_term = service
+                .raft()
+                .entry(prev_index)
+                .map(|entry| entry.term)
+                .unwrap_or(0);
+            let (accepted, last_index) = if index > 0 {
+                let (_, ok, last) = service.raft_mut().append_entries(
+                    term,
+                    leader,
+                    prev_index,
+                    prev_term,
+                    vec![crate::raft::LogEntry {
+                        index,
+                        term,
+                        command,
+                    }],
+                    commit,
+                );
+                (ok, last)
+            } else {
+                (false, service.raft().last_index())
+            };
+            let reply = dledger_reply(
+                &body,
+                local,
+                service
+                    .state()
+                    .leader()
+                    .map(|broker| broker.broker_name.clone()),
+                service.state().epoch(),
+                if accepted { 200 } else { 305 },
+                serde_json::json!({
+                    "index": last_index,
+                    "beginIndex": index,
+                    "endIndex": index,
+                    "count": if accepted { 1 } else { 0 },
+                }),
+            );
+            (response_code::SUCCESS, reply)
+        }
         code if code == mq_protocol::dledger_code::GET
             || code == mq_protocol::dledger_code::PULL =>
         {
@@ -637,5 +708,13 @@ mod tests {
         assert_eq!(reply.code, response_code::SUCCESS);
         let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
         assert!(body["entries"].as_array().is_some(), "{body}");
+        let mut push = RemotingCommand::request(mq_protocol::dledger_code::PUSH, 18);
+        push.body = br#"{"group":"g","localId":"n1","leaderId":"n1","commitIndex":0,"entry":{"index":2,"term":2,"body":"cHVzaA=="}}"#
+            .to_vec()
+            .into();
+        let reply = call(&mut stream, push);
+        assert_eq!(reply.code, response_code::SUCCESS);
+        let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(body["code"], 200, "{body}");
     }
 }
