@@ -115,5 +115,29 @@ fn broker_dledger_endpoint_answers_heartbeat() {
     assert_eq!(reply.code, response_code::SUCCESS);
     let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
     assert_eq!(body["code"], 200, "{body}");
+
+    let mut stream = TcpStream::connect(("127.0.0.1", dledger)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut append = RemotingCommand::request(dledger_code::APPEND, 2);
+    append.body = br#"{"group":"mq-rust-dledger","localId":"n1","term":1,"body":"hello"}"#
+        .to_vec()
+        .into();
+    let reply = call(&mut stream, append);
+    assert_eq!(reply.code, response_code::SUCCESS);
+    let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(body["code"], 200, "{body}");
+    assert!(body["index"].as_u64().is_some(), "{body}");
+
+    let mut get = RemotingCommand::request(dledger_code::GET, 3);
+    get.body = br#"{"group":"mq-rust-dledger","localId":"n1","beginIndex":1,"maxSize":0}"#
+        .to_vec()
+        .into();
+    let reply = call(&mut stream, get);
+    assert_eq!(reply.code, response_code::SUCCESS);
+    let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let entries = body["entries"].as_array().unwrap();
+    assert!(!entries.is_empty(), "{body}");
     drop(broker);
 }
