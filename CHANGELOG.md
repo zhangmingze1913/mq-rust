@@ -2,8 +2,8 @@
 
 ## 2.1.0-dev
 
-- `mq-store` 新增可选 `rocksdb` feature：`RocksCq`（open/put/get/delete/entries/flush）
-  与 `ConsumeQueue` append 镜像；默认构建不启用，broker 选择/回退尚未接入。
+- `mq-store`/`mq-broker` 可选 `rocksdb` feature：`RocksCq` + CQ append 镜像；
+  `MQ_ROCKSDB_CQ=1` 时 broker 自动启用，354/355 反映状态；读取回退待接入。
 - 436 tests（默认 feature），`cargo test -p mq-store --features rocksdb` 34 tests。
 
 

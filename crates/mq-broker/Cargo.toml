@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+rocksdb = ["mq-store/rocksdb"]
+
 [dependencies]
 sha2 = "0.10"
 base64 = "0.22"

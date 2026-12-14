@@ -1351,7 +1351,8 @@ impl ConsumeQueue {
             });
             segments.push(file);
         }
-        Ok(Self {
+        #[allow(unused_mut)]
+        let mut queue = Self {
             path,
             segments,
             maps,
@@ -1360,13 +1361,26 @@ impl ConsumeQueue {
             byte_offset_names,
             #[cfg(feature = "rocksdb")]
             rocks: None,
-        })
+        };
+        #[cfg(feature = "rocksdb")]
+        if matches!(
+            std::env::var("MQ_ROCKSDB_CQ").as_deref(),
+            Ok("1") | Ok("true")
+        ) {
+            if let Err(err) = queue.enable_rocks() {
+                eprintln!("cannot open RocksDB CQ mirror: {err}");
+            }
+        }
+        Ok(queue)
     }
 
     /// Open the optional RocksDB CQ mirror. 打开可选的 RocksDB CQ 镜像。
     #[cfg(feature = "rocksdb")]
     pub fn enable_rocks(&mut self) -> Result<()> {
-        let db = crate::rocks_cq::RocksCq::open(&self.path.join("rocksdb"))?;
+        let db = crate::rocks_cq::RocksCq::open(&std::path::PathBuf::from(format!(
+            "{}.rocksdb",
+            self.path.display()
+        )))?;
         self.rocks = Some(db);
         Ok(())
     }

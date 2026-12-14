@@ -4169,11 +4169,16 @@ async fn handle_command(
             Ok(Some(resp))
         }
         request_code::CHECK_ROCKSDB_CQ_WRITE_PROGRESS => {
+            let enabled = cfg!(feature = "rocksdb")
+                && matches!(
+                    std::env::var("MQ_ROCKSDB_CQ").as_deref(),
+                    Ok("1") | Ok("true")
+                );
             let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
             resp.body = serde_json::to_vec(&serde_json::json!({
-                "rocksdbCQEnable": false,
+                "rocksdbCQEnable": enabled,
                 "writeProgress": 0,
-                "message": "file consume queue backend",
+                "message": if enabled { "rocksdb mirror enabled" } else { "file consume queue backend" },
             }))
             .unwrap_or_default()
             .into();
@@ -4182,9 +4187,11 @@ async fn handle_command(
         request_code::EXPORT_ROCKSDB_CONFIG_TO_JSON => {
             let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
             resp.body = serde_json::to_vec(&serde_json::json!({
-                "rocksdbCQEnable": false,
+                "rocksdbCQEnable": cfg!(feature = "rocksdb")
+                    && matches!(std::env::var("MQ_ROCKSDB_CQ").as_deref(), Ok("1") | Ok("true")),
                 "rocksdbTimerEnable": false,
-                "backend": "file",
+                "backend": if cfg!(feature = "rocksdb")
+                    && matches!(std::env::var("MQ_ROCKSDB_CQ").as_deref(), Ok("1") | Ok("true")) { "rocksdb-mirror" } else { "file" },
             }))
             .unwrap_or_default()
             .into();
