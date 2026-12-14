@@ -2,8 +2,9 @@
 
 ## 2.2.0-dev
 
-- Controller Remoting 新增 1006 GET_SYNC_STATE_DATA 与 1010 GET_CONTROLLER_CONFIG
-  只读查询（syncStateSet/leader/epoch），remoting 测试覆盖。默认 436 tests。
+- Controller Remoting 新增 1006 GET_SYNC_STATE_DATA、1010 GET_CONTROLLER_CONFIG、
+  1012 GET_NEXT_BROKER_ID、1013 APPLY_BROKER_ID；broker id 持久化在 snapshot，
+  remoting 测试覆盖。默认 436 tests。
 
 
 ## 2.1.0 — 2026-12-14 (tag `v2.1.0`)

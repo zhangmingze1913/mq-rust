@@ -215,6 +215,15 @@ impl ControllerService {
         }
     }
 
+    pub fn state_mut(&mut self) -> &mut ControllerState {
+        &mut self.state
+    }
+
+    pub fn register_broker(&mut self, broker: BrokerIdentity) {
+        self.state.register(broker);
+        self.persist();
+    }
+
     pub fn state(&self) -> &ControllerState {
         &self.state
     }

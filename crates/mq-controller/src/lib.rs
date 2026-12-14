@@ -55,6 +55,7 @@ pub struct ControllerState {
     last_seen: BTreeMap<BrokerIdentity, Instant>,
     leader: Option<BrokerIdentity>,
     epoch: u64,
+    broker_ids: BTreeMap<BrokerIdentity, u64>,
 }
 
 /// Serializable projection of the controller state (heartbeat timestamps are
@@ -65,6 +66,7 @@ pub struct ControllerSnapshot {
     pub replicas: Vec<(BrokerIdentity, ReplicaState)>,
     pub leader: Option<BrokerIdentity>,
     pub epoch: u64,
+    pub broker_ids: BTreeMap<BrokerIdentity, u64>,
 }
 
 impl ControllerState {
@@ -77,6 +79,7 @@ impl ControllerState {
                 .collect(),
             leader: self.leader.clone(),
             epoch: self.epoch,
+            broker_ids: self.broker_ids.clone(),
         }
     }
 
@@ -88,6 +91,7 @@ impl ControllerState {
         }
         state.leader = snapshot.leader;
         state.epoch = snapshot.epoch;
+        state.broker_ids = snapshot.broker_ids;
         state
     }
 }
@@ -173,6 +177,20 @@ impl ControllerState {
             }
             _ => false,
         }
+    }
+
+    /// Next free broker id (max assigned + 1).
+    pub fn next_broker_id(&self) -> u64 {
+        self.broker_ids.values().max().map(|id| id + 1).unwrap_or(0)
+    }
+
+    /// Assign a broker id, keeping an existing assignment stable.
+    pub fn apply_broker_id(&mut self, broker: BrokerIdentity, id: u64) -> u64 {
+        *self.broker_ids.entry(broker).or_insert(id)
+    }
+
+    pub fn broker_id(&self, broker: &BrokerIdentity) -> Option<u64> {
+        self.broker_ids.get(broker).copied()
     }
 
     pub fn leader(&self) -> Option<&BrokerIdentity> {

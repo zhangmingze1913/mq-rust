@@ -136,6 +136,34 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
                 .to_string(),
             )
         }
+        request_code::CONTROLLER_GET_NEXT_BROKER_ID => {
+            let next = service.state().next_broker_id();
+            (
+                response_code::SUCCESS,
+                serde_json::json!({ "nextBrokerId": next }).to_string(),
+            )
+        }
+        request_code::CONTROLLER_APPLY_BROKER_ID => {
+            let id = ext
+                .get("brokerId")
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or_else(|| service.state().next_broker_id());
+            if broker.is_empty() {
+                (
+                    response_code::SYSTEM_ERROR,
+                    serde_json::json!({ "error": "brokerName is required" }).to_string(),
+                )
+            } else {
+                service.register_broker(crate::BrokerIdentity::new(&cluster, &broker));
+                let assigned = service
+                    .state_mut()
+                    .apply_broker_id(crate::BrokerIdentity::new(&cluster, &broker), id);
+                (
+                    response_code::SUCCESS,
+                    serde_json::json!({ "brokerId": assigned }).to_string(),
+                )
+            }
+        }
         request_code::GET_CONTROLLER_CONFIG => {
             let snapshot = service.state().snapshot();
             (
@@ -237,5 +265,29 @@ mod tests {
         let body = String::from_utf8_lossy(&sync.body);
         assert!(body.contains("syncStateSet"), "{body}");
         assert!(body.contains("b1"), "{body}");
+
+        let next = call(
+            &mut stream,
+            RemotingCommand::request(request_code::CONTROLLER_GET_NEXT_BROKER_ID, 5),
+        );
+        assert_eq!(next.code, response_code::SUCCESS);
+        assert!(String::from_utf8_lossy(&next.body).contains("nextBrokerId"));
+
+        let mut apply = RemotingCommand::request(request_code::CONTROLLER_APPLY_BROKER_ID, 6);
+        apply.put_ext("cluster", "c");
+        apply.put_ext("brokerName", "b2");
+        apply.put_ext("brokerId", "5");
+        let applied = call(&mut stream, apply);
+        assert_eq!(applied.code, response_code::SUCCESS);
+        assert!(String::from_utf8_lossy(&applied.body).contains("brokerId"));
+
+        let next = call(
+            &mut stream,
+            RemotingCommand::request(request_code::CONTROLLER_GET_NEXT_BROKER_ID, 7),
+        );
+        assert!(
+            String::from_utf8_lossy(&next.body).contains("6"),
+            "{next:?}"
+        );
     }
 }
