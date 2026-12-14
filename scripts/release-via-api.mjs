@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Create the annotated git tag and GitHub release for the current version using
-// the REST API (same credential flow as push-via-api.mjs).
+// Create (or refresh) the annotated git tag and GitHub release for the current
+// version using the REST API.
 //
 // Usage: node scripts/release-via-api.mjs [--dry-run] [--notes docs/73-...md]
 import { execFileSync } from "node:child_process";
@@ -58,27 +58,43 @@ if (DRY) {
   process.exit(0);
 }
 
-let tagSha;
+let tagExists = false;
 try {
   const existing = await api("GET", `/git/ref/tags/${tag}`);
-  tagSha = existing.object?.sha;
-  console.log(`tag ${tag} already exists (${tagSha})`);
+  tagExists = true;
+  const sha = existing.object?.sha;
+  if (sha === head) {
+    console.log(`tag ${tag} already points at HEAD (${head})`);
+  } else {
+    await api("DELETE", `/git/refs/tags/${tag}`);
+    console.log(`moved tag ${tag}: deleted ref at ${sha}`);
+    tagExists = false;
+  }
 } catch {
+  // missing
+}
+
+if (!tagExists) {
   const tagObject = await api("POST", "/git/tags", {
     tag,
     message: `mq-rust ${version}`,
     object: head,
     type: "commit",
   });
-  tagSha = tagObject.sha;
-  await api("POST", "/git/refs", { ref: `refs/tags/${tag}`, sha: tagSha });
+  await api("POST", "/git/refs", { ref: `refs/tags/${tag}`, sha: tagObject.sha });
   console.log(`created tag ${tag} -> ${head}`);
 }
 
 let release;
 try {
   release = await api("GET", `/releases/tags/${tag}`);
-  console.log(`release ${tag} already exists: ${release.html_url}`);
+  const updated = await api("PATCH", `/releases/${release.id}`, {
+    name: `mq-rust ${version}`,
+    body: notes,
+    prerelease,
+    target_commitish: head,
+  });
+  console.log(`updated release ${tag}: ${updated.html_url}`);
 } catch {
   release = await api("POST", "/releases", {
     tag_name: tag,
