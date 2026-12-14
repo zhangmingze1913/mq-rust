@@ -74,6 +74,15 @@ fn broker_appends_create_a_rocksdb_mirror() {
     let _ = store.cancel_delay("rocks-cq-1");
     assert_eq!(mq_broker::store::timer_timeline_len(), 0);
 
+    // A due delay is delivered through the timeline.
+    let now = mq_common::now_ms();
+    store.schedule_delay(message("due-body"), now);
+    assert_eq!(mq_broker::store::timer_timeline_len(), 1);
+    let due = store.due_delayed(now + 1);
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].body.as_ref(), b"due-body");
+    assert_eq!(mq_broker::store::timer_timeline_len(), 0);
+
     std::env::remove_var("MQ_ROCKSDB_CQ");
     let _ = std::fs::remove_dir_all(&dir);
 }
