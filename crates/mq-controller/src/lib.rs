@@ -193,6 +193,22 @@ impl ControllerState {
         self.broker_ids.get(broker).copied()
     }
 
+    /// Apply a role notification: master elects/keeps the broker, slave clears it.
+    pub fn set_role(&mut self, broker: BrokerIdentity, master: bool) -> bool {
+        if master {
+            self.replicas.insert(broker.clone(), ReplicaState::Online);
+            self.leader = Some(broker);
+            self.epoch = self.epoch.max(1);
+            true
+        } else {
+            let was_leader = self.leader.as_ref() == Some(&broker);
+            if was_leader {
+                self.leader = None;
+            }
+            was_leader
+        }
+    }
+
     /// Remove every trace of a broker (replicas, liveness, id, leader).
     pub fn clean_broker_data(&mut self, cluster: &str, broker_name: &str) -> bool {
         let target = BrokerIdentity::new(cluster, broker_name);

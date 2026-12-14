@@ -23,6 +23,8 @@ use crate::{BrokerIdentity, ControllerSnapshot, ControllerState, ReplicaState};
 struct ServiceSnapshot {
     controller: ControllerSnapshot,
     raft: RaftNode,
+    #[serde(default)]
+    config: std::collections::BTreeMap<String, String>,
 }
 
 /// Request handler over one ControllerState.
@@ -33,6 +35,7 @@ pub struct ControllerService {
     path: Option<PathBuf>,
     raft: RaftNode,
     last_activity: Instant,
+    config: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for ControllerService {
@@ -42,6 +45,7 @@ impl Default for ControllerService {
             path: None,
             raft: RaftNode::default(),
             last_activity: Instant::now(),
+            config: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -59,6 +63,7 @@ impl ControllerService {
             path: None,
             raft: RaftNode::new(id),
             last_activity: Instant::now(),
+            config: std::collections::BTreeMap::new(),
         }
     }
 
@@ -105,15 +110,19 @@ impl ControllerService {
         let snapshot = bytes
             .as_deref()
             .and_then(|bytes| serde_json::from_slice::<ServiceSnapshot>(bytes).ok());
-        let (state, raft) = match snapshot {
-            Some(snapshot) => (ControllerState::restore(snapshot.controller), snapshot.raft),
+        let (state, raft, config) = match snapshot {
+            Some(snapshot) => (
+                ControllerState::restore(snapshot.controller),
+                snapshot.raft,
+                snapshot.config,
+            ),
             None => {
                 let state = bytes
                     .as_deref()
                     .and_then(|bytes| serde_json::from_slice::<ControllerSnapshot>(bytes).ok())
                     .map(ControllerState::restore)
                     .unwrap_or_default();
-                (state, RaftNode::new(""))
+                (state, RaftNode::new(""), std::collections::BTreeMap::new())
             }
         };
         Self {
@@ -121,6 +130,7 @@ impl ControllerService {
             path: Some(path),
             raft,
             last_activity: Instant::now(),
+            config,
         }
     }
 
@@ -209,6 +219,7 @@ impl ControllerService {
         let snapshot = ServiceSnapshot {
             controller: self.state.snapshot(),
             raft: self.raft.clone(),
+            config: self.config.clone(),
         };
         if let Ok(bytes) = serde_json::to_vec(&snapshot) {
             let _ = std::fs::write(path, bytes);
@@ -220,6 +231,33 @@ impl ControllerService {
         let removed = self.state.clean_broker_data(cluster, broker_name);
         self.persist();
         removed
+    }
+
+    /// Merge key/value pairs from a JSON object into the controller config.
+    pub fn update_config(&mut self, body: &serde_json::Value) -> usize {
+        let Some(map) = body.as_object() else {
+            return 0;
+        };
+        for (key, value) in map {
+            let text = value
+                .as_str()
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| value.to_string());
+            self.config.insert(key.clone(), text);
+        }
+        map.len()
+    }
+
+    pub fn config(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.config
+    }
+
+    pub fn set_role(&mut self, cluster: &str, broker_name: &str, master: bool) -> bool {
+        let changed = self
+            .state
+            .set_role(BrokerIdentity::new(cluster, broker_name), master);
+        self.persist();
+        changed
     }
 
     pub fn state_mut(&mut self) -> &mut ControllerState {

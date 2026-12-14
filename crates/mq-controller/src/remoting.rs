@@ -131,6 +131,33 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
                     .to_string(),
             )
         }
+        request_code::NOTIFY_BROKER_ROLE_CHANGED => {
+            if broker.is_empty() {
+                (
+                    response_code::SYSTEM_ERROR,
+                    serde_json::json!({ "error": "brokerName is required" }).to_string(),
+                )
+            } else {
+                let role = ext
+                    .get("role")
+                    .map(|value| value.as_str())
+                    .unwrap_or("slave");
+                let changed = service.set_role(&cluster, &broker, role == "master");
+                (
+                    response_code::SUCCESS,
+                    serde_json::json!({ "changed": changed, "role": role }).to_string(),
+                )
+            }
+        }
+        request_code::UPDATE_CONTROLLER_CONFIG => {
+            let body: serde_json::Value =
+                serde_json::from_slice(&request.body).unwrap_or_else(|_| serde_json::json!({}));
+            let updated = service.update_config(&body);
+            (
+                response_code::SUCCESS,
+                serde_json::json!({ "updated": updated }).to_string(),
+            )
+        }
         request_code::CONTROLLER_GET_SYNC_STATE_DATA => {
             let snapshot = service.state().snapshot();
             let sync_state_set: Vec<serde_json::Value> = snapshot
@@ -199,6 +226,11 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
         }
         request_code::GET_CONTROLLER_CONFIG => {
             let snapshot = service.state().snapshot();
+            let config: serde_json::Map<String, serde_json::Value> = service
+                .config()
+                .iter()
+                .map(|(key, value)| (key.clone(), serde_json::json!(value)))
+                .collect();
             (
                 response_code::SUCCESS,
                 serde_json::json!({
@@ -206,6 +238,7 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
                     "leader": snapshot.leader.map(|broker| broker.broker_name),
                     "epoch": snapshot.epoch,
                     "replicas": snapshot.replicas.len(),
+                    "config": config,
                 })
                 .to_string(),
             )
@@ -344,5 +377,22 @@ mod tests {
             String::from_utf8_lossy(&cleaned.body).contains("true"),
             "{cleaned:?}"
         );
+        let mut config = RemotingCommand::request(request_code::UPDATE_CONTROLLER_CONFIG, 11);
+        config.body = b"{\"maxBrokers\":\"8\"}".to_vec().into();
+        let updated = call(&mut stream, config);
+        assert_eq!(updated.code, response_code::SUCCESS);
+        let read = call(
+            &mut stream,
+            RemotingCommand::request(request_code::GET_CONTROLLER_CONFIG, 12),
+        );
+        assert!(String::from_utf8_lossy(&read.body).contains("maxBrokers"));
+
+        let mut role = RemotingCommand::request(request_code::NOTIFY_BROKER_ROLE_CHANGED, 13);
+        role.put_ext("cluster", "c");
+        role.put_ext("brokerName", "b3");
+        role.put_ext("role", "master");
+        let changed = call(&mut stream, role);
+        assert_eq!(changed.code, response_code::SUCCESS);
+        assert!(String::from_utf8_lossy(&changed.body).contains("true"));
     }
 }
