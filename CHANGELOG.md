@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.0-dev
+
+- DLedger 候选 VOTE 轮：候选节点以 `term = state.epoch() + 1` 向存活 peer 发起
+  VOTE，要求 PASS 票 + 自身达到 quorum 才 `/elect`；3 节点故障切换 e2e 连续通过
+  （444 tests）。详见 [docs/89](docs/89-DLedger-Term投票选主.md)。
+
+
 ## 2.5.0 — 2026-12-15 (tag `v2.5.0`)
 
 > 验证：444 tests、clippy/docs gate；3 节点 quorum 切换 e2e 连续 3 次通过；

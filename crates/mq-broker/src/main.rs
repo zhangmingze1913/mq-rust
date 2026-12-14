@@ -362,6 +362,60 @@ fn apply_config_file(args: &mut Args) -> Result<(), String> {
     Ok(())
 }
 
+/// Ask a peer for a DLedger VOTE at `term` (blocking).
+fn dledger_request_vote(
+    addr: &str,
+    group: &str,
+    local_id: &str,
+    candidate: &str,
+    term: u64,
+) -> bool {
+    use std::io::{Read, Write};
+    let Ok(mut stream) = std::net::TcpStream::connect(addr) else {
+        return false;
+    };
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .ok();
+    let mut request = RemotingCommand::request(mq_protocol::dledger_code::VOTE, 1);
+    let body = serde_json::json!({
+        "group": group,
+        "localId": local_id,
+        "remoteId": candidate,
+        "candidateId": candidate,
+        "term": term,
+    });
+    let Ok(bytes) = serde_json::to_vec(&body) else {
+        return false;
+    };
+    request.body = bytes.into();
+    let Ok(encoded) = request.encode() else {
+        return false;
+    };
+    if stream.write_all(&encoded).is_err() {
+        return false;
+    }
+    let mut buffer = bytes::BytesMut::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let Ok(read) = stream.read(&mut chunk) else {
+            return false;
+        };
+        if read == 0 {
+            return false;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Ok(Some(frame)) = mq_protocol::decode_frame(&mut buffer) {
+            let Ok(response) = RemotingCommand::decode(frame) else {
+                return false;
+            };
+            let reply: serde_json::Value =
+                serde_json::from_slice(&response.body).unwrap_or_default();
+            return reply["code"] == 200 && reply["voteResult"] == "PASS";
+        }
+    }
+}
+
 /// Fetch DLedger entries from the leader endpoint (blocking).
 fn dledger_get_entries(
     addr: &str,
@@ -1490,6 +1544,27 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                                 election_leader.store(false, std::sync::atomic::Ordering::Relaxed);
                                 *auto.lock().unwrap() = None;
                             } else if let Some((lowest, address)) = alive.first() {
+                                if lowest == &election_self {
+                                    let term = election_service.lock().unwrap().state().epoch() + 1;
+                                    let mut grants = 1usize;
+                                    for (peer_id, peer_addr) in alive.iter().skip(1) {
+                                        if peer_id != &election_self
+                                            && dledger_request_vote(
+                                                peer_addr,
+                                                &election_group,
+                                                &election_self,
+                                                &election_self,
+                                                term,
+                                            )
+                                        {
+                                            grants += 1;
+                                        }
+                                    }
+                                    if grants < quorum {
+                                        std::thread::sleep(std::time::Duration::from_millis(300));
+                                        continue;
+                                    }
+                                }
                                 let mut guard = election_service.lock().unwrap();
                                 let current = guard
                                     .state()
