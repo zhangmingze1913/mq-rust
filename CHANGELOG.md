@@ -3,7 +3,7 @@
 ## 2.1.0-dev
 
 - `mq-store`/`mq-broker` 可选 `rocksdb` feature：`RocksCq` + CQ append 镜像；
-  `MQ_ROCKSDB_CQ=1` 时 broker 自动启用，354/355 反映状态；读取回退待接入。
+  `MQ_ROCKSDB_CQ=1` 时 broker 自动启用，文件段缺失时读取回退 RocksDB；354/355 反映状态。
 - 436 tests（默认 feature），`cargo test -p mq-store --features rocksdb` 34 tests。
 
 

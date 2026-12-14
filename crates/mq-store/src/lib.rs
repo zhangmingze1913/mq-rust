@@ -1394,6 +1394,62 @@ impl ConsumeQueue {
         }
     }
 
+    /// Entry count including the RocksDB mirror.
+    fn effective_entries(&self) -> Result<u64> {
+        #[cfg(feature = "rocksdb")]
+        if let Some(db) = &self.rocks {
+            if let Some((last, _)) = db.entries()?.last() {
+                return Ok(self.entries.max(last + 1));
+            }
+        }
+        Ok(self.entries)
+    }
+
+    /// Read one entry from file/mmap, falling back to RocksDB.
+    fn read_index(&mut self, index: u64) -> Result<Option<CqEntry>> {
+        let segment = (index / self.segment_entries) as usize;
+        let offset = (index % self.segment_entries) * CQ_ENTRY_LEN as u64;
+        if let Some(map) = self.maps.get(segment).and_then(|map| map.as_ref()) {
+            if (offset as usize + CQ_ENTRY_LEN) <= map.len() {
+                let start = offset as usize;
+                let bytes = &map[start..start + CQ_ENTRY_LEN];
+                if bytes.iter().any(|byte| *byte != 0) {
+                    return Ok(Some(CqEntry {
+                        commitlog_offset: i64::from_be_bytes(bytes[0..8].try_into().unwrap()),
+                        msg_size: i32::from_be_bytes(bytes[8..12].try_into().unwrap()),
+                        tag_hash: i64::from_be_bytes(bytes[12..20].try_into().unwrap()),
+                    }));
+                }
+            }
+        }
+        if let Some(file) = self.segments.get_mut(segment) {
+            let mut buf = [0u8; CQ_ENTRY_LEN];
+            if file.seek(SeekFrom::Start(offset)).is_ok()
+                && file.read_exact(&mut buf).is_ok()
+                && buf.iter().any(|byte| *byte != 0)
+            {
+                return Ok(Some(CqEntry {
+                    commitlog_offset: i64::from_be_bytes(buf[0..8].try_into().unwrap()),
+                    msg_size: i32::from_be_bytes(buf[8..12].try_into().unwrap()),
+                    tag_hash: i64::from_be_bytes(buf[12..20].try_into().unwrap()),
+                }));
+            }
+        }
+        #[cfg(feature = "rocksdb")]
+        if let Some(db) = &self.rocks {
+            if let Some(raw) = db.get(index)? {
+                if raw.len() == CQ_ENTRY_LEN {
+                    return Ok(Some(CqEntry {
+                        commitlog_offset: i64::from_be_bytes(raw[0..8].try_into().unwrap()),
+                        msg_size: i32::from_be_bytes(raw[8..12].try_into().unwrap()),
+                        tag_hash: i64::from_be_bytes(raw[12..20].try_into().unwrap()),
+                    }));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     pub fn len(&self) -> u64 {
         self.entries
     }
@@ -1615,57 +1671,17 @@ impl ConsumeQueue {
     }
 
     pub fn read(&mut self, start: u64, max: usize) -> Result<Vec<CqEntry>> {
-        if start >= self.entries || max == 0 {
+        let entries = self.effective_entries()?;
+        if start >= entries || max == 0 {
             return Ok(Vec::new());
         }
-        let count = ((self.entries - start) as usize).min(max);
+        let count = ((entries - start) as usize).min(max);
         let mut out = Vec::with_capacity(count);
-        let mut index = start;
-        let mut remaining = count;
-        let mut buf = [0u8; CQ_ENTRY_LEN];
-        while remaining > 0 {
-            let segment = (index / self.segment_entries) as usize;
-            let offset = (index % self.segment_entries) * CQ_ENTRY_LEN as u64;
-            let in_segment = (self.segment_entries - index % self.segment_entries) as usize;
-            let take = remaining.min(in_segment);
-            let needed = offset + take as u64 * CQ_ENTRY_LEN as u64;
-            let mapped = self
-                .maps
-                .get(segment)
-                .and_then(|map| map.as_ref())
-                .filter(|map| map.len() as u64 >= needed);
-            if let Some(map) = mapped {
-                for i in 0..take {
-                    let start = offset as usize + i * CQ_ENTRY_LEN;
-                    out.push(CqEntry {
-                        commitlog_offset: i64::from_be_bytes(
-                            map[start..start + 8].try_into().unwrap(),
-                        ),
-                        msg_size: i32::from_be_bytes(
-                            map[start + 8..start + 12].try_into().unwrap(),
-                        ),
-                        tag_hash: i64::from_be_bytes(
-                            map[start + 12..start + 20].try_into().unwrap(),
-                        ),
-                    });
-                }
-            } else {
-                let file = self
-                    .segments
-                    .get_mut(segment)
-                    .ok_or_else(|| MqError::Store(format!("missing CQ segment {segment}")))?;
-                file.seek(SeekFrom::Start(offset))?;
-                for _ in 0..take {
-                    file.read_exact(&mut buf)?;
-                    out.push(CqEntry {
-                        commitlog_offset: i64::from_be_bytes(buf[0..8].try_into().unwrap()),
-                        msg_size: i32::from_be_bytes(buf[8..12].try_into().unwrap()),
-                        tag_hash: i64::from_be_bytes(buf[12..20].try_into().unwrap()),
-                    });
-                }
-            }
-            index += take as u64;
-            remaining -= take;
+        for index in start..start + count as u64 {
+            let Some(entry) = self.read_index(index)? else {
+                break;
+            };
+            out.push(entry);
         }
         Ok(out)
     }
@@ -1722,6 +1738,19 @@ mod rocks_mirror_tests {
             i64::from_be_bytes(entries[0].1[0..8].try_into().unwrap()),
             100
         );
+        drop(cq);
+
+        // Remove the file CQ segments; reads must fall back to RocksDB.
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            if entry.path().is_file() {
+                std::fs::remove_file(entry.path()).unwrap();
+            }
+        }
+        let mut cq = ConsumeQueue::open(dir.join("0")).unwrap();
+        cq.enable_rocks().unwrap();
+        let read = cq.read(0, 10).unwrap();
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].commitlog_offset, 100);
         drop(cq);
         let _ = std::fs::remove_dir_all(&dir);
     }
