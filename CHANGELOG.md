@@ -8,7 +8,8 @@
   schedule/cancel 镜像、`E_T=R` 切换成功（投递仍为内存队列）。
 - Lite/POP 扩展 200052/200056/200073/200075/200079；Auth 3001–3010；
   Controller Remoting 1002–1005 + broker 注册。
-- 验证：默认 436 tests；feature 测试 mq-store 36、mq-timer 7、broker 集成通过。
+- 验证：默认 436 tests；feature 测试 mq-store 36、mq-timer 7、broker 集成与
+  `E_T=R` 进程 e2e 通过。
 
 
 ## 2.0.0 — 2026-12-14
