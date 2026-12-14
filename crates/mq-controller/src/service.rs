@@ -260,6 +260,11 @@ impl ControllerService {
         changed
     }
 
+    /// Persist the current state/raft/config snapshot now.
+    pub fn persist_now(&mut self) {
+        self.persist();
+    }
+
     pub fn state_mut(&mut self) -> &mut ControllerState {
         &mut self.state
     }
@@ -514,6 +519,26 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(body["epoch"], json!(7));
         assert_eq!(body["leader"]["broker_name"], json!("b1"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn dledger_log_persists_through_snapshot() {
+        let path = std::env::temp_dir().join(format!(
+            "mq-controller-raft-log-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        {
+            let mut service = ControllerService::persistent(&path);
+            service.raft_mut().propose("entry");
+            service.persist_now();
+        }
+        let reloaded = ControllerService::persistent(&path);
+        assert_eq!(reloaded.raft().last_index(), 1);
         let _ = std::fs::remove_file(path);
     }
 

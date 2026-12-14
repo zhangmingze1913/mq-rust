@@ -353,6 +353,7 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
                 .unwrap_or("")
                 .to_string();
             let index = service.raft_mut().propose(&payload);
+            service.persist_now();
             let local = body
                 .get("localId")
                 .and_then(|value| value.as_str())
@@ -423,6 +424,9 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
             } else {
                 (false, service.raft().last_index())
             };
+            if accepted {
+                service.persist_now();
+            }
             let reply = dledger_reply(
                 &body,
                 local,

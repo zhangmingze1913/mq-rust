@@ -35,7 +35,7 @@
 3. **METADATA/HEARTBEAT**（已完成）：返回 leader/term/peers。
 4. **VOTE**（已完成）：按请求 term 与当前 epoch 返回 PASS/REJECT。
 5. **APPEND**（已完成）：`body` 作为 log entry `propose`，返回 index/pos；
-   持久化 flush 仍待接入。
+   APPEND/PUSH 后调用 `persist_now`，Raft 日志随快照持久化并由测试覆盖。
 6. **GET/PULL**（已完成）：从 `RaftNode` 日志按 `beginIndex/maxSize` 返回
    entries（body 用 base64）；**LEADERSHIP_TRANSFER** 返回成功；**PUSH**（已完成）
    解析 DLedgerEntry 并调用 `append_entries`，返回 index/begin/end/count。
