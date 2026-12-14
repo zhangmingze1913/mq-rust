@@ -287,7 +287,13 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
                     .map(|broker| broker.broker_name.clone()),
                 service.state().epoch(),
                 200,
-                serde_json::json!({ "peers": {} }),
+                serde_json::json!({
+                    "peers": service
+                        .config()
+                        .get("peers")
+                        .map(|value| dledger_peers(value))
+                        .unwrap_or_default()
+                }),
             );
             (response_code::SUCCESS, reply)
         }
@@ -512,6 +518,16 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
     let mut response = RemotingCommand::response(code, opaque);
     response.body = body.into_bytes().into();
     response
+}
+
+fn dledger_peers(value: &str) -> serde_json::Map<String, serde_json::Value> {
+    let mut peers = serde_json::Map::new();
+    for pair in value.split(';').filter(|pair| !pair.is_empty()) {
+        if let Some((id, address)) = pair.split_once('@') {
+            peers.insert(id.to_string(), serde_json::json!(address));
+        }
+    }
+    peers
 }
 
 fn dledger_request_body(request: &RemotingCommand) -> serde_json::Value {
