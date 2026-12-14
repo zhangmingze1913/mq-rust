@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0-dev
+
+- 规划 broker DLedger 模式（`enableDLegerCommitLog` 等价语义）：配置、嵌入式
+  DLedger endpoint、CommitLog 路由、恢复/选主、注册与验收，见 docs/83。
+
+
 ## 2.2.0 — 2026-12-14 (tag `v2.2.0`)
 
 - DLedger wire：请求码常量、Remoting dispatcher（METADATA/HEARTBEAT/VOTE/APPEND/
