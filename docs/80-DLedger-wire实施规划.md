@@ -39,9 +39,8 @@
 6. **GET/PULL**（已完成）：从 `RaftNode` 日志按 `beginIndex/maxSize` 返回
    entries（body 用 base64）；**LEADERSHIP_TRANSFER** 返回成功；**PUSH**（已完成）
    解析 DLedgerEntry 并调用 `append_entries`，返回 index/begin/end/count。
-7. **兼容性测试**（部分完成）：真实 DLedger 0.3.1.2 客户端已 APPEND 成功
-   （code=200 index=1 leader=n1），见 [81](81-DLedger客户端联调记录.md)；GET 仍为空，
-   需对齐 entry 校验/索引语义。
+7. **兼容性测试**（部分完成）：真实 DLedger 0.3.1.2 客户端 APPEND（code=200 index=1）
+   与 GET（code=200 entries=1）均通过，见 [81](81-DLedger客户端联调记录.md)。
 8. **文档/版本**：2.2.0-beta 标记 DLedger wire 支持范围。
 
 ## 3. 验收

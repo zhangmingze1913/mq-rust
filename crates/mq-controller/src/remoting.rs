@@ -458,6 +458,7 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
                 .and_then(|value| value.as_u64())
                 .unwrap_or(32)
                 .min(100) as usize;
+            let max = if max == 0 { 32 } else { max };
             let mut entries = Vec::new();
             for index in begin..begin + max as u64 {
                 let Some(entry) = service.raft().entry(index) else {
@@ -717,13 +718,14 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
         assert!(body["index"].as_u64().is_some(), "{body}");
         let mut get = RemotingCommand::request(mq_protocol::dledger_code::GET, 17);
-        get.body = br#"{"group":"g","localId":"n1","beginIndex":1,"maxSize":8}"#
+        get.body = br#"{"group":"g","localId":"n1","beginIndex":1,"maxSize":0}"#
             .to_vec()
             .into();
         let reply = call(&mut stream, get);
         assert_eq!(reply.code, response_code::SUCCESS);
         let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
-        assert!(body["entries"].as_array().is_some(), "{body}");
+        let entries = body["entries"].as_array().unwrap();
+        assert!(!entries.is_empty(), "{body}");
         let mut push = RemotingCommand::request(mq_protocol::dledger_code::PUSH, 18);
         push.body = br#"{"group":"g","localId":"n1","leaderId":"n1","commitIndex":0,"entry":{"index":2,"term":2,"body":"cHVzaA=="}}"#
             .to_vec()

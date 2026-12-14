@@ -5,8 +5,9 @@
 - `mq-protocol` 新增 `dledger_code`（50000–51005）；mq-controller Remoting 已实现
   METADATA/HEARTBEAT/VOTE/APPEND/GET/PULL/PUSH/LEADERSHIP_TRANSFER dispatcher
   （GET 返回 base64 entries，PUSH 走 append_entries），测试覆盖 heartbeat/append/get/push。
-  真实 DLedger 0.3.1.2 客户端 APPEND 通过（code=200 index=1 leader=n1），GET 仍待对齐，
-  见 docs/81；broker 侧 peer 格式为 `id-address`。
+  真实 DLedger 0.3.1.2 客户端 APPEND（code=200 index=1 leader=n1）与
+  GET（code=200 entries=1）通过，见 docs/81；broker 侧 peer 格式为 `id-address`，
+  客户端 maxSize=0 按默认 32 处理。
 - Controller Remoting 新增 1001 ALTER_SYNC_STATE_SET、1006 GET_SYNC_STATE_DATA、
   1007 GET_BROKER_EPOCH_CACHE、1008 NOTIFY_BROKER_ROLE_CHANGED、
   1009 UPDATE_CONTROLLER_CONFIG、1010 GET_CONTROLLER_CONFIG、1011 CLEAN_BROKER_DATA、

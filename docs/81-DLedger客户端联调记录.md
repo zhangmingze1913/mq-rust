@@ -15,12 +15,13 @@
 
 ```text
 APPEND code=200 index=1 leader=n1 term=1
-GET code=200 entries=0
+GET code=200 entries=1
 ```
 
 - **APPEND 通过真实 DLedger 客户端验证**：code=200、index=1、leader=n1、term=1；
-- GET 返回 200 但 entries 为空：客户端按索引读取逻辑/entry 校验仍需对齐
-  （body base64、magic/CRC、beginIndex 语义）。
+- **GET 通过**：entries=1；修复点为客户端 `GetEntriesRequest.maxSize` 默认 0，
+  服务端此前把它当成 0 条；现在 maxSize=0 视为默认 32。
+- 单元测试改为 maxSize=0 并断言 entries 非空。
 
 ## 3. 复现
 
@@ -36,7 +37,6 @@ java -cp "target/classes:$(cat cp.txt)" Interop
 
 ## 4. 后续
 
-1. GET 对齐：确认客户端 `beginIndex` 字段与 entry 校验（magic/CRC/pos）；
-2. METADATA peers 映射格式与 leader 刷新；
-3. 用 DLedger server 反向验证我们的客户端（可选）；
-4. 日志持久化后，broker 以 DLedger 模式接入。
+1. METADATA peers 映射格式与 leader 刷新；
+2. 用 DLedger server 反向验证我们的客户端（可选）；
+3. 日志持久化后，broker 以 DLedger 模式接入。
