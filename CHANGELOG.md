@@ -1,6 +1,9 @@
 # Changelog
 
-## 2.6.0-dev
+## 2.6.0 — 2026-12-15 (tag `v2.6.0`)
+
+> 验证：445 tests、clippy/docs gate；3 节点 VOTE+quorum 切换 e2e 连续 5 次
+> 通过；矩阵 38/38、7/7；性能三次中位 async 25,407 / sync 10,941 TPS、p99 ≤4.00ms。
 
 - DLedger 候选 VOTE 轮：候选携带 term/lastIndex/lastTerm 发起 VOTE，要求 PASS 票
   + 自身达到 quorum 才 `/elect`；term/voted-for 持久化并拒绝同 term 重复投票；
