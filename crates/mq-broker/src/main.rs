@@ -360,6 +360,71 @@ fn apply_config_file(args: &mut Args) -> Result<(), String> {
     Ok(())
 }
 
+/// Fetch DLedger entries from the leader endpoint (blocking).
+fn dledger_get_entries(
+    addr: &str,
+    group: &str,
+    local_id: &str,
+    begin: u64,
+    max: u32,
+) -> Vec<(u64, String)> {
+    use std::io::{Read, Write};
+    let Ok(mut stream) = std::net::TcpStream::connect(addr) else {
+        return Vec::new();
+    };
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .ok();
+    let mut request = RemotingCommand::request(mq_protocol::dledger_code::GET, 91);
+    let body = serde_json::json!({
+        "group": group,
+        "localId": local_id,
+        "beginIndex": begin,
+        "maxSize": max,
+    });
+    request.body = match serde_json::to_vec(&body) {
+        Ok(body) => body.into(),
+        Err(_) => return Vec::new(),
+    };
+    if stream
+        .write_all(&request.encode().unwrap_or_default())
+        .is_err()
+    {
+        return Vec::new();
+    }
+    let mut buffer = bytes::BytesMut::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let Ok(read) = stream.read(&mut chunk) else {
+            return Vec::new();
+        };
+        if read == 0 {
+            return Vec::new();
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Ok(Some(frame)) = mq_protocol::decode_frame(&mut buffer) {
+            let Ok(response) = RemotingCommand::decode(frame) else {
+                return Vec::new();
+            };
+            let reply: serde_json::Value =
+                serde_json::from_slice(&response.body).unwrap_or_default();
+            return reply["entries"]
+                .as_array()
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .filter_map(|entry| {
+                            let index = entry["index"].as_u64()?;
+                            let body = entry["body"].as_str()?.to_string();
+                            Some((index, body))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+    }
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     // Under real concurrency (load generator, many connections) each request
     // holds a worker while it appends synchronously, so 4 workers cap the send
@@ -1406,6 +1471,42 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
             });
         } else {
             eprintln!("--enable-dledger requires --dledger-listen");
+        }
+        if let (Some(leader_addr), Some(leader_id)) = (
+            args.dledger_leader_addr.clone(),
+            args.dledger_leader_id.clone(),
+        ) {
+            let self_id = args
+                .dledger_self_id
+                .clone()
+                .unwrap_or_else(|| broker_name.clone());
+            if leader_id != self_id {
+                let group = args.dledger_group.clone();
+                let pull_store = Arc::clone(&store);
+                std::thread::spawn(move || {
+                    let mut next = 1u64;
+                    loop {
+                        let entries =
+                            dledger_get_entries(&leader_addr, &group, &leader_id, next, 32);
+                        for (index, body) in entries {
+                            if index < next {
+                                continue;
+                            }
+                            use base64::Engine;
+                            let bytes = base64::engine::general_purpose::STANDARD
+                                .decode(&body)
+                                .unwrap_or_default();
+                            if let Ok((message, _)) =
+                                mq_protocol::message::StoredMessage::decode(&bytes)
+                            {
+                                let _ = pull_store.append(message);
+                            }
+                            next = index + 1;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                    }
+                });
+            }
         }
     }
     tokio::select! {

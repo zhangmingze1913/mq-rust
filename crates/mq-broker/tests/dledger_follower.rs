@@ -69,6 +69,7 @@ fn follower_send_forwards_to_leader_endpoint() {
     let leader_listen = format!("127.0.0.1:{}", free_port());
     let follower_listen = format!("127.0.0.1:{}", free_port());
     let leader_admin = free_port();
+    let follower_admin = free_port();
     let peers = format!("leader@{leader_listen};follower@{follower_listen}");
     std::fs::create_dir_all(dir.join("leader")).unwrap();
     std::fs::create_dir_all(dir.join("follower")).unwrap();
@@ -90,7 +91,7 @@ fn follower_send_forwards_to_leader_endpoint() {
     let _follower = spawn(
         &dir.join("follower"),
         follower_port,
-        free_port(),
+        follower_admin,
         free_port(),
         &[
             "--enable-dledger",
@@ -143,5 +144,36 @@ fn follower_send_forwards_to_leader_endpoint() {
         response.contains("dl-topic"),
         "leader store missing topic: {response}"
     );
+
+    // A message sent directly to the leader is pulled by the follower.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let producer = mq_client::Producer::new("dl-leader", vec![])
+        .with_broker(format!("127.0.0.1:{leader_port}"));
+    runtime
+        .block_on(producer.send(mq_common::Message::new("dl-direct", "leader-only")))
+        .expect("send to leader");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut replicated = false;
+    while Instant::now() < deadline {
+        if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", follower_admin)) {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let request = "GET /stats HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+            if stream.write_all(request.as_bytes()).is_ok() {
+                let mut response = String::new();
+                if stream.read_to_string(&mut response).is_ok() && response.contains("dl-direct") {
+                    replicated = true;
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(replicated, "follower did not pull the leader message");
     let _ = std::fs::remove_dir_all(&dir);
 }

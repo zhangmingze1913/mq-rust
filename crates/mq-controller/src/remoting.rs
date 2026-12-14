@@ -502,9 +502,6 @@ fn dispatch(
                 let Some(entry) = service.raft().entry(index) else {
                     break;
                 };
-                use base64::Engine;
-                let encoded =
-                    base64::engine::general_purpose::STANDARD.encode(entry.command.as_bytes());
                 entries.push(serde_json::json!({
                     "magic": 0,
                     "size": entry.command.len(),
@@ -514,7 +511,7 @@ fn dispatch(
                     "channel": 0,
                     "chainCrc": 0,
                     "bodyCrc": 0,
-                    "body": encoded,
+                    "body": entry.command,
                 }));
             }
             let reply = dledger_reply(

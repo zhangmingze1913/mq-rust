@@ -10,7 +10,8 @@
   slave→master 切换后新 leader 可写（测试覆盖）；follower 本地 404 后按
   `--dledger-leader-id/addr` 转发（两 broker e2e）；broker 通过
   `serve_remoting_with_applier` 将接受 APPEND 写入本地 store（leader `/stats`
-  验证，默认 442 tests）；GET/PUSH 拉取回放仍按 docs/83。
+  验证）；follower 后台 GET 拉取并写入本地 store（leader 直发消息到达 follower
+  `/stats`，默认 442 tests）；GET entry body 单层 base64；PUSH 推送仍按 docs/83。
   mq-broker 将 mq-controller 提升为运行时依赖。
 
 
