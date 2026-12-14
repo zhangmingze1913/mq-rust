@@ -372,6 +372,35 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
                 .get("localId")
                 .and_then(|value| value.as_str())
                 .unwrap_or("mq-rust-controller");
+            let begin = body
+                .get("beginIndex")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
+            let max = body
+                .get("maxSize")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(32)
+                .min(100) as usize;
+            let mut entries = Vec::new();
+            for index in begin..begin + max as u64 {
+                let Some(entry) = service.raft().entry(index) else {
+                    break;
+                };
+                use base64::Engine;
+                let encoded =
+                    base64::engine::general_purpose::STANDARD.encode(entry.command.as_bytes());
+                entries.push(serde_json::json!({
+                    "magic": 0,
+                    "size": entry.command.len(),
+                    "index": entry.index,
+                    "term": entry.term,
+                    "pos": entry.index,
+                    "channel": 0,
+                    "chainCrc": 0,
+                    "bodyCrc": 0,
+                    "body": encoded,
+                }));
+            }
             let reply = dledger_reply(
                 &body,
                 local,
@@ -381,7 +410,26 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
                     .map(|broker| broker.broker_name.clone()),
                 service.state().epoch(),
                 200,
-                serde_json::json!({ "entries": [] }),
+                serde_json::json!({ "entries": entries }),
+            );
+            (response_code::SUCCESS, reply)
+        }
+        code if code == mq_protocol::dledger_code::LEADERSHIP_TRANSFER => {
+            let body = dledger_request_body(&request);
+            let local = body
+                .get("localId")
+                .and_then(|value| value.as_str())
+                .unwrap_or("mq-rust-controller");
+            let reply = dledger_reply(
+                &body,
+                local,
+                service
+                    .state()
+                    .leader()
+                    .map(|broker| broker.broker_name.clone()),
+                service.state().epoch(),
+                200,
+                serde_json::json!({}),
             );
             (response_code::SUCCESS, reply)
         }
@@ -581,5 +629,13 @@ mod tests {
         assert_eq!(reply.code, response_code::SUCCESS);
         let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
         assert!(body["index"].as_u64().is_some(), "{body}");
+        let mut get = RemotingCommand::request(mq_protocol::dledger_code::GET, 17);
+        get.body = br#"{"group":"g","localId":"n1","beginIndex":1,"maxSize":8}"#
+            .to_vec()
+            .into();
+        let reply = call(&mut stream, get);
+        assert_eq!(reply.code, response_code::SUCCESS);
+        let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+        assert!(body["entries"].as_array().is_some(), "{body}");
     }
 }

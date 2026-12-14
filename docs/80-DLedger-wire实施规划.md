@@ -36,7 +36,8 @@
 4. **VOTE**（已完成）：按请求 term 与当前 epoch 返回 PASS/REJECT。
 5. **APPEND**（已完成）：`body` 作为 log entry `propose`，返回 index/pos；
    持久化 flush 仍待接入。
-6. **GET/PULL**（已完成空 entries 响应）；**PUSH/LEADERSHIP_TRANSFER** 待实现。
+6. **GET/PULL**（已完成）：从 `RaftNode` 日志按 `beginIndex/maxSize` 返回
+   entries（body 用 base64）；**LEADERSHIP_TRANSFER** 返回成功；**PUSH** 待实现。
 7. **兼容性测试**：用真实 DLedger 0.3.1.2 客户端（Maven 依赖已存在）连接
    mq-controller 端口，跑 append/vote/heartbeat；再用 DLedger server 验证我们的
    客户端（可选）。
