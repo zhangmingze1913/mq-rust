@@ -158,6 +158,24 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
                 serde_json::json!({ "updated": updated }).to_string(),
             )
         }
+        request_code::GET_BROKER_EPOCH_CACHE => {
+            let epochs: Vec<serde_json::Value> = service
+                .state()
+                .broker_epochs()
+                .iter()
+                .map(|(broker, epoch)| {
+                    serde_json::json!({
+                        "cluster": broker.cluster,
+                        "brokerName": broker.broker_name,
+                        "epoch": epoch,
+                    })
+                })
+                .collect();
+            (
+                response_code::SUCCESS,
+                serde_json::json!({ "epochCache": epochs }).to_string(),
+            )
+        }
         request_code::CONTROLLER_GET_SYNC_STATE_DATA => {
             let snapshot = service.state().snapshot();
             let sync_state_set: Vec<serde_json::Value> = snapshot
@@ -394,5 +412,13 @@ mod tests {
         let changed = call(&mut stream, role);
         assert_eq!(changed.code, response_code::SUCCESS);
         assert!(String::from_utf8_lossy(&changed.body).contains("true"));
+        let cache = call(
+            &mut stream,
+            RemotingCommand::request(request_code::GET_BROKER_EPOCH_CACHE, 14),
+        );
+        assert_eq!(cache.code, response_code::SUCCESS);
+        let body = String::from_utf8_lossy(&cache.body);
+        assert!(body.contains("epochCache"), "{body}");
+        assert!(body.contains("b1"), "{body}");
     }
 }

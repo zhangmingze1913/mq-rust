@@ -56,6 +56,7 @@ pub struct ControllerState {
     leader: Option<BrokerIdentity>,
     epoch: u64,
     broker_ids: BTreeMap<BrokerIdentity, u64>,
+    broker_epochs: BTreeMap<BrokerIdentity, u64>,
 }
 
 /// Serializable projection of the controller state (heartbeat timestamps are
@@ -66,7 +67,8 @@ pub struct ControllerSnapshot {
     pub replicas: Vec<(BrokerIdentity, ReplicaState)>,
     pub leader: Option<BrokerIdentity>,
     pub epoch: u64,
-    pub broker_ids: BTreeMap<BrokerIdentity, u64>,
+    pub broker_ids: Vec<(BrokerIdentity, u64)>,
+    pub broker_epochs: Vec<(BrokerIdentity, u64)>,
 }
 
 impl ControllerState {
@@ -79,7 +81,16 @@ impl ControllerState {
                 .collect(),
             leader: self.leader.clone(),
             epoch: self.epoch,
-            broker_ids: self.broker_ids.clone(),
+            broker_ids: self
+                .broker_ids
+                .iter()
+                .map(|(k, v)| (k.clone(), *v))
+                .collect(),
+            broker_epochs: self
+                .broker_epochs
+                .iter()
+                .map(|(k, v)| (k.clone(), *v))
+                .collect(),
         }
     }
 
@@ -91,7 +102,8 @@ impl ControllerState {
         }
         state.leader = snapshot.leader;
         state.epoch = snapshot.epoch;
-        state.broker_ids = snapshot.broker_ids;
+        state.broker_ids = snapshot.broker_ids.into_iter().collect();
+        state.broker_epochs = snapshot.broker_epochs.into_iter().collect();
         state
     }
 }
@@ -171,12 +183,18 @@ impl ControllerState {
         }
         match self.replicas.get(&broker) {
             Some(ReplicaState::Online) => {
-                self.leader = Some(broker);
+                self.leader = Some(broker.clone());
                 self.epoch = epoch;
+                self.broker_epochs.insert(broker, epoch);
                 true
             }
             _ => false,
         }
+    }
+
+    /// Per-broker epoch cache (broker -> epoch).
+    pub fn broker_epochs(&self) -> &BTreeMap<BrokerIdentity, u64> {
+        &self.broker_epochs
     }
 
     /// Next free broker id (max assigned + 1).
@@ -197,8 +215,9 @@ impl ControllerState {
     pub fn set_role(&mut self, broker: BrokerIdentity, master: bool) -> bool {
         if master {
             self.replicas.insert(broker.clone(), ReplicaState::Online);
-            self.leader = Some(broker);
+            self.leader = Some(broker.clone());
             self.epoch = self.epoch.max(1);
+            self.broker_epochs.insert(broker, self.epoch);
             true
         } else {
             let was_leader = self.leader.as_ref() == Some(&broker);
@@ -215,6 +234,7 @@ impl ControllerState {
         let removed =
             self.replicas.remove(&target).is_some() | self.broker_ids.remove(&target).is_some();
         self.last_seen.remove(&target);
+        self.broker_epochs.remove(&target);
         if self.leader.as_ref() == Some(&target) {
             self.leader = None;
         }
