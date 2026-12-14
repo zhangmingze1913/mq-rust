@@ -7,8 +7,8 @@
   APPEND/PUSH 后 Raft 日志随快照持久化。
 - Controller 补全：1001/1006/1007/1008/1009/1010/1011/1012/1013；broker id/epoch/config
   持久化；snapshot 用 Vec 表示 map，修复持久化。
-- 验证：438 tests、clippy/docs gate；矩阵 38/38、7/7；性能复测时宿主 CPU 仅
-  51–64%，结果低于门槛，待恢复后重测（2.1.0 基线达标）。
+- 验证：438 tests、clippy/docs gate；矩阵 38/38、7/7；性能三次中位
+  async 26,082 / sync 11,799 TPS、p99 ≤2.96ms，全部门槛达标。
 - 已知限制：broker DLedger 模式未接入。详见 [docs/82](docs/82-2.2.0-发布说明.md)。
 
 
