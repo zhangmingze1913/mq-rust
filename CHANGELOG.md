@@ -2,11 +2,13 @@
 
 ## 2.2.0-dev
 
+- `mq-protocol` 新增 `dledger_code`（DLedger 0.3.1.2 50000–51005）与常量测试；
+  DLedger 基于 RocketMQ Remoting 的事实与实施步骤见 docs/80。
 - Controller Remoting 新增 1001 ALTER_SYNC_STATE_SET、1006 GET_SYNC_STATE_DATA、
   1007 GET_BROKER_EPOCH_CACHE、1008 NOTIFY_BROKER_ROLE_CHANGED、
   1009 UPDATE_CONTROLLER_CONFIG、1010 GET_CONTROLLER_CONFIG、1011 CLEAN_BROKER_DATA、
   1012 GET_NEXT_BROKER_ID、1013 APPLY_BROKER_ID；broker id/epoch/config 持久化，
-  remoting 测试覆盖。默认 436 tests。
+  remoting 测试覆盖。默认 437 tests。
 
 
 ## 2.1.0 — 2026-12-14 (tag `v2.1.0`)

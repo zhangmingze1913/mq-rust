@@ -340,6 +340,21 @@ fn decode_binary_header(header: &[u8]) -> Result<RemotingCommand> {
 }
 
 /// Request codes copied from RocketMQ 4.9.x `RequestCode`.
+/// DLedger 0.3.1.2 request codes (RocketMQ Remoting framing).
+/// DLedger 0.3.1.2 请求码（RocketMQ Remoting 帧）。
+pub mod dledger_code {
+    pub const UNKNOWN: i32 = -1;
+    pub const METADATA: i32 = 50000;
+    pub const APPEND: i32 = 50001;
+    pub const GET: i32 = 50002;
+    pub const VOTE: i32 = 51001;
+    pub const HEART_BEAT: i32 = 51002;
+    pub const PULL: i32 = 51003;
+    pub const PUSH: i32 = 51004;
+    pub const LEADERSHIP_TRANSFER: i32 = 51005;
+}
+
+/// Request codes copied from RocketMQ 4.9.x `RequestCode`.
 pub mod request_code {
     pub const SEND_MESSAGE: i32 = 10;
     // RocketMQ 5.x POP (proxy/Remoting) request codes.
@@ -712,5 +727,20 @@ mod request_code_5x_tests {
         assert_eq!(request_code::AUTH_CREATE_USER, 3001);
         assert_eq!(request_code::POP_ROLLBACK, 200056);
         assert_eq!(request_code::NOTIFY_UNSUBSCRIBE_LITE, 200073);
+    }
+}
+
+#[cfg(test)]
+mod dledger_code_tests {
+    #[test]
+    fn codes_match_dledger_0_3_1_2() {
+        assert_eq!(crate::dledger_code::METADATA, 50000);
+        assert_eq!(crate::dledger_code::APPEND, 50001);
+        assert_eq!(crate::dledger_code::GET, 50002);
+        assert_eq!(crate::dledger_code::VOTE, 51001);
+        assert_eq!(crate::dledger_code::HEART_BEAT, 51002);
+        assert_eq!(crate::dledger_code::PULL, 51003);
+        assert_eq!(crate::dledger_code::PUSH, 51004);
+        assert_eq!(crate::dledger_code::LEADERSHIP_TRANSFER, 51005);
     }
 }
