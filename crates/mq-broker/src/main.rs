@@ -804,6 +804,8 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
     tokio::spawn(serve(Arc::clone(&metrics), metrics_addr));
     // Shared with the topic-create/delete handlers so the namesrv sees the new
     // topic immediately instead of on the next 30s registration tick.
+    // DLedger mode only registers the leader with namesrv.
+    let dledger_leader = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let register_kick = Arc::new(tokio::sync::Notify::new());
     if args.register_interval_ms > 0 {
         // RocketMQ brokers re-register every 30s; the same request acts as the
@@ -826,13 +828,17 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         let interval = args.register_interval_ms;
         let topic_store = Arc::clone(&store);
         let register_kick = Arc::clone(&register_kick);
-        let raft_enabled = Arc::clone(&raft_enabled);
-        let leadership = Arc::clone(&raft_leader);
+        let leader_only_mode =
+            raft_enabled.load(std::sync::atomic::Ordering::Relaxed) || args.enable_dledger;
+        let leadership = if args.enable_dledger {
+            Arc::clone(&dledger_leader)
+        } else {
+            Arc::clone(&raft_leader)
+        };
         tokio::spawn(async move {
             let mut was_leader = true;
             loop {
                 let topics = topic_store.topic_names();
-                let leader_only_mode = raft_enabled.load(std::sync::atomic::Ordering::Relaxed);
                 let is_leader =
                     !leader_only_mode || leadership.load(std::sync::atomic::Ordering::Relaxed);
                 if was_leader && !is_leader {
@@ -1331,6 +1337,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                 .clone()
                 .unwrap_or_else(|| broker_name.clone());
             let peers = args.dledger_peers.clone().unwrap_or_default();
+            let dledger_leader = Arc::clone(&dledger_leader);
             std::thread::spawn(move || {
                 let listener = match std::net::TcpListener::bind(addr) {
                     Ok(listener) => listener,
@@ -1351,6 +1358,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                 .to_string();
                 service.handle("POST", "/elect", &elect);
                 service.update_config(&serde_json::json!({"peers": peers, "selfId": self_id}));
+                dledger_leader.store(true, std::sync::atomic::Ordering::Relaxed);
                 eprintln!("DLedger endpoint listening on {addr}");
                 let service = Arc::new(std::sync::Mutex::new(service));
                 if let Err(err) = mq_controller::remoting::serve_remoting(listener, service) {

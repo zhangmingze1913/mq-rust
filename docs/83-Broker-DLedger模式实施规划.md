@@ -37,8 +37,9 @@
    follower 自动转发与 GET/PUSH 回放仍待实现。
 4. **恢复与切换**：启动时从 `ServiceSnapshot` 恢复日志并回放未提交 entries；
    选主切换时 follower 停止接受写入并返回 NOT_LEADER(305)。
-5. **Broker 注册**：启用 DLedger 时只让 leader 向 namesrv 注册（现有
-   `raft_enabled`/`raft_leader` 逻辑可复用）。
+5. **Broker 注册**（已完成）：启用 DLedger 时注册循环改用 `dledger_leader`
+   标志（endpoint 选举自身后置位），未成为 leader 前不注册 namesrv；
+   raft 模式仍使用 `raft_enabled`/`raft_leader`。
 6. **兼容测试**：
    - 真实 DLedger 客户端 APPEND/GET（已有）；
    - 3 broker + namesrv 的 DLedger 集群：发消息 → 复制 → 重启 follower → 追平；
