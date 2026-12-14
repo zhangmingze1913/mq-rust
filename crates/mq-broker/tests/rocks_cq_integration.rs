@@ -83,6 +83,16 @@ fn broker_appends_create_a_rocksdb_mirror() {
     assert_eq!(due[0].body.as_ref(), b"due-body");
     assert_eq!(mq_broker::store::timer_timeline_len(), 0);
 
+    // Recovered delays are re-inserted into the timeline after a restart.
+    let future = mq_common::now_ms() + 60_000;
+    store.schedule_delay(message("restart-body"), future);
+    drop(store);
+    let store = BrokerStore::open_lazy(&dir, 4, 1).unwrap();
+    assert_eq!(mq_broker::store::timer_timeline_len(), 1);
+    let due = store.due_delayed(future + 1);
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].body.as_ref(), b"restart-body");
+
     std::env::remove_var("MQ_ROCKSDB_CQ");
     let _ = std::fs::remove_dir_all(&dir);
 }

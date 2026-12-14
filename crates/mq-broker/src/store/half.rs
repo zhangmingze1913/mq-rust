@@ -260,6 +260,16 @@ impl BrokerStore {
         out
     }
 
+    /// Re-insert recovered delays into the RocksDB timeline.
+    /// 将恢复出的延迟消息重新写入 RocksDB 时间线。
+    #[cfg(feature = "rocksdb")]
+    pub(crate) fn rebuild_timer_timeline(&self) {
+        let delayed = self.delayed.read().unwrap();
+        for (id, (_, due_at_ms)) in delayed.iter() {
+            super::timer_timeline_insert(id, *due_at_ms);
+        }
+    }
+
     pub(super) fn persist_delay_event(&self, msg: &StoredMessage, due_at_ms: i64, state: &str) {
         let Some(log) = &self.delay_log else {
             return;

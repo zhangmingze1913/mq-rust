@@ -5,7 +5,7 @@
 - 冷数据执行路径：下沉/淘汰字节预算、冷读限速、2004 file/memory 读取模式真实生效。
 - 可选 RocksDB CQ（feature + `MQ_ROCKSDB_CQ=1`）：append 镜像、读取回退、354/355 状态。
 - 可选 RocksDB Timer（feature + `MQ_TIMER_ROCKSDB_ENABLE=1`）：`RocksTimeline`、
-  schedule/cancel 镜像、到期集合由 timeline 驱动、`E_T=R` 切换成功。
+  schedule/cancel 镜像、到期集合由 timeline 驱动、重启重建、`E_T=R` 切换成功。
 - Lite/POP 扩展 200052/200056/200073/200075/200079；Auth 3001–3010；
   Controller Remoting 1002–1005 + broker 注册。
 - 验证：默认 436 tests；feature 测试 mq-store 36、mq-timer 7、broker 集成与

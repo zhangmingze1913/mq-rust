@@ -1454,6 +1454,8 @@ impl BrokerStore {
         store.repair_cq()?;
         mark("cq-repaired");
         store.recover_delayed_from_schedule();
+        #[cfg(feature = "rocksdb")]
+        store.rebuild_timer_timeline();
         mark("delayed-recovered");
         if std::env::var("MQ_COMPACT_COMMITLOG").as_deref() == Ok("1") {
             store.compact_commitlogs_exact()?;
