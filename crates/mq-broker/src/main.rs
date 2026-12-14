@@ -369,6 +369,7 @@ fn dledger_request_vote(
     local_id: &str,
     candidate: &str,
     term: u64,
+    last_index: u64,
 ) -> bool {
     use std::io::{Read, Write};
     let Ok(mut stream) = std::net::TcpStream::connect(addr) else {
@@ -384,6 +385,7 @@ fn dledger_request_vote(
         "remoteId": candidate,
         "candidateId": candidate,
         "term": term,
+        "lastIndex": last_index,
     });
     let Ok(bytes) = serde_json::to_vec(&body) else {
         return false;
@@ -1555,6 +1557,11 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                                                 &election_self,
                                                 &election_self,
                                                 term,
+                                                election_service
+                                                    .lock()
+                                                    .unwrap()
+                                                    .raft()
+                                                    .last_index(),
                                             )
                                         {
                                             grants += 1;
@@ -1585,6 +1592,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                                     })
                                     .to_string();
                                     guard.handle("POST", "/elect", &elect);
+                                    guard.dledger_set_term(next_epoch);
                                 }
                                 let is_self = lowest == &election_self;
                                 guard.update_config(&serde_json::json!({

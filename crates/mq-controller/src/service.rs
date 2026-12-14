@@ -25,6 +25,10 @@ struct ServiceSnapshot {
     raft: RaftNode,
     #[serde(default)]
     config: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    dledger_term: u64,
+    #[serde(default)]
+    dledger_voted: Option<String>,
 }
 
 /// Request handler over one ControllerState.
@@ -36,6 +40,8 @@ pub struct ControllerService {
     raft: RaftNode,
     last_activity: Instant,
     config: std::collections::BTreeMap<String, String>,
+    dledger_term: u64,
+    dledger_voted: Option<String>,
 }
 
 impl Default for ControllerService {
@@ -46,6 +52,8 @@ impl Default for ControllerService {
             raft: RaftNode::default(),
             last_activity: Instant::now(),
             config: std::collections::BTreeMap::new(),
+            dledger_term: 0,
+            dledger_voted: None,
         }
     }
 }
@@ -64,6 +72,8 @@ impl ControllerService {
             raft: RaftNode::new(id),
             last_activity: Instant::now(),
             config: std::collections::BTreeMap::new(),
+            dledger_term: 0,
+            dledger_voted: None,
         }
     }
 
@@ -110,11 +120,13 @@ impl ControllerService {
         let snapshot = bytes
             .as_deref()
             .and_then(|bytes| serde_json::from_slice::<ServiceSnapshot>(bytes).ok());
-        let (state, raft, config) = match snapshot {
+        let (state, raft, config, dledger_term, dledger_voted) = match snapshot {
             Some(snapshot) => (
                 ControllerState::restore(snapshot.controller),
                 snapshot.raft,
                 snapshot.config,
+                snapshot.dledger_term,
+                snapshot.dledger_voted,
             ),
             None => {
                 let state = bytes
@@ -122,7 +134,13 @@ impl ControllerService {
                     .and_then(|bytes| serde_json::from_slice::<ControllerSnapshot>(bytes).ok())
                     .map(ControllerState::restore)
                     .unwrap_or_default();
-                (state, RaftNode::new(""), std::collections::BTreeMap::new())
+                (
+                    state,
+                    RaftNode::new(""),
+                    std::collections::BTreeMap::new(),
+                    0,
+                    None,
+                )
             }
         };
         Self {
@@ -131,6 +149,8 @@ impl ControllerService {
             raft,
             last_activity: Instant::now(),
             config,
+            dledger_term,
+            dledger_voted,
         }
     }
 
@@ -220,6 +240,8 @@ impl ControllerService {
             controller: self.state.snapshot(),
             raft: self.raft.clone(),
             config: self.config.clone(),
+            dledger_term: self.dledger_term,
+            dledger_voted: self.dledger_voted.clone(),
         };
         if let Ok(bytes) = serde_json::to_vec(&snapshot) {
             let _ = std::fs::write(path, bytes);
@@ -258,6 +280,42 @@ impl ControllerService {
             .set_role(BrokerIdentity::new(cluster, broker_name), master);
         self.persist();
         changed
+    }
+
+    /// Current DLedger term used for vote decisions.
+    pub fn dledger_term(&self) -> u64 {
+        self.dledger_term
+    }
+
+    /// Set the cached DLedger term (candidate side after winning a vote).
+    pub fn dledger_set_term(&mut self, term: u64) {
+        if term > self.dledger_term {
+            self.dledger_term = term;
+            self.dledger_voted = None;
+            self.persist();
+        }
+    }
+
+    /// DLedger vote: grant once per term to one candidate, reject stale terms.
+    pub fn dledger_vote(&mut self, term: u64, candidate: &str) -> bool {
+        if term < self.dledger_term {
+            return false;
+        }
+        if term > self.dledger_term {
+            self.dledger_term = term;
+            self.dledger_voted = None;
+        }
+        if self
+            .dledger_voted
+            .as_deref()
+            .is_none_or(|voted| voted == candidate)
+        {
+            self.dledger_voted = Some(candidate.to_string());
+            self.persist();
+            true
+        } else {
+            false
+        }
     }
 
     /// Persist the current state/raft/config snapshot now.
@@ -539,6 +597,28 @@ mod tests {
         }
         let reloaded = ControllerService::persistent(&path);
         assert_eq!(reloaded.raft().last_index(), 1);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn dledger_votes_persist_and_reject_stale_terms() {
+        let path = std::env::temp_dir().join(format!(
+            "mq-controller-vote-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        {
+            let mut service = ControllerService::persistent(&path);
+            assert!(service.dledger_vote(2, "b"));
+            assert!(!service.dledger_vote(2, "c"));
+            assert!(!service.dledger_vote(1, "c"));
+        }
+        let mut reloaded = ControllerService::persistent(&path);
+        assert_eq!(reloaded.dledger_term(), 2);
+        assert!(reloaded.dledger_vote(3, "c"));
         let _ = std::fs::remove_file(path);
     }
 

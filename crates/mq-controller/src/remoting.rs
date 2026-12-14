@@ -343,7 +343,19 @@ fn dispatch(
                 .get("localId")
                 .and_then(|value| value.as_str())
                 .unwrap_or("mq-rust-controller");
-            let vote = if request_term >= current {
+            let candidate = body
+                .get("candidateId")
+                .or_else(|| body.get("remoteId"))
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            let candidate_last = body
+                .get("lastIndex")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
+            let vote = if request_term >= current
+                && candidate_last >= service.raft().last_index()
+                && service.dledger_vote(request_term, candidate)
+            {
                 "PASS"
             } else {
                 "REJECT"

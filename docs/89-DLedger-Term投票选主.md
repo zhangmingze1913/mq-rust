@@ -8,9 +8,11 @@
 
 - 每个节点仍按存活 peer 中最小的 id 作为候选；
 - **候选节点**在 `/elect` 前先发起 VOTE：
-  - `term = state.epoch() + 1`；
-  - 向存活的其他 peer 发送 DLedger `VOTE`（code 51001）；
-  - 只有 `voteResult == PASS` 才计入票数；
+  - `term = max(state.epoch(), dledger_term) + 1`；
+  - 向存活的其他 peer 发送 DLedger `VOTE`（code 51001），携带候选 `lastIndex`；
+  - 只有 `voteResult == PASS` 才计入票数；投票方要求 `term >= 当前 term`、
+    `candidate lastIndex >= 本地 lastIndex`、且同 term 未投给其他候选；
+  - term/voted-for 由 `ControllerService` 持久化，重启后保持；
   - 自身一票 + 其他 PASS 票 `>= quorum` 才进行 `/register` + `/elect`；
   - 未达到多数派则本轮不选主，等待下一轮重试；
 - 非候选节点沿用原逻辑把 leader 更新为最小存活 id；
@@ -25,9 +27,14 @@
 
 workspace：**444 passed / 0 failed**；clippy、docs gate。
 
-## 3. 限制
+## 3. 测试补充
 
-- VOTE handler 只按 `term >= state.epoch()` 授予 PASS，不持久化 voted-for；
-- 未实现日志 up-to-date 比较；
+- `dledger_votes_persist_and_reject_stale_terms`：term=2 投 b 后同 term 投 c 被拒、
+  term=1 被拒；重新加载后 voted-for 保持，term=3 可改投 c；
+- workspace：**445 passed / 0 failed**。
+
+## 4. 限制
+
 - 候选仍固定为最小存活 id，非任意节点竞选；
-- 后续 2.6 可把 term/voted-for 与日志索引写入 ControllerState。
+- 日志比较只比较 lastIndex，未比较 lastTerm；
+- 未实现完整的 Raft 选举超时/随机化与 leader lease。
