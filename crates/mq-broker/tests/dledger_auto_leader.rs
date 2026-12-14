@@ -134,3 +134,60 @@ fn auto_leader_fails_over_to_next_peer() {
     assert!(failed_over, "follower did not take over after leader exit");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn auto_leader_requires_a_quorum() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-dledger-quorum-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    for name in ["a", "b"] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+    }
+    let port_a = free_port();
+    let port_b = free_port();
+    let listen_a = format!("127.0.0.1:{}", free_port());
+    let listen_b = format!("127.0.0.1:{}", free_port());
+    let peers = format!("a@{listen_a};b@{listen_b}");
+    let spawn_peer = |name: &str, port: u16, listen: &str| {
+        spawn(
+            &dir.join(name),
+            port,
+            &[
+                "--enable-dledger",
+                "--dledger-auto-leader",
+                "--dledger-self-id",
+                name,
+                "--dledger-listen",
+                listen,
+                "--dledger-peers",
+                &peers,
+            ],
+        )
+    };
+    let a = spawn_peer("a", port_a, &listen_a);
+    let _b = spawn_peer("b", port_b, &listen_b);
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut sent = false;
+    while Instant::now() < deadline {
+        if TcpStream::connect(("127.0.0.1", port_b)).is_ok() && send(port_b, "quorum-before") {
+            sent = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(sent, "follower could not send with both peers alive");
+
+    drop(a);
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(
+        !send(port_b, "quorum-after"),
+        "a 2-node cluster must not elect a leader without a majority"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
