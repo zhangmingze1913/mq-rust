@@ -15,7 +15,7 @@ fn main() -> std::io::Result<()> {
         service.handle("POST", "/register", &body);
         let body = serde_json::json!({"cluster": "c", "broker": "n1", "epoch": 1}).to_string();
         service.handle("POST", "/elect", &body);
-        let config = serde_json::json!({"peers": "n1@127.0.0.1:41911"});
+        let config = serde_json::json!({"peers": "n1@127.0.0.1:41911", "selfId": "n1"});
         service.update_config(&config);
     }
     eprintln!("controller remoting listening on 127.0.0.1:41911");

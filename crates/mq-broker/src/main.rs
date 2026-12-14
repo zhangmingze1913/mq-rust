@@ -1323,16 +1323,17 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                     }
                 };
                 let mut service = mq_controller::ControllerService::new();
-                let register = serde_json::json!({"cluster": group, "broker": self_id}).to_string();
+                let register =
+                    serde_json::json!({"cluster": group, "broker": self_id.clone()}).to_string();
                 service.handle("POST", "/register", &register);
                 let elect = serde_json::json!({
                     "cluster": group,
-                    "broker": self_id,
+                    "broker": self_id.clone(),
                     "epoch": 1
                 })
                 .to_string();
                 service.handle("POST", "/elect", &elect);
-                service.update_config(&serde_json::json!({"peers": peers}));
+                service.update_config(&serde_json::json!({"peers": peers, "selfId": self_id}));
                 eprintln!("DLedger endpoint listening on {addr}");
                 let service = Arc::new(std::sync::Mutex::new(service));
                 if let Err(err) = mq_controller::remoting::serve_remoting(listener, service) {

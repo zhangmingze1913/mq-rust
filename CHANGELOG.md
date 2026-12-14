@@ -4,7 +4,8 @@
 
 - broker DLedger 模式：`--enable-dledger`/`--dledger-*` 配置 + 内嵌 DLedger endpoint
   （HEARTBEAT/APPEND/GET e2e）；SEND 先走 DLedger APPEND（真实 Producer 覆盖，
-  默认 439 tests）；follower 转发/选主切换仍按 docs/83。
+  默认 439 tests）；APPEND 对非 leader localId 返回 DLedger 404；follower 转发/
+  选主切换仍按 docs/83。
   mq-broker 将 mq-controller 提升为运行时依赖。
 
 

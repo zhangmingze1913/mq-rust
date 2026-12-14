@@ -352,19 +352,37 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
                 .and_then(|value| value.as_str())
                 .unwrap_or("")
                 .to_string();
-            let index = service.raft_mut().propose(&payload);
-            service.persist_now();
             let local = body
                 .get("localId")
                 .and_then(|value| value.as_str())
-                .unwrap_or("mq-rust-controller");
+                .map(|value| value.to_string())
+                .or_else(|| service.config().get("selfId").cloned())
+                .unwrap_or_else(|| "mq-rust-controller".to_string());
+            let leader = service
+                .state()
+                .leader()
+                .map(|broker| broker.broker_name.clone());
+            if let Some(leader) = &leader {
+                if leader != &local {
+                    let reply = dledger_reply(
+                        &body,
+                        &local,
+                        Some(leader.clone()),
+                        service.state().epoch(),
+                        404,
+                        serde_json::json!({}),
+                    );
+                    let mut response = RemotingCommand::response(response_code::SUCCESS, opaque);
+                    response.body = reply.into_bytes().into();
+                    return response;
+                }
+            }
+            let index = service.raft_mut().propose(&payload);
+            service.persist_now();
             let reply = dledger_reply(
                 &body,
-                local,
-                service
-                    .state()
-                    .leader()
-                    .map(|broker| broker.broker_name.clone()),
+                &local,
+                leader,
                 service.state().epoch(),
                 200,
                 serde_json::json!({ "index": index, "pos": index }),
@@ -715,13 +733,22 @@ mod tests {
         assert_eq!(body["group"], "g");
 
         let mut append = RemotingCommand::request(mq_protocol::dledger_code::APPEND, 16);
-        append.body = br#"{"group":"g","localId":"n1","term":1,"body":"hello"}"#
+        append.body = br#"{"group":"g","localId":"b3","term":1,"body":"hello"}"#
             .to_vec()
             .into();
         let reply = call(&mut stream, append);
         assert_eq!(reply.code, response_code::SUCCESS);
         let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
         assert!(body["index"].as_u64().is_some(), "{body}");
+
+        let mut wrong = RemotingCommand::request(mq_protocol::dledger_code::APPEND, 19);
+        wrong.body = br#"{"group":"g","localId":"n9","term":1,"body":"x"}"#
+            .to_vec()
+            .into();
+        let reply = call(&mut stream, wrong);
+        assert_eq!(reply.code, response_code::SUCCESS);
+        let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(body["code"], 404, "{body}");
         let mut get = RemotingCommand::request(mq_protocol::dledger_code::GET, 17);
         get.body = br#"{"group":"g","localId":"n1","beginIndex":1,"maxSize":0}"#
             .to_vec()

@@ -84,6 +84,8 @@ fn broker_dledger_endpoint_answers_heartbeat() {
             .arg("--inbox-path")
             .arg(dir.join("inbox.log"))
             .arg("--enable-dledger")
+            .arg("--dledger-self-id")
+            .arg("n1")
             .arg("--dledger-listen")
             .arg(&dledger_addr)
             .arg("--dledger-peers")
