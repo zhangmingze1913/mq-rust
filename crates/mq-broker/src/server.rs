@@ -109,6 +109,8 @@ fn rebalance_lock_ttl_ms() -> i64 {
 pub struct BrokerConfig {
     pub listen: SocketAddr,
     pub dledger_append: Option<String>,
+    pub dledger_leader_addr: Option<String>,
+    pub dledger_leader_id: Option<String>,
     pub dledger_group: String,
     pub dledger_self_id: String,
     pub store: Arc<BrokerStore>,
@@ -3077,8 +3079,20 @@ async fn handle_command(
                         let payload = msg.encode();
                         let group = config.dledger_group.clone();
                         let self_id = config.dledger_self_id.clone();
+                        let leader_addr = config.dledger_leader_addr.clone();
+                        let leader_id = config.dledger_leader_id.clone();
                         tokio::task::spawn_blocking(move || {
-                            dledger_append_rpc(&addr, &group, &self_id, &payload)
+                            match dledger_append_rpc(&addr, &group, &self_id, &payload) {
+                                Ok(()) => Ok(()),
+                                Err(first) => match leader_addr {
+                                    Some(leader) if leader != addr => {
+                                        let target_id =
+                                            leader_id.unwrap_or_else(|| self_id.clone());
+                                        dledger_append_rpc(&leader, &group, &target_id, &payload)
+                                    }
+                                    _ => Err(first),
+                                },
+                            }
                         })
                         .await
                         .map_err(|err| MqError::Store(err.to_string()))?

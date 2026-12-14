@@ -206,6 +206,10 @@ struct Args {
     dledger_self_id: Option<String>,
     #[arg(long)]
     dledger_peers: Option<String>,
+    #[arg(long)]
+    dledger_leader_id: Option<String>,
+    #[arg(long)]
+    dledger_leader_addr: Option<String>,
     #[arg(long, default_value_t = 2000)]
     tc_reconcile_ms: u64,
     #[arg(long, default_value = "./data/tc-outbox.log")]
@@ -1210,6 +1214,8 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         acl_policy,
         acl_runtime_path: Some(acl_runtime_path.clone()),
         dledger_append: args.dledger_listen.clone().filter(|_| args.enable_dledger),
+        dledger_leader_addr: args.dledger_leader_addr.clone(),
+        dledger_leader_id: args.dledger_leader_id.clone(),
         dledger_group: args.dledger_group.clone(),
         dledger_self_id: args
             .dledger_self_id
@@ -1337,6 +1343,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                 .clone()
                 .unwrap_or_else(|| broker_name.clone());
             let peers = args.dledger_peers.clone().unwrap_or_default();
+            let leader_id = args.dledger_leader_id.clone();
             let dledger_leader = Arc::clone(&dledger_leader);
             std::thread::spawn(move || {
                 let listener = match std::net::TcpListener::bind(addr) {
@@ -1350,15 +1357,33 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                 let register =
                     serde_json::json!({"cluster": group, "broker": self_id.clone()}).to_string();
                 service.handle("POST", "/register", &register);
+                let elect_id = leader_id
+                    .filter(|leader| leader != &self_id)
+                    .unwrap_or_else(|| self_id.clone());
+                if elect_id != self_id {
+                    let register = serde_json::json!({
+                        "cluster": group,
+                        "broker": elect_id
+                    })
+                    .to_string();
+                    service.handle("POST", "/register", &register);
+                }
                 let elect = serde_json::json!({
                     "cluster": group,
-                    "broker": self_id.clone(),
+                    "broker": elect_id,
                     "epoch": 1
                 })
                 .to_string();
                 service.handle("POST", "/elect", &elect);
                 service.update_config(&serde_json::json!({"peers": peers, "selfId": self_id}));
-                dledger_leader.store(true, std::sync::atomic::Ordering::Relaxed);
+                if service
+                    .state()
+                    .leader()
+                    .map(|leader| leader.broker_name.as_str())
+                    == Some(self_id.as_str())
+                {
+                    dledger_leader.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
                 eprintln!("DLedger endpoint listening on {addr}");
                 let service = Arc::new(std::sync::Mutex::new(service));
                 if let Err(err) = mq_controller::remoting::serve_remoting(listener, service) {

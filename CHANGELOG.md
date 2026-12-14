@@ -7,7 +7,9 @@
   默认 440 tests）；APPEND 对非 leader localId 返回 DLedger 404；
   `--enable-dledger`/`--raft-listen` 互斥与 peers 校验（退出码 2）；仅 leader
   向 namesrv 注册（`dledger_leader` 标志）；无 leader/非 leader APPEND 返回 404，
-  slave→master 切换后新 leader 可写（测试覆盖）；follower 转发仍按 docs/83。
+  slave→master 切换后新 leader 可写（测试覆盖）；follower 本地 404 后按
+  `--dledger-leader-id/addr` 转发（两 broker e2e，默认 441 tests）；GET/PUSH 回放
+  仍按 docs/83。
   mq-broker 将 mq-controller 提升为运行时依赖。
 
 
