@@ -528,7 +528,8 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
 fn dledger_peers(value: &str) -> serde_json::Map<String, serde_json::Value> {
     let mut peers = serde_json::Map::new();
     for pair in value.split(';').filter(|pair| !pair.is_empty()) {
-        if let Some((id, address)) = pair.split_once('@') {
+        let split = pair.split_once('@').or_else(|| pair.split_once('-'));
+        if let Some((id, address)) = split {
             peers.insert(id.to_string(), serde_json::json!(address));
         }
     }

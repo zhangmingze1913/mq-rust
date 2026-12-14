@@ -2,8 +2,11 @@
 
 ## 2.3.0-dev
 
-- 规划 broker DLedger 模式（`enableDLegerCommitLog` 等价语义）：配置、嵌入式
-  DLedger endpoint、CommitLog 路由、恢复/选主、注册与验收，见 docs/83。
+- broker DLedger 模式：
+新增 `--enable-dledger`/`--dledger-*` 配置与嵌入式 DLedger
+  Remoting endpoint（HEARTBEAT e2e 覆盖，默认 439 tests）；CommitLog 路由/选主切换仍按
+  docs/83 推进。
+  mq-broker 将 mq-controller 提升为运行时依赖。
 
 
 ## 2.2.0 — 2026-12-14 (tag `v2.2.0`)

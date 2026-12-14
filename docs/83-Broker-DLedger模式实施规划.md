@@ -24,11 +24,12 @@
 
 ## 3. 实施步骤
 
-1. **Broker 配置**：新增 `--enable-dledger`、`--dledger-group`、`--dledger-peers`、
-   `--dledger-self-id`、`--dledger-listen`，映射到 `MQ_DLEDGER_*` 环境变量；
-   校验 peers 格式 `id-address`（docs/81 已确认客户端格式）。
-2. **嵌入式 DLedger endpoint**：启用时 broker 启动 mq-controller Remoting
-   dispatcher，注册自身并参与选主；与现有 `--raft-listen` 二选一互斥。
+1. **Broker 配置**（已完成）：`--enable-dledger`、`--dledger-group`、
+   `--dledger-peers`、`--dledger-self-id`、`--dledger-listen`；peers 接受
+   `id@addr` 或 `id-addr`。
+2. **嵌入式 DLedger endpoint**（已完成）：启用时 broker 启动 mq-controller
+   Remoting dispatcher，注册/选举自身并回答 HEARTBEAT（`broker_dledger_mode`
+   测试覆盖）；与 `--raft-listen` 的二选一互斥仍待加。
 3. **CommitLog 路由**：leader 的发送路径在本地 append 前调用 DLedger APPEND；
    follower 拒绝写入并转发；提交成功后由 GET/PUSH 还原的 entries 驱动本地
    commitlog 追加/恢复。

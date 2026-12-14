@@ -196,6 +196,16 @@ struct Args {
     raft_peers: Option<String>,
     #[arg(long, default_value_t = 60)]
     raft_snapshot_interval_secs: u64,
+    #[arg(long, default_value_t = false)]
+    enable_dledger: bool,
+    #[arg(long)]
+    dledger_listen: Option<String>,
+    #[arg(long, default_value = "mq-rust-dledger")]
+    dledger_group: String,
+    #[arg(long)]
+    dledger_self_id: Option<String>,
+    #[arg(long)]
+    dledger_peers: Option<String>,
     #[arg(long, default_value_t = 2000)]
     tc_reconcile_ms: u64,
     #[arg(long, default_value = "./data/tc-outbox.log")]
@@ -1283,6 +1293,49 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                 std::process::exit(1);
             }
         });
+    }
+    if args.enable_dledger {
+        if let Some(listen) = args.dledger_listen.clone() {
+            let addr: std::net::SocketAddr = listen.parse().map_err(|err| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("invalid --dledger-listen: {err}"),
+                )
+            })?;
+            let group = args.dledger_group.clone();
+            let self_id = args
+                .dledger_self_id
+                .clone()
+                .unwrap_or_else(|| broker_name.clone());
+            let peers = args.dledger_peers.clone().unwrap_or_default();
+            std::thread::spawn(move || {
+                let listener = match std::net::TcpListener::bind(addr) {
+                    Ok(listener) => listener,
+                    Err(err) => {
+                        eprintln!("cannot bind DLedger endpoint {addr}: {err}");
+                        return;
+                    }
+                };
+                let mut service = mq_controller::ControllerService::new();
+                let register = serde_json::json!({"cluster": group, "broker": self_id}).to_string();
+                service.handle("POST", "/register", &register);
+                let elect = serde_json::json!({
+                    "cluster": group,
+                    "broker": self_id,
+                    "epoch": 1
+                })
+                .to_string();
+                service.handle("POST", "/elect", &elect);
+                service.update_config(&serde_json::json!({"peers": peers}));
+                eprintln!("DLedger endpoint listening on {addr}");
+                let service = Arc::new(std::sync::Mutex::new(service));
+                if let Err(err) = mq_controller::remoting::serve_remoting(listener, service) {
+                    eprintln!("DLedger endpoint stopped: {err}");
+                }
+            });
+        } else {
+            eprintln!("--enable-dledger requires --dledger-listen");
+        }
     }
     tokio::select! {
         result = run(config) => result?,
