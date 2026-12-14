@@ -76,7 +76,7 @@ mvn -q -DskipTests package dependency:build-classpath -Dmdep.outputFile=target/c
 CP="target/classes:$(cat target/cp.txt)"
 NS="127.0.0.1:${PORT}"
 
-WARMUP=${WARMUP:-5000}
+WARMUP=${WARMUP:-20000}
 if [ "$WARMUP" -gt 0 ] && [ "$MODE" = "send" ]; then
     echo "warmup: $WARMUP messages" >&2
     timeout 120 java -cp "$CP" dev.mqrust.Bench send \
