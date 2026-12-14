@@ -103,6 +103,9 @@ fn rebalance_lock_ttl_ms() -> i64 {
     })
 }
 
+/// Shared auto-leader choice: (leader id, leader DLedger address).
+pub type AutoLeader = Arc<std::sync::Mutex<Option<(String, String)>>>;
+
 /// Runtime configuration shared by every connection handler.
 /// 每个连接处理任务共享的运行时配置（监听地址、存储、鉴权、TLS、Raft 等）。
 #[derive(Clone)]
@@ -111,6 +114,7 @@ pub struct BrokerConfig {
     pub dledger_append: Option<String>,
     pub dledger_leader_addr: Option<String>,
     pub dledger_leader_id: Option<String>,
+    pub dledger_auto_leader: Option<AutoLeader>,
     pub dledger_group: String,
     pub dledger_self_id: String,
     pub store: Arc<BrokerStore>,
@@ -739,7 +743,7 @@ fn dledger_append_rpc(
             return if reply["code"] == 200 {
                 Ok(())
             } else {
-                Err(format!("DLedger APPEND failed: {reply}"))
+                Err(format!("DLedger APPEND failed at {addr}: {reply}"))
             };
         }
     }
@@ -3079,8 +3083,16 @@ async fn handle_command(
                         let payload = msg.encode();
                         let group = config.dledger_group.clone();
                         let self_id = config.dledger_self_id.clone();
-                        let leader_addr = config.dledger_leader_addr.clone();
-                        let leader_id = config.dledger_leader_id.clone();
+                        let mut leader_addr = config.dledger_leader_addr.clone();
+                        let mut leader_id = config.dledger_leader_id.clone();
+                        if leader_addr.is_none() {
+                            if let Some(auto) = &config.dledger_auto_leader {
+                                if let Some((id, address)) = auto.lock().unwrap().clone() {
+                                    leader_id = Some(id);
+                                    leader_addr = Some(address);
+                                }
+                            }
+                        }
                         tokio::task::spawn_blocking(move || {
                             match dledger_append_rpc(&addr, &group, &self_id, &payload) {
                                 Ok(()) => Ok(()),

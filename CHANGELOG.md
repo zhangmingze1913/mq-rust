@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.4.0-dev
+
+- DLedger 自动选主：`--dledger-auto-leader`，按 peers 存活最小 id 选主并递增 epoch；
+  leader 退出后 follower 接管（`dledger_auto_leader` e2e，默认 444 tests）。
+  详见 [docs/85](docs/85-DLedger自动选主与故障切换.md)。
+
+
 ## 2.3.0 — 2026-12-14 (tag `v2.3.0`)
 
 > 验证：443 tests、clippy/docs gate；矩阵 38/38、7/7；性能三次中位

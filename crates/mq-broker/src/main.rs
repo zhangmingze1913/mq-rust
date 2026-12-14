@@ -210,6 +210,8 @@ struct Args {
     dledger_leader_id: Option<String>,
     #[arg(long)]
     dledger_leader_addr: Option<String>,
+    #[arg(long, default_value_t = false)]
+    dledger_auto_leader: bool,
     #[arg(long, default_value_t = 2000)]
     tc_reconcile_ms: u64,
     #[arg(long, default_value = "./data/tc-outbox.log")]
@@ -1261,6 +1263,11 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
             })
             .unwrap_or_default(),
     );
+    let auto_leader = if args.enable_dledger && args.dledger_auto_leader {
+        Some(Arc::new(std::sync::Mutex::new(None)))
+    } else {
+        None
+    };
     let config = BrokerConfig {
         listen,
         store: Arc::clone(&store),
@@ -1281,6 +1288,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         dledger_append: args.dledger_listen.clone().filter(|_| args.enable_dledger),
         dledger_leader_addr: args.dledger_leader_addr.clone(),
         dledger_leader_id: args.dledger_leader_id.clone(),
+        dledger_auto_leader: auto_leader.clone(),
         dledger_group: args.dledger_group.clone(),
         dledger_self_id: args
             .dledger_self_id
@@ -1410,6 +1418,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
             let peers = args.dledger_peers.clone().unwrap_or_default();
             let leader_id = args.dledger_leader_id.clone();
             let dledger_leader = Arc::clone(&dledger_leader);
+            let auto_leader = auto_leader.clone();
             let apply_store = Arc::clone(&store);
             std::thread::spawn(move || {
                 let listener = match std::net::TcpListener::bind(addr) {
@@ -1423,40 +1432,121 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                 let register =
                     serde_json::json!({"cluster": group, "broker": self_id.clone()}).to_string();
                 service.handle("POST", "/register", &register);
-                let is_leader = leader_id.as_deref().is_none_or(|leader| leader == self_id);
-                let elect_id = leader_id
-                    .filter(|leader| leader != &self_id)
-                    .unwrap_or_else(|| self_id.clone());
-                if elect_id != self_id {
-                    let register = serde_json::json!({
-                        "cluster": group,
-                        "broker": elect_id
-                    })
-                    .to_string();
-                    service.handle("POST", "/register", &register);
-                }
-                let elect = serde_json::json!({
-                    "cluster": group,
-                    "broker": elect_id,
-                    "epoch": 1
-                })
-                .to_string();
-                service.handle("POST", "/elect", &elect);
                 service.update_config(&serde_json::json!({
                     "peers": peers,
                     "selfId": self_id,
-                    "push": if is_leader { "1" } else { "0" }
+                    "push": "0"
                 }));
-                if service
-                    .state()
-                    .leader()
-                    .map(|leader| leader.broker_name.as_str())
-                    == Some(self_id.as_str())
-                {
-                    dledger_leader.store(true, std::sync::atomic::Ordering::Relaxed);
+                let service = Arc::new(std::sync::Mutex::new(service));
+                if let Some(auto) = auto_leader {
+                    let election_service = Arc::clone(&service);
+                    let election_group = group.clone();
+                    let election_self = self_id.clone();
+                    let election_peers = peers.clone();
+                    let election_leader = Arc::clone(&dledger_leader);
+                    std::thread::spawn(move || {
+                        let peer_list: Vec<(String, String)> = election_peers
+                            .split(';')
+                            .filter_map(|pair| {
+                                pair.split_once('@')
+                                    .or_else(|| pair.split_once('-'))
+                                    .map(|(id, addr)| (id.to_string(), addr.to_string()))
+                            })
+                            .collect();
+                        loop {
+                            let mut alive: Vec<(String, String)> = Vec::new();
+                            for (id, addr) in &peer_list {
+                                let reachable = addr
+                                    .parse::<std::net::SocketAddr>()
+                                    .ok()
+                                    .map(|target| {
+                                        std::net::TcpStream::connect_timeout(
+                                            &target,
+                                            std::time::Duration::from_millis(1000),
+                                        )
+                                        .is_ok()
+                                    })
+                                    .unwrap_or(false);
+                                if reachable {
+                                    alive.push((id.clone(), addr.clone()));
+                                }
+                            }
+                            alive.sort_by(|a, b| a.0.cmp(&b.0));
+                            if let Some((lowest, address)) = alive.first() {
+                                let mut guard = election_service.lock().unwrap();
+                                let current = guard
+                                    .state()
+                                    .leader()
+                                    .map(|leader| leader.broker_name.clone());
+                                if current.as_deref() != Some(lowest.as_str()) {
+                                    let register = serde_json::json!({
+                                        "cluster": election_group,
+                                        "broker": lowest
+                                    })
+                                    .to_string();
+                                    guard.handle("POST", "/register", &register);
+                                    let next_epoch = guard.state().epoch() + 1;
+                                    let elect = serde_json::json!({
+                                        "cluster": election_group,
+                                        "broker": lowest,
+                                        "epoch": next_epoch
+                                    })
+                                    .to_string();
+                                    guard.handle("POST", "/elect", &elect);
+                                }
+                                let is_self = lowest == &election_self;
+                                guard.update_config(&serde_json::json!({
+                                    "peers": election_peers,
+                                    "selfId": election_self,
+                                    "push": if is_self { "1" } else { "0" }
+                                }));
+                                election_leader
+                                    .store(is_self, std::sync::atomic::Ordering::Relaxed);
+                                *auto.lock().unwrap() = if is_self {
+                                    None
+                                } else {
+                                    Some((lowest.clone(), address.clone()))
+                                };
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(300));
+                        }
+                    });
+                } else {
+                    let is_leader = leader_id.as_deref().is_none_or(|leader| leader == self_id);
+                    let elect_id = leader_id
+                        .filter(|leader| leader != &self_id)
+                        .unwrap_or_else(|| self_id.clone());
+                    let mut guard = service.lock().unwrap();
+                    if elect_id != self_id {
+                        let register = serde_json::json!({
+                            "cluster": group,
+                            "broker": elect_id
+                        })
+                        .to_string();
+                        guard.handle("POST", "/register", &register);
+                    }
+                    let elect = serde_json::json!({
+                        "cluster": group,
+                        "broker": elect_id,
+                        "epoch": 1
+                    })
+                    .to_string();
+                    guard.handle("POST", "/elect", &elect);
+                    guard.update_config(&serde_json::json!({
+                        "peers": peers,
+                        "selfId": self_id,
+                        "push": if is_leader { "1" } else { "0" }
+                    }));
+                    if guard
+                        .state()
+                        .leader()
+                        .map(|leader| leader.broker_name.as_str())
+                        == Some(self_id.as_str())
+                    {
+                        dledger_leader.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                 }
                 eprintln!("DLedger endpoint listening on {addr}");
-                let service = Arc::new(std::sync::Mutex::new(service));
                 let applier: Arc<dyn Fn(Vec<u8>) + Send + Sync> = Arc::new(move |payload| {
                     use base64::Engine;
                     let bytes = base64::engine::general_purpose::STANDARD

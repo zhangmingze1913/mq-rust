@@ -1,0 +1,139 @@
+//! Automatic leader election by peer priority: the lowest live peer is leader.
+
+use std::net::{TcpListener, TcpStream};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct Broker {
+    child: Child,
+}
+
+impl Drop for Broker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn spawn(dir: &std::path::Path, port: u16, extra: &[&str]) -> Broker {
+    let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
+    let err = log.try_clone().unwrap();
+    Broker {
+        child: Command::new(env!("CARGO_BIN_EXE_mq-broker"))
+            .arg("--listen")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--advertise-addr")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--store-root")
+            .arg(dir)
+            .arg("--queues")
+            .arg("1")
+            .arg("--admin-listen")
+            .arg(format!("127.0.0.1:{}", free_port()))
+            .arg("--metrics-listen")
+            .arg(format!("127.0.0.1:{}", free_port()))
+            .arg("--audit-path")
+            .arg(dir.join("audit.log"))
+            .arg("--inbox-path")
+            .arg(dir.join("inbox.log"))
+            .args(extra)
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(err))
+            .spawn()
+            .expect("spawn mq-broker"),
+    }
+}
+
+fn send(port: u16, topic: &str) -> bool {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let producer =
+        mq_client::Producer::new("auto-leader", vec![]).with_broker(format!("127.0.0.1:{port}"));
+    runtime
+        .block_on(producer.send(mq_common::Message::new(topic, "auto")))
+        .is_ok()
+}
+
+#[test]
+fn auto_leader_fails_over_to_next_peer() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-dledger-auto-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(dir.join("a")).unwrap();
+    std::fs::create_dir_all(dir.join("b")).unwrap();
+    let port_a = free_port();
+    let port_b = free_port();
+    let listen_a = format!("127.0.0.1:{}", free_port());
+    let listen_b = format!("127.0.0.1:{}", free_port());
+    let peers = format!("a@{listen_a};b@{listen_b}");
+    let leader = spawn(
+        &dir.join("a"),
+        port_a,
+        &[
+            "--enable-dledger",
+            "--dledger-auto-leader",
+            "--dledger-self-id",
+            "a",
+            "--dledger-listen",
+            &listen_a,
+            "--dledger-peers",
+            &peers,
+        ],
+    );
+    let _follower = spawn(
+        &dir.join("b"),
+        port_b,
+        &[
+            "--enable-dledger",
+            "--dledger-auto-leader",
+            "--dledger-self-id",
+            "b",
+            "--dledger-listen",
+            &listen_b,
+            "--dledger-peers",
+            &peers,
+        ],
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut sent = false;
+    while Instant::now() < deadline {
+        if TcpStream::connect(("127.0.0.1", port_b)).is_ok() && send(port_b, "auto-before") {
+            sent = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(sent, "follower was not able to send to the elected leader");
+
+    drop(leader);
+    // Give the remaining peer's election loop time to observe the dead port.
+    std::thread::sleep(Duration::from_secs(2));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut failed_over = false;
+    while Instant::now() < deadline {
+        if send(port_b, "auto-after") {
+            failed_over = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    assert!(failed_over, "follower did not take over after leader exit");
+    let _ = std::fs::remove_dir_all(&dir);
+}
