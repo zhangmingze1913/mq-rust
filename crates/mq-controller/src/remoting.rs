@@ -16,11 +16,22 @@ pub fn serve_remoting(
     listener: TcpListener,
     service: Arc<Mutex<ControllerService>>,
 ) -> std::io::Result<()> {
+    serve_remoting_with_applier(listener, service, Arc::new(|_| {}))
+}
+
+/// Serve controller requests and call `applier` for every accepted APPEND.
+/// 处理 controller 请求，并对每个接受的 APPEND 调用 `applier`。
+pub fn serve_remoting_with_applier(
+    listener: TcpListener,
+    service: Arc<Mutex<ControllerService>>,
+    applier: Arc<dyn Fn(Vec<u8>) + Send + Sync>,
+) -> std::io::Result<()> {
     for stream in listener.incoming() {
         let stream = stream?;
         let service = Arc::clone(&service);
+        let applier = Arc::clone(&applier);
         std::thread::spawn(move || {
-            let _ = handle_connection(stream, service);
+            let _ = handle_connection(stream, service, applier);
         });
     }
     Ok(())
@@ -29,6 +40,7 @@ pub fn serve_remoting(
 fn handle_connection(
     mut stream: TcpStream,
     service: Arc<Mutex<ControllerService>>,
+    applier: Arc<dyn Fn(Vec<u8>) + Send + Sync>,
 ) -> std::io::Result<()> {
     let mut buffer = BytesMut::new();
     let mut chunk = [0u8; 16 * 1024];
@@ -43,7 +55,7 @@ fn handle_connection(
         {
             let request = RemotingCommand::decode(frame)
                 .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
-            let response = dispatch(request, &service);
+            let response = dispatch(request, &service, &applier);
             let bytes = response.encode().map_err(|err| {
                 std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string())
             })?;
@@ -52,7 +64,11 @@ fn handle_connection(
     }
 }
 
-fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -> RemotingCommand {
+fn dispatch(
+    request: RemotingCommand,
+    service: &Arc<Mutex<ControllerService>>,
+    applier: &Arc<dyn Fn(Vec<u8>) + Send + Sync>,
+) -> RemotingCommand {
     let opaque = request.opaque;
     let ext = request.ext_fields.clone().unwrap_or_default();
     let cluster = ext
@@ -378,6 +394,7 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
             }
             let index = service.raft_mut().propose(&payload);
             service.persist_now();
+            applier(payload.clone().into_bytes());
             let reply = dledger_reply(
                 &body,
                 &local,
@@ -792,5 +809,36 @@ mod tests {
         let reply = call(&mut stream, new_leader);
         let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
         assert_eq!(body["code"], 200, "{body}");
+    }
+
+    #[test]
+    fn applier_receives_accepted_appends() {
+        use std::sync::{Arc, Mutex};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let service = Arc::new(Mutex::new(ControllerService::new()));
+        {
+            let mut guard = service.lock().unwrap();
+            let register = r#"{"cluster":"c","broker":"n1"}"#;
+            guard.handle("POST", "/register", register);
+            let elect = r#"{"cluster":"c","broker":"n1","epoch":1}"#;
+            guard.handle("POST", "/elect", elect);
+        }
+        let received: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&received);
+        let applier: Arc<dyn Fn(Vec<u8>) + Send + Sync> =
+            Arc::new(move |payload| sink.lock().unwrap().push(payload));
+        std::thread::spawn(move || {
+            let _ = crate::remoting::serve_remoting_with_applier(listener, service, applier);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let mut stream = std::net::TcpStream::connect(addr).unwrap();
+        let mut append = RemotingCommand::request(mq_protocol::dledger_code::APPEND, 1);
+        append.body = br#"{"group":"g","localId":"n1","term":1,"body":"hello"}"#
+            .to_vec()
+            .into();
+        let response = call(&mut stream, append);
+        assert_eq!(response.code, response_code::SUCCESS);
+        assert_eq!(received.lock().unwrap().as_slice(), &[b"hello".to_vec()]);
     }
 }

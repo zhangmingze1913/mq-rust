@@ -36,7 +36,8 @@
    APPEND 校验 localId 与当前 leader，无 leader 或非 leader 返回 DLedger 404
    （测试覆盖 slave 清除 leader → 404、重新 master → 200）；follower 在本地
    endpoint 返回 404 时按 `--dledger-leader-id/--dledger-leader-addr` 转发到 leader
-   （两 broker `dledger_follower` e2e 覆盖）；GET/PUSH 回放仍待实现。
+   （两 broker `dledger_follower` e2e 覆盖）；`serve_remoting_with_applier` 已提供
+   APPEND 成功回调（单元测试覆盖），GET/PUSH 回放到本地 commitlog 仍待接线。
 4. **恢复与切换**：启动时从 `ServiceSnapshot` 恢复日志并回放未提交 entries；
    选主切换时 follower 停止接受写入并返回 NOT_LEADER(305)。
 5. **Broker 注册**（已完成）：启用 DLedger 时注册循环改用 `dledger_leader`
