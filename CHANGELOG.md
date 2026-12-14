@@ -2,8 +2,9 @@
 
 ## 2.2.0-dev
 
-- `mq-protocol` 新增 `dledger_code`（DLedger 0.3.1.2 50000–51005）与常量测试；
-  DLedger 基于 RocketMQ Remoting 的事实与实施步骤见 docs/80。
+- `mq-protocol` 新增 `dledger_code`（50000–51005）；mq-controller Remoting 已实现
+  METADATA/HEARTBEAT/VOTE/APPEND/GET/PULL dispatcher（JSON base + 200），
+  测试覆盖 heartbeat/append。实施规划见 docs/80。
 - Controller Remoting 新增 1001 ALTER_SYNC_STATE_SET、1006 GET_SYNC_STATE_DATA、
   1007 GET_BROKER_EPOCH_CACHE、1008 NOTIFY_BROKER_ROLE_CHANGED、
   1009 UPDATE_CONTROLLER_CONFIG、1010 GET_CONTROLLER_CONFIG、1011 CLEAN_BROKER_DATA、

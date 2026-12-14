@@ -54,7 +54,7 @@ fn handle_connection(
 
 fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -> RemotingCommand {
     let opaque = request.opaque;
-    let ext = request.ext_fields.unwrap_or_default();
+    let ext = request.ext_fields.clone().unwrap_or_default();
     let cluster = ext
         .get("cluster")
         .cloned()
@@ -272,6 +272,119 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
                 .to_string(),
             )
         }
+        code if code == mq_protocol::dledger_code::METADATA => {
+            let body = dledger_request_body(&request);
+            let local = body
+                .get("localId")
+                .and_then(|value| value.as_str())
+                .unwrap_or("mq-rust-controller");
+            let reply = dledger_reply(
+                &body,
+                local,
+                service
+                    .state()
+                    .leader()
+                    .map(|broker| broker.broker_name.clone()),
+                service.state().epoch(),
+                200,
+                serde_json::json!({ "peers": {} }),
+            );
+            (response_code::SUCCESS, reply)
+        }
+        code if code == mq_protocol::dledger_code::HEART_BEAT => {
+            let body = dledger_request_body(&request);
+            let local = body
+                .get("localId")
+                .and_then(|value| value.as_str())
+                .unwrap_or("mq-rust-controller");
+            let reply = dledger_reply(
+                &body,
+                local,
+                service
+                    .state()
+                    .leader()
+                    .map(|broker| broker.broker_name.clone()),
+                service.state().epoch(),
+                200,
+                serde_json::json!({}),
+            );
+            (response_code::SUCCESS, reply)
+        }
+        code if code == mq_protocol::dledger_code::VOTE => {
+            let body = dledger_request_body(&request);
+            let request_term = body
+                .get("term")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
+            let current = service.state().epoch();
+            let local = body
+                .get("localId")
+                .and_then(|value| value.as_str())
+                .unwrap_or("mq-rust-controller");
+            let vote = if request_term >= current {
+                "PASS"
+            } else {
+                "REJECT"
+            };
+            let reply = dledger_reply(
+                &body,
+                local,
+                service
+                    .state()
+                    .leader()
+                    .map(|broker| broker.broker_name.clone()),
+                current.max(request_term),
+                200,
+                serde_json::json!({ "voteResult": vote }),
+            );
+            (response_code::SUCCESS, reply)
+        }
+        code if code == mq_protocol::dledger_code::APPEND => {
+            let body = dledger_request_body(&request);
+            let payload = body
+                .get("body")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string();
+            let index = service.raft_mut().propose(&payload);
+            let local = body
+                .get("localId")
+                .and_then(|value| value.as_str())
+                .unwrap_or("mq-rust-controller");
+            let reply = dledger_reply(
+                &body,
+                local,
+                service
+                    .state()
+                    .leader()
+                    .map(|broker| broker.broker_name.clone()),
+                service.state().epoch(),
+                200,
+                serde_json::json!({ "index": index, "pos": index }),
+            );
+            (response_code::SUCCESS, reply)
+        }
+        code if code == mq_protocol::dledger_code::GET
+            || code == mq_protocol::dledger_code::PULL =>
+        {
+            let body = dledger_request_body(&request);
+            let local = body
+                .get("localId")
+                .and_then(|value| value.as_str())
+                .unwrap_or("mq-rust-controller");
+            let reply = dledger_reply(
+                &body,
+                local,
+                service
+                    .state()
+                    .leader()
+                    .map(|broker| broker.broker_name.clone()),
+                service.state().epoch(),
+                200,
+                serde_json::json!({ "entries": [] }),
+            );
+            (response_code::SUCCESS, reply)
+        }
         _ => (
             response_code::SYSTEM_ERROR,
             serde_json::json!({"error": "unsupported controller request"}).to_string(),
@@ -280,6 +393,38 @@ fn dispatch(request: RemotingCommand, service: &Arc<Mutex<ControllerService>>) -
     let mut response = RemotingCommand::response(code, opaque);
     response.body = body.into_bytes().into();
     response
+}
+
+fn dledger_request_body(request: &RemotingCommand) -> serde_json::Value {
+    if request.body.is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::from_slice(&request.body).unwrap_or_else(|_| serde_json::json!({}))
+    }
+}
+
+fn dledger_reply(
+    request: &serde_json::Value,
+    local_id: &str,
+    leader: Option<String>,
+    term: u64,
+    code: i32,
+    extra: serde_json::Value,
+) -> String {
+    let mut reply = serde_json::json!({
+        "group": request.get("group").cloned().unwrap_or(serde_json::json!("")),
+        "remoteId": request.get("remoteId").cloned().unwrap_or(serde_json::json!("")),
+        "localId": local_id,
+        "leaderId": leader.unwrap_or_default(),
+        "term": term,
+        "code": code,
+    });
+    if let (Some(reply), Some(extra)) = (reply.as_object_mut(), extra.as_object()) {
+        for (key, value) in extra {
+            reply.insert(key.clone(), value.clone());
+        }
+    }
+    reply.to_string()
 }
 
 #[cfg(test)]
@@ -420,5 +565,21 @@ mod tests {
         let body = String::from_utf8_lossy(&cache.body);
         assert!(body.contains("epochCache"), "{body}");
         assert!(body.contains("b1"), "{body}");
+        let mut beat = RemotingCommand::request(mq_protocol::dledger_code::HEART_BEAT, 15);
+        beat.body = br#"{"group":"g","localId":"n1","remoteId":"n2"}"#.to_vec().into();
+        let reply = call(&mut stream, beat);
+        assert_eq!(reply.code, response_code::SUCCESS);
+        let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(body["code"], 200);
+        assert_eq!(body["group"], "g");
+
+        let mut append = RemotingCommand::request(mq_protocol::dledger_code::APPEND, 16);
+        append.body = br#"{"group":"g","localId":"n1","term":1,"body":"hello"}"#
+            .to_vec()
+            .into();
+        let reply = call(&mut stream, append);
+        assert_eq!(reply.code, response_code::SUCCESS);
+        let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+        assert!(body["index"].as_u64().is_some(), "{body}");
     }
 }

@@ -30,13 +30,13 @@
 ## 2. 实施步骤
 
 1. **协议常量**（已完成）：`dledger_code` 与测试。
-2. **Remoting dispatcher**：在 mq-controller Remoting 服务中识别 50000–51005，
-   解析 JSON 到内部 DTO，未知字段忽略。
-3. **METADATA/HEARTBEAT**：返回 leader/term/group，供 DLedger 客户端建立视图。
-4. **VOTE**：映射 `RaftNode` 的 vote 状态，返回 voteResult/term。
-5. **APPEND**：`body` 作为一条 log entry `propose`，返回 index/pos/term/leaderId；
-   需要持久化 Raft log 后立即 flush。
-6. **GET/PULL/PUSH**：按 index 返回 entries；PUSH 走 follower 追加。
+2. **Remoting dispatcher**（已完成）：mq-controller 识别 50000–51005，JSON body
+   解析后返回 base 字段（group/remoteId/localId/leaderId/term/code=200）。
+3. **METADATA/HEARTBEAT**（已完成）：返回 leader/term/peers。
+4. **VOTE**（已完成）：按请求 term 与当前 epoch 返回 PASS/REJECT。
+5. **APPEND**（已完成）：`body` 作为 log entry `propose`，返回 index/pos；
+   持久化 flush 仍待接入。
+6. **GET/PULL**（已完成空 entries 响应）；**PUSH/LEADERSHIP_TRANSFER** 待实现。
 7. **兼容性测试**：用真实 DLedger 0.3.1.2 客户端（Maven 依赖已存在）连接
    mq-controller 端口，跑 append/vote/heartbeat；再用 DLedger server 验证我们的
    客户端（可选）。
