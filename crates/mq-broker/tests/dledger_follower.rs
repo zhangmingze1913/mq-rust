@@ -1,5 +1,6 @@
 //! DLedger follower forwards SEND to the configured leader endpoint.
 
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -67,13 +68,14 @@ fn follower_send_forwards_to_leader_endpoint() {
     let follower_port = free_port();
     let leader_listen = format!("127.0.0.1:{}", free_port());
     let follower_listen = format!("127.0.0.1:{}", free_port());
+    let leader_admin = free_port();
     let peers = format!("leader@{leader_listen};follower@{follower_listen}");
     std::fs::create_dir_all(dir.join("leader")).unwrap();
     std::fs::create_dir_all(dir.join("follower")).unwrap();
     let _leader = spawn(
         &dir.join("leader"),
         leader_port,
-        free_port(),
+        leader_admin,
         free_port(),
         &[
             "--enable-dledger",
@@ -127,5 +129,19 @@ fn follower_send_forwards_to_leader_endpoint() {
         std::thread::sleep(Duration::from_millis(200));
     }
     assert!(sent, "follower did not forward through leader endpoint");
+
+    // The leader endpoint applied the forwarded entry to its own store.
+    let mut stream = TcpStream::connect(("127.0.0.1", leader_admin)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let request = "GET /stats HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(
+        response.contains("dl-topic"),
+        "leader store missing topic: {response}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

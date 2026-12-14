@@ -1198,7 +1198,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
     );
     let config = BrokerConfig {
         listen,
-        store,
+        store: Arc::clone(&store),
         store_port: listen.port(),
         broker_name: broker_name.clone(),
         cluster: cluster.clone(),
@@ -1345,6 +1345,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
             let peers = args.dledger_peers.clone().unwrap_or_default();
             let leader_id = args.dledger_leader_id.clone();
             let dledger_leader = Arc::clone(&dledger_leader);
+            let apply_store = Arc::clone(&store);
             std::thread::spawn(move || {
                 let listener = match std::net::TcpListener::bind(addr) {
                     Ok(listener) => listener,
@@ -1386,7 +1387,20 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                 }
                 eprintln!("DLedger endpoint listening on {addr}");
                 let service = Arc::new(std::sync::Mutex::new(service));
-                if let Err(err) = mq_controller::remoting::serve_remoting(listener, service) {
+                let applier: Arc<dyn Fn(Vec<u8>) + Send + Sync> = Arc::new(move |payload| {
+                    use base64::Engine;
+                    let bytes = base64::engine::general_purpose::STANDARD
+                        .decode(&payload)
+                        .unwrap_or(payload);
+                    if let Ok((message, _)) = mq_protocol::message::StoredMessage::decode(&bytes) {
+                        if let Err(err) = apply_store.append(message) {
+                            eprintln!("DLedger apply append failed: {err}");
+                        }
+                    }
+                });
+                if let Err(err) =
+                    mq_controller::remoting::serve_remoting_with_applier(listener, service, applier)
+                {
                     eprintln!("DLedger endpoint stopped: {err}");
                 }
             });

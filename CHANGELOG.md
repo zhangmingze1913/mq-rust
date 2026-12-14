@@ -8,8 +8,9 @@
   `--enable-dledger`/`--raft-listen` 互斥与 peers 校验（退出码 2）；仅 leader
   向 namesrv 注册（`dledger_leader` 标志）；无 leader/非 leader APPEND 返回 404，
   slave→master 切换后新 leader 可写（测试覆盖）；follower 本地 404 后按
-  `--dledger-leader-id/addr` 转发（两 broker e2e）；`serve_remoting_with_applier`
-  APPEND 回调 API（默认 442 tests）；GET/PUSH 回放仍按 docs/83。
+  `--dledger-leader-id/addr` 转发（两 broker e2e）；broker 通过
+  `serve_remoting_with_applier` 将接受 APPEND 写入本地 store（leader `/stats`
+  验证，默认 442 tests）；GET/PUSH 拉取回放仍按 docs/83。
   mq-broker 将 mq-controller 提升为运行时依赖。
 
 
