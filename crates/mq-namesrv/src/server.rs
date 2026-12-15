@@ -548,6 +548,9 @@ fn persist_routes(state: &NameServerConfig) {
 /// broker owns it (a topic the client is about to auto-create) the full registry
 /// is returned, matching the permissive `TBW102` behaviour of 4.9.x.
 fn route_for(state: &NameServerConfig, topic: &str) -> TopicRouteData {
+    if let Some(route) = state.routes.topic_route(topic) {
+        return route;
+    }
     let routes = state.routes.list();
     if routes.is_empty() {
         return TopicRouteData::single_broker(
@@ -886,7 +889,19 @@ fn handle_command(
             // DELETE_TOPIC_IN_NAMESRV: drop the static topic route.
             if let Some(topic) = ext.and_then(|m| m.get("topic")) {
                 state.topics.write().unwrap().remove(topic);
+                state.routes.remove_topic_route(topic);
             }
+        }
+        request_code::REGISTER_TOPIC_IN_NAMESRV => {
+            let topic = ext
+                .and_then(|m| m.get("topic"))
+                .ok_or_else(|| mq_common::MqError::Protocol("missing topic".into()))?;
+            let route: mq_protocol::route::TopicRouteData = serde_json::from_slice(&cmd.body)
+                .map_err(|error| {
+                    mq_common::MqError::Protocol(format!("register topic body: {error}"))
+                })?;
+            state.routes.set_topic_route(topic, route);
+            state.topics.write().unwrap().insert(topic.to_string());
         }
         _ => {
             resp = RemotingCommand::response(response_code::REQUEST_CODE_NOT_SUPPORTED, opaque)
@@ -958,6 +973,31 @@ mod tests {
         let resp = handle_command(other, &cfg).unwrap().unwrap();
         let body: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
         assert_eq!(body["topicList"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn register_topic_in_namesrv_overrides_route() {
+        use mq_protocol::route::TopicRouteData;
+        let state = config();
+        let mut route = TopicRouteData::single_broker(
+            "DefaultCluster".to_string(),
+            "broker-a".to_string(),
+            "127.0.0.1:10921".to_string(),
+            4,
+        );
+        route.queue_datas[0].read_queue_nums = 3;
+        route.queue_datas[0].write_queue_nums = 3;
+        let mut register = RemotingCommand::request(request_code::REGISTER_TOPIC_IN_NAMESRV, 1);
+        register.put_ext("topic", "static-topic");
+        register.body = route.to_json().unwrap().into();
+        let response = handle_command(register, &state).unwrap().unwrap();
+        assert_eq!(response.code, response_code::SUCCESS);
+
+        let mut get = RemotingCommand::request(request_code::GET_ROUTEINFO_BY_TOPIC, 2);
+        get.put_ext("topic", "static-topic");
+        let response = handle_command(get, &state).unwrap().unwrap();
+        let route: TopicRouteData = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(route.queue_datas[0].read_queue_nums, 3);
     }
 
     #[test]

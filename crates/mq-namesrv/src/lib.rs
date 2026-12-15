@@ -50,6 +50,7 @@ pub struct BrokerRoute {
 #[derive(Default, Debug)]
 pub struct RouteTable {
     brokers: RwLock<HashMap<String, BrokerRoute>>,
+    topic_routes: RwLock<HashMap<String, mq_protocol::route::TopicRouteData>>,
 }
 
 fn key(cluster: &str, broker_name: &str, broker_id: u64) -> String {
@@ -102,6 +103,22 @@ impl RouteTable {
 
     pub fn list(&self) -> Vec<BrokerRoute> {
         self.brokers.read().unwrap().values().cloned().collect()
+    }
+
+    /// REGISTER_TOPIC_IN_NAMESRV: full TopicRouteData registered for one topic.
+    pub fn set_topic_route(&self, topic: &str, route: mq_protocol::route::TopicRouteData) {
+        self.topic_routes
+            .write()
+            .unwrap()
+            .insert(topic.to_string(), route);
+    }
+
+    pub fn topic_route(&self, topic: &str) -> Option<mq_protocol::route::TopicRouteData> {
+        self.topic_routes.read().unwrap().get(topic).cloned()
+    }
+
+    pub fn remove_topic_route(&self, topic: &str) {
+        self.topic_routes.write().unwrap().remove(topic);
     }
 
     /// Update the topic list (and per-topic queue counts) a broker reported.

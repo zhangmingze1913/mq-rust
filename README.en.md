@@ -9,7 +9,7 @@
 > (transaction coordinator), Kubernetes assets and observability.
 
 - **Version**: `2.17.0` (2.x GA; 5.5.1 surface in [docs/111](docs/111-2.17.0-发布说明.md); 1.0.0 history in [docs/32](docs/32-1.0-checklist.md))
-- **Tests**: `cargo test --workspace` → **455 passed / 0 failed**; fmt/clippy clean
+- **Tests**: `cargo test --workspace` → **456 passed / 0 failed**; fmt/clippy clean
 - **Client matrices**: official 4.9.8 Remoting **38/38**, 5.5.1 Remoting **38/38**;
   official 5.2.2 gRPC **7/7**, RocketMQ 5.5.1's gRPC client 5.0.5 **7/7**
 - **Cluster**: three-replica Broker Raft (log/snapshot/group commit/connection pool),
@@ -288,7 +288,7 @@ Admin port (`--admin-listen`) and metrics port (`--metrics-listen`):
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # 455 passed
+cargo test --workspace                 # 456 passed
 
 scripts/acceptance.sh                  # quick: gate + sdk4 + sdk5 + sdk_lazy + admin_smoke
 scripts/acceptance.sh full             # + migrate_100k

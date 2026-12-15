@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.18.0-dev
+
+- NameServer 实现 REGISTER_TOPIC_IN_NAMESRV (217)：按请求 body 的 TopicRouteData
+  覆盖主题路由（路由查询优先），216 同时删除覆盖；新增单测（456 tests）。
+
+
 ## 2.17.0 — 2026-12-16 (tag `v2.17.0`)
 
 > 验证：455 tests、clippy/docs gate；矩阵 4.9.8 38/38、5.5.1 Remoting 38/38、
