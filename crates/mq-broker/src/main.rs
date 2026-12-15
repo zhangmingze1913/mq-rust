@@ -1541,7 +1541,14 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                         return;
                     }
                 };
-                let mut service = mq_controller::ControllerService::new();
+                let state_group: String = group
+                    .chars()
+                    .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+                    .collect();
+                let state_path = apply_store
+                    .root()
+                    .join(format!("dledger-{state_group}.json"));
+                let mut service = mq_controller::ControllerService::persistent(&state_path);
                 let register =
                     serde_json::json!({"cluster": group, "broker": self_id.clone()}).to_string();
                 service.handle("POST", "/register", &register);

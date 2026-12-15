@@ -46,8 +46,10 @@
    leader 拉取 entries 并写入本地 store（e2e 验证 leader 直发消息最终出现在
    follower `/stats`）；leader 接受 APPEND 后向 peers PUSH，follower 应用并写入
    store（两 broker `dledger_push` e2e）；GET 的 entry body 改为单层 base64。
-4. **恢复与切换**：启动时从 `ServiceSnapshot` 恢复日志并回放未提交 entries；
-   选主切换时 follower 停止接受写入并返回 NOT_LEADER(305)。
+4. **恢复与切换**（持久化已完成）：broker endpoint 使用
+   `ControllerService::persistent(<store>/dledger-<group>.json)`，重启后恢复
+   Raft 日志与 term/voted-for；`dl_persistence` e2e 验证重启后 GET 仍能读到
+   entry；选主切换时 follower 停止接受写入并返回 NOT_LEADER(305)。
 5. **Broker 注册**（已完成）：启用 DLedger 时注册循环改用 `dledger_leader`
    标志（endpoint 选举自身后置位），未成为 leader 前不注册 namesrv；
    raft 模式仍使用 `raft_enabled`/`raft_leader`。
