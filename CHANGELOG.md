@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.14.0-dev
+
+- 新增 `scripts/bench-suite.sh`：先 `clean-test-env.sh`、release 构建，再执行
+  3×async + 3×sync 并输出 TPS 中位（WARMUP/条数/线程/端口可覆盖）。
+
+
 ## 2.13.0 — 2026-12-15 (tag `v2.13.0`)
 
 > 验证：453 tests、clippy/docs gate；矩阵 38/38、7/7；宿主环境持续降级，单轮
