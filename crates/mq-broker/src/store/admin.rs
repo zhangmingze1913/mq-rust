@@ -49,6 +49,19 @@ impl BrokerStore {
             .unwrap_or(false)
     }
 
+    /// Persist the static-topic queue mapping (`hostedQueues`) for a topic.
+    pub fn set_static_mapping(&self, topic: &str, mapping: serde_json::Value) {
+        self.static_mappings
+            .write()
+            .unwrap()
+            .insert(topic.to_string(), mapping);
+        self.persist_admin_meta();
+    }
+
+    pub fn static_mapping(&self, topic: &str) -> Option<serde_json::Value> {
+        self.static_mappings.read().unwrap().get(topic).cloned()
+    }
+
     pub fn create_subscription_group(&self, group: &str) {
         self.extra_groups.write().unwrap().insert(group.to_string());
         self.persist_admin_meta();
@@ -89,10 +102,12 @@ impl BrokerStore {
             .keys()
             .map(|(group, topic)| vec![group.clone(), topic.clone()])
             .collect();
+        let static_mappings = self.static_mappings.read().unwrap().clone();
         let body = serde_json::json!({
             "topics": self.topic_names(),
             "groups": self.subscription_groups(),
             "forbidden": forbidden,
+            "staticMappings": static_mappings,
         });
         if let Ok(bytes) = serde_json::to_vec(&body) {
             let _ = std::fs::write(path, bytes);
@@ -136,6 +151,12 @@ impl BrokerStore {
                 ) {
                     table.insert((group.to_string(), topic.to_string()), true);
                 }
+            }
+        }
+        if let Some(mappings) = value.get("staticMappings").and_then(|v| v.as_object()) {
+            let mut table = self.static_mappings.write().unwrap();
+            for (topic, mapping) in mappings {
+                table.insert(topic.clone(), mapping.clone());
             }
         }
         if let Some(groups) = value.get("groups").and_then(|v| v.as_array()) {

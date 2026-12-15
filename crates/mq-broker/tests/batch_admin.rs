@@ -157,8 +157,10 @@ fn batch_topic_and_group_admin() {
         "{body}"
     );
 
-    // UPDATE_AND_CREATE_STATIC_TOPIC (513) shares the create-topic path.
-    let mut cmd = request(513, 9, "");
+    // UPDATE_AND_CREATE_STATIC_TOPIC (513) stores the hostedQueues mapping and
+    // QUERY_ASSIGNMENT (400) returns its logical queues.
+    let mapping = r#"{"topic":"st1","hostedQueues":{"0":[{"brokerName":"broker-a","logicalQueueId":0,"physicalQueueId":0}],"1":[{"brokerName":"broker-a","logicalQueueId":1,"physicalQueueId":0}]}}"#;
+    let mut cmd = request(513, 9, mapping);
     cmd.put_ext("topic", "st1");
     cmd.put_ext("perm", "6");
     let reply = call(&mut stream, cmd);
@@ -166,4 +168,15 @@ fn batch_topic_and_group_admin() {
     let reply = call(&mut stream, request(21, 10, ""));
     let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
     assert!(body["topicConfigTable"].get("st1").is_some(), "{body}");
+    let reply = call(&mut stream, request(400, 11, r#"{"topic":"st1"}"#));
+    assert_eq!(reply.code, response_code::SUCCESS);
+    let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let assignments = body["messageQueueAssignments"].as_array().unwrap();
+    assert_eq!(assignments.len(), 2, "{body}");
+    let mut ids: Vec<i64> = assignments
+        .iter()
+        .map(|a| a["messageQueue"]["queueId"].as_i64().unwrap())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec![0, 1], "{body}");
 }

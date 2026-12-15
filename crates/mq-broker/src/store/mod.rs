@@ -690,6 +690,8 @@ pub struct BrokerStore {
     extra_groups: RwLock<std::collections::HashSet<String>>,
     /// Subscription-group topic read forbiddance (`readable=false`), in-memory.
     forbidden: RwLock<HashMap<(String, String), bool>>,
+    /// Static-topic queue mappings (`hostedQueues` JSON), persisted in admin_meta.
+    static_mappings: RwLock<HashMap<String, serde_json::Value>>,
     half: RwLock<HashMap<String, HalfEntry>>,
     op_done: RwLock<std::collections::HashSet<String>>,
     dedup: Vec<Mutex<DedupMap>>,
@@ -815,6 +817,7 @@ impl BrokerStore {
             producer_addrs: RwLock::new(HashMap::new()),
             extra_groups: RwLock::new(std::collections::HashSet::new()),
             forbidden: RwLock::new(HashMap::new()),
+            static_mappings: RwLock::new(HashMap::new()),
             half: RwLock::new(HashMap::new()),
             op_done: RwLock::new(std::collections::HashSet::new()),
             dedup: (0..16).map(|_| Mutex::new(HashMap::new())).collect(),
@@ -1222,6 +1225,7 @@ impl BrokerStore {
             producer_addrs: RwLock::new(HashMap::new()),
             extra_groups: RwLock::new(std::collections::HashSet::new()),
             forbidden: RwLock::new(HashMap::new()),
+            static_mappings: RwLock::new(HashMap::new()),
             half: RwLock::new(HashMap::new()),
             op_done: RwLock::new(std::collections::HashSet::new()),
             dedup: (0..16).map(|_| Mutex::new(HashMap::new())).collect(),

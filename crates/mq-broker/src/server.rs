@@ -5441,7 +5441,25 @@ async fn handle_command(
             } else {
                 "POP"
             };
-            let assignments: Vec<serde_json::Value> = (0..config.store.queue_nums())
+            let mut queue_ids: Vec<i64> = config
+                .store
+                .static_mapping(&topic)
+                .and_then(|mapping| {
+                    mapping
+                        .get("hostedQueues")
+                        .and_then(|queues| queues.as_object())
+                        .map(|queues| {
+                            queues
+                                .keys()
+                                .filter_map(|key| key.parse::<i64>().ok())
+                                .collect()
+                        })
+                })
+                .filter(|ids: &Vec<i64>| !ids.is_empty())
+                .unwrap_or_else(|| (0..config.store.queue_nums() as i64).collect());
+            queue_ids.sort_unstable();
+            let assignments: Vec<serde_json::Value> = queue_ids
+                .into_iter()
                 .map(|queue_id| {
                     serde_json::json!({
                         "messageQueue": {
@@ -5574,7 +5592,7 @@ async fn handle_command(
                 opaque,
             )))
         }
-        17 | 513 => {
+        17 => {
             let topic = ext
                 .and_then(|m| m.get("topic"))
                 .map(String::as_str)
@@ -5592,6 +5610,34 @@ async fn handle_command(
             if !topic.is_empty() {
                 config.store.create_topic(topic);
                 config.store.set_topic_perm(topic, perm);
+                config.register_kick.notify_one();
+            }
+            Ok(Some(RemotingCommand::response(
+                response_code::SUCCESS,
+                opaque,
+            )))
+        }
+        513 => {
+            // UPDATE_AND_CREATE_STATIC_TOPIC: create the topic and persist the
+            // `hostedQueues` mapping (TopicQueueMappingDetail body).
+            let payload: serde_json::Value =
+                serde_json::from_slice(&cmd.body).unwrap_or(serde_json::json!({}));
+            let topic = ext
+                .and_then(|m| m.get("topic"))
+                .map(String::as_str)
+                .or_else(|| payload["topic"].as_str())
+                .unwrap_or_default();
+            let perm = ext
+                .and_then(|m| m.get("perm"))
+                .and_then(|value| value.parse::<u8>().ok())
+                .or_else(|| payload["perm"].as_u64().map(|p| p as u8))
+                .unwrap_or(6);
+            if !topic.is_empty() {
+                config.store.create_topic(topic);
+                config.store.set_topic_perm(topic, perm);
+                if payload.get("hostedQueues").is_some() {
+                    config.store.set_static_mapping(topic, payload.clone());
+                }
                 config.register_kick.notify_one();
             }
             Ok(Some(RemotingCommand::response(
