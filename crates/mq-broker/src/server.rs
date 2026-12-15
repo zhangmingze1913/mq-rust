@@ -3391,6 +3391,20 @@ async fn handle_command(
         }
         request_code::PULL_MESSAGE | request_code::LITE_PULL_MESSAGE => {
             let req = PullMessageRequest::from_ext(ext)?;
+            if !req.consumer_group.is_empty()
+                && config
+                    .store
+                    .group_forbidden(&req.consumer_group, &req.topic)
+            {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::NO_PERMISSION, opaque).with_remark(
+                        format!(
+                            "the consumer group[{}] is forbidden for topic[{}]",
+                            req.consumer_group, req.topic
+                        ),
+                    ),
+                ));
+            }
             // 4.9.8 answers TopIC_NOT_EXIST when the topic has no config; it does
             // not auto-create a topic from a pull.
             if !config.store.topic_exists(&req.topic) {
@@ -5514,6 +5528,37 @@ async fn handle_command(
                 response_code::SUCCESS,
                 opaque,
             )))
+        }
+        353 => {
+            let payload: serde_json::Value =
+                serde_json::from_slice(&cmd.body).unwrap_or(serde_json::json!({}));
+            let field = |name: &str| {
+                payload[name]
+                    .as_str()
+                    .map(str::to_string)
+                    .or_else(|| ext.and_then(|m| m.get(name).cloned()))
+                    .unwrap_or_default()
+            };
+            let group = field("group");
+            let topic = field("topic");
+            let readable = payload["readable"].as_bool().or_else(|| {
+                ext.and_then(|m| m.get("readable"))
+                    .map(|v| v == "true" || v == "1")
+            });
+            if let Some(readable) = readable {
+                if !group.is_empty() && !topic.is_empty() {
+                    config.store.set_group_forbidden(&group, &topic, !readable);
+                }
+            }
+            let body = serde_json::json!({
+                "group": group,
+                "topic": topic,
+                "readable": !config.store.group_forbidden(&group, &topic),
+            });
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque)
+                    .with_body(serde_json::to_vec(&body).unwrap_or_default()),
+            ))
         }
         215 => {
             let topic = ext

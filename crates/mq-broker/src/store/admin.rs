@@ -28,6 +28,27 @@ impl BrokerStore {
         groups
     }
 
+    /// Set whether `group` may read `topic`; `true` marks it forbidden.
+    pub fn set_group_forbidden(&self, group: &str, topic: &str, forbidden: bool) {
+        let mut table = self.forbidden.write().unwrap();
+        if forbidden {
+            table.insert((group.to_string(), topic.to_string()), true);
+        } else {
+            table.remove(&(group.to_string(), topic.to_string()));
+        }
+        drop(table);
+        self.persist_admin_meta();
+    }
+
+    pub fn group_forbidden(&self, group: &str, topic: &str) -> bool {
+        self.forbidden
+            .read()
+            .unwrap()
+            .get(&(group.to_string(), topic.to_string()))
+            .copied()
+            .unwrap_or(false)
+    }
+
     pub fn create_subscription_group(&self, group: &str) {
         self.extra_groups.write().unwrap().insert(group.to_string());
         self.persist_admin_meta();
@@ -37,6 +58,10 @@ impl BrokerStore {
         self.extra_groups.write().unwrap().remove(group);
         self.consumers.write().unwrap().remove(group);
         self.subscriptions
+            .write()
+            .unwrap()
+            .retain(|(g, _), _| g != group);
+        self.forbidden
             .write()
             .unwrap()
             .retain(|(g, _), _| g != group);
@@ -57,9 +82,17 @@ impl BrokerStore {
         let Some(path) = self.admin_meta_path() else {
             return;
         };
+        let forbidden: Vec<Vec<String>> = self
+            .forbidden
+            .read()
+            .unwrap()
+            .keys()
+            .map(|(group, topic)| vec![group.clone(), topic.clone()])
+            .collect();
         let body = serde_json::json!({
             "topics": self.topic_names(),
             "groups": self.subscription_groups(),
+            "forbidden": forbidden,
         });
         if let Ok(bytes) = serde_json::to_vec(&body) {
             let _ = std::fs::write(path, bytes);
@@ -92,6 +125,17 @@ impl BrokerStore {
                             .collect(),
                     }))
                 });
+            }
+        }
+        if let Some(pairs) = value.get("forbidden").and_then(|v| v.as_array()) {
+            let mut table = self.forbidden.write().unwrap();
+            for pair in pairs {
+                if let (Some(group), Some(topic)) = (
+                    pair.get(0).and_then(|v| v.as_str()),
+                    pair.get(1).and_then(|v| v.as_str()),
+                ) {
+                    table.insert((group.to_string(), topic.to_string()), true);
+                }
             }
         }
         if let Some(groups) = value.get("groups").and_then(|v| v.as_array()) {

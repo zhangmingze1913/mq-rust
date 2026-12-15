@@ -7,7 +7,7 @@
 > **Broker Raft 三副本复制**、TC（事务协调）三副本、Kubernetes 部署资产与可观测性。
 
 - **版本**：`2.13.0`（2.x GA，5.5.1 功能面见 [docs/104](docs/104-2.13.0-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
-- **测试**：`cargo test --workspace` → **453 passed / 0 failed**；fmt/clippy 干净
+- **测试**：`cargo test --workspace` → **454 passed / 0 failed**；fmt/clippy 干净
 - **功能矩阵**：官方 4.9.8 Java 客户端 **38/38 场景**、官方 5.2.2 客户端 **7/7 场景** 稳定通过
 - **集群**：Broker Raft 三副本（日志/快照/组提交/连接复用）、仅 leader 注册 namesrv、
   故障切换无已确认消息丢失；kind 三节点 + required anti-affinity + PVC 追平已验证
@@ -276,7 +276,7 @@ Broker 支持 `--config-file broker.properties` 或命令行参数（完整列�
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # 453 passed
+cargo test --workspace                 # 454 passed
 
 scripts/acceptance.sh                  # quick：gate + sdk4 + sdk5 + sdk_lazy + admin_smoke
 scripts/acceptance.sh full             # + migrate_100k
