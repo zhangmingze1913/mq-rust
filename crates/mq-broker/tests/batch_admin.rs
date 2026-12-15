@@ -10,14 +10,12 @@ use mq_protocol::{decode_frame, response_code, RemotingCommand};
 
 struct Broker {
     child: Child,
-    dir: std::path::PathBuf,
 }
 
 impl Drop for Broker {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -47,6 +45,34 @@ fn call(stream: &mut TcpStream, cmd: RemotingCommand) -> RemotingCommand {
     }
 }
 
+fn spawn(dir: &std::path::Path, port: u16) -> Broker {
+    let log = std::fs::File::create(dir.join("broker.log")).unwrap();
+    let err = log.try_clone().unwrap();
+    Broker {
+        child: Command::new(env!("CARGO_BIN_EXE_mq-broker"))
+            .arg("--listen")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--advertise-addr")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--store-root")
+            .arg(dir)
+            .arg("--queues")
+            .arg("1")
+            .arg("--admin-listen")
+            .arg(format!("127.0.0.1:{}", free_port()))
+            .arg("--metrics-listen")
+            .arg(format!("127.0.0.1:{}", free_port()))
+            .arg("--audit-path")
+            .arg(dir.join("audit.log"))
+            .arg("--inbox-path")
+            .arg(dir.join("inbox.log"))
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(err))
+            .spawn()
+            .expect("spawn mq-broker"),
+    }
+}
+
 fn request(code: i32, opaque: i32, body: &str) -> RemotingCommand {
     let mut cmd = RemotingCommand::request(code, opaque);
     cmd.body = body.as_bytes().to_vec().into();
@@ -65,32 +91,7 @@ fn batch_topic_and_group_admin() {
     ));
     std::fs::create_dir_all(&dir).unwrap();
     let port = free_port();
-    let log = std::fs::File::create(dir.join("broker.log")).unwrap();
-    let err = log.try_clone().unwrap();
-    let _broker = Broker {
-        child: Command::new(env!("CARGO_BIN_EXE_mq-broker"))
-            .arg("--listen")
-            .arg(format!("127.0.0.1:{port}"))
-            .arg("--advertise-addr")
-            .arg(format!("127.0.0.1:{port}"))
-            .arg("--store-root")
-            .arg(&dir)
-            .arg("--queues")
-            .arg("1")
-            .arg("--admin-listen")
-            .arg(format!("127.0.0.1:{}", free_port()))
-            .arg("--metrics-listen")
-            .arg(format!("127.0.0.1:{}", free_port()))
-            .arg("--audit-path")
-            .arg(dir.join("audit.log"))
-            .arg("--inbox-path")
-            .arg(dir.join("inbox.log"))
-            .stdout(Stdio::from(log))
-            .stderr(Stdio::from(err))
-            .spawn()
-            .expect("spawn mq-broker"),
-        dir: dir.clone(),
-    };
+    let _broker = spawn(&dir, port);
 
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut stream = None;
@@ -179,4 +180,31 @@ fn batch_topic_and_group_admin() {
         .collect();
     ids.sort_unstable();
     assert_eq!(ids, vec![0, 1], "{body}");
+
+    // The mapping survives a broker restart.
+    drop(_broker);
+    std::thread::sleep(Duration::from_secs(1));
+    let _restarted = spawn(&dir, port);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut restarted = None;
+    while Instant::now() < deadline {
+        if let Ok(connected) = TcpStream::connect(("127.0.0.1", port)) {
+            restarted = Some(connected);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut restarted = restarted.expect("restarted broker did not start");
+    restarted
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let reply = call(&mut restarted, request(400, 12, r#"{"topic":"st1"}"#));
+    assert_eq!(reply.code, response_code::SUCCESS);
+    let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(
+        body["messageQueueAssignments"].as_array().unwrap().len(),
+        2,
+        "{body}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
