@@ -54,6 +54,7 @@ for _ in $(seq 1 100); do
 done
 
 cd "$ROOT/tools/java-matrix5" || exit 1
-mvn -q -DskipTests package dependency:build-classpath -Dmdep.outputFile=target/cp.txt || exit 1
+CLIENT_VERSION=${MATRIX5_CLIENT_VERSION:-5.2.2}
+mvn -q -DskipTests -Drocketmq.client.version="$CLIENT_VERSION" package dependency:build-classpath -Dmdep.outputFile=target/cp.txt || exit 1
 CP="target/classes:$(cat target/cp.txt)"
 java -cp "$CP" dev.mqrust.Matrix5 "127.0.0.1:${GRPC_PORT}"

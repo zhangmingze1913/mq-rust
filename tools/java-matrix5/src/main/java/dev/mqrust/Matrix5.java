@@ -248,11 +248,20 @@ public final class Matrix5 {
             }
             producer.close();
             List<String> bodies = new CopyOnWriteArrayList<>();
-            PushConsumer consumer = provider.newPushConsumerBuilder()
+            var builder = provider.newPushConsumerBuilder()
                     .setClientConfiguration(configuration)
                     .setConsumerGroup(group)
-                    .setSubscriptionExpressions(Map.of(topic, new FilterExpression("*")))
-                    .setEnableFifoConsumeAccelerator(true)
+                    .setSubscriptionExpressions(Map.of(topic, new FilterExpression("*")));
+            // The FIFO accelerator flag exists only in newer clients; RocketMQ
+            // 5.5.1 declares rocketmq-client-java 5.0.5 without it.
+            try {
+                builder.getClass()
+                        .getMethod("setEnableFifoConsumeAccelerator", boolean.class)
+                        .invoke(builder, true);
+            } catch (ReflectiveOperationException ignored) {
+                // Older clients order by message group without the accelerator.
+            }
+            PushConsumer consumer = builder
                     .setMessageListener((MessageListener) messageView -> {
                         bodies.add(body(messageView));
                         return ConsumeResult.SUCCESS;

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.15.0-dev
+
+- `tools/java-matrix5` 支持 `MATRIX5_CLIENT_VERSION`；FIFO 场景兼容 5.0.5
+  （反射调用 5.2.2 的 accelerator API）。RocketMQ 5.5.1 声明的 gRPC 客户端 5.0.5
+  矩阵 7/7 通过，默认 5.2.2 回归 7/7（docs/106）。
+
+
 ## 2.14.0 — 2026-12-15 (tag `v2.14.0`)
 
 > 验证：454 tests、clippy/docs gate；矩阵 38/38、7/7；宿主环境仍不稳定，单轮

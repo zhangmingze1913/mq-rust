@@ -1,6 +1,8 @@
 # java-matrix5
 
-Official **5.x `rocketmq-client-java`** (5.2.2) feature matrix against mq-rust gRPC.
+Official **5.x `rocketmq-client-java`** feature matrix against mq-rust gRPC
+(default 5.2.2; `MATRIX5_CLIENT_VERSION=5.0.5` selects the client version
+declared by RocketMQ 5.5.1).
 
 ```bash
 tools/java-matrix5/run-matrix.sh            # remoting port 39501, gRPC port 39504
