@@ -2,6 +2,9 @@
 
 ## 2.9.0 — 2026-12-15 (tag `v2.9.0`)
 
+> 验证：450 tests、clippy/docs gate；3 节点自动选主 e2e 通过；矩阵 38/38、7/7；
+> 宿主环境持续降级，标准性能门槛待恢复后补测（单轮 async 16,124 TPS）。
+
 - 自动选主 follower 补追同时把 entry 写入本地 Raft 日志并持久化，follower 的
   DLedger GET 与 VOTE lastIndex/lastTerm 随补追前进
   （`late_auto_follower_catches_up_from_leader` 增加 follower GET 断言，450 tests）。
