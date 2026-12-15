@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.12.0-dev
+
+- 新增管理端点 `GET /dledger`：读取 DLedger ControllerService 持久化快照，返回
+  leader/epoch/term/votedFor/raftTerm/lastIndex（`dl_persistence` 覆盖，451 tests）。
+
+
 ## 2.11.0 — 2026-12-15 (tag `v2.11.0`)
 
 > 验证：451 tests、clippy/docs gate；3 节点自动选主/lease e2e 通过；矩阵 38/38、
