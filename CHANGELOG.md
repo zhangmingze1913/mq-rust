@@ -1,6 +1,9 @@
 # Changelog
 
-## 2.14.0-dev
+## 2.14.0 — 2026-12-15 (tag `v2.14.0`)
+
+> 验证：454 tests、clippy/docs gate；矩阵 38/38、7/7；宿主环境仍不稳定，单轮
+> async 21,626 / sync 9,058 TPS，标准性能门槛待环境恢复后补测（docs/93）。
 
 - 新增 `scripts/bench-suite.sh`：先 `clean-test-env.sh`、release 构建，再执行
   3×async + 3×sync 并输出 TPS 中位（WARMUP/条数/线程/端口可覆盖）。
