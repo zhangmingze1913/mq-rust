@@ -348,7 +348,26 @@ fn dispatch(
                 .or_else(|| body.get("remoteId"))
                 .and_then(|value| value.as_str())
                 .unwrap_or("");
-            let vote = if request_term >= current && service.dledger_vote(request_term, candidate) {
+            let candidate_last = body
+                .get("lastIndex")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
+            let candidate_last_term = body
+                .get("lastTerm")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
+            let local_last_index = service.raft().last_index();
+            let local_last_term = service
+                .raft()
+                .entry(local_last_index)
+                .map(|entry| entry.term)
+                .unwrap_or(0);
+            let up_to_date = candidate_last_term > local_last_term
+                || (candidate_last_term == local_last_term && candidate_last >= local_last_index);
+            let vote = if request_term >= current
+                && up_to_date
+                && service.dledger_vote(request_term, candidate)
+            {
                 "PASS"
             } else {
                 "REJECT"

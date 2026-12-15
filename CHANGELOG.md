@@ -6,6 +6,8 @@
   leader 日志并写入 store；晚启动 follower 可追上已有消息
   （`late_auto_follower_catches_up_from_leader`，450 tests）。详见
   [docs/94](docs/94-DLedger-Follower自动补追.md)。
+- VOTE 恢复日志 up-to-date 校验（lastTerm/lastIndex）：落后候选需补追后再获票；
+  3 节点故障切换 e2e 连续 5 次通过。
 
 
 ## 2.7.0 — 2026-12-15 (tag `v2.7.0`)

@@ -12,8 +12,10 @@
 - **候选节点**在 `/elect` 前先发起 VOTE：
   - `term = max(state.epoch(), dledger_term) + 1`；
   - 向存活的其他 peer 发送 DLedger `VOTE`（code 51001），携带候选 `lastIndex`/`lastTerm`；
-  - 只有 `voteResult == PASS` 才计入票数；投票方要求 `term >= 当前 term` 且同 term
-    未投给其他候选；若响应携带更高 term，候选自动以更高 term 重试（最多 5 次）；
+  - 只有 `voteResult == PASS` 才计入票数；投票方要求 `term >= 当前 term`、
+    日志 up-to-date（候选 lastTerm 更高，或 lastTerm 相等且 lastIndex 不小于本地）
+    且同 term 未投给其他候选；若响应携带更高 term，候选自动以更高 term 重试
+    （最多 5 次）；
   - term/voted-for 由 `ControllerService` 持久化，重启后保持；
   - 自身一票 + 其他 PASS 票 `>= quorum` 才进行 `/register` + `/elect`；
   - 未达到多数派则本轮不选主，等待下一轮重试；
@@ -39,5 +41,5 @@ workspace：**444 passed / 0 failed**；clippy、docs gate。
 ## 4. 限制
 
 - 候选仍固定为最小存活 id，非任意节点竞选；
-- 当前 VOTE 不校验日志 up-to-date（候选仍携带 lastIndex/lastTerm 供后续使用）；
+- 2.8.0-dev 已启用日志 up-to-date 校验；落后候选需等待补追（docs/94）后再获票；
 - 未实现完整的 Raft 选举超时/随机化与 leader lease。
