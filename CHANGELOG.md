@@ -2,6 +2,9 @@
 
 ## 2.7.0-dev
 
+> 验证：448 tests、clippy/docs gate；真实 DLedger 客户端 broker 端点联调；
+> 矩阵与 2.7.0 性能复测待执行。
+
 - Broker DLedger 配置兼容 RocketMQ `broker.conf` 键：`enableDLegerCommitLog`、
   `dLegerGroup`、`dLegerPeers`、`dLegerSelfId`、`dLegerListenPort`（默认
   `listenPort + 1`，主机取 `brokerIP1`）；`--config-file` 单测 + 运行时 e2e
