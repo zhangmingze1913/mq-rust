@@ -1928,7 +1928,37 @@ async fn handle_pop_message(
                 .with_remark(format!("topic[{topic}] not exist, apply first please!")),
         );
     }
-    let queue_id = pop_ext_i64(ext, "queueId", 0) as i32;
+    let requested_queue_id = pop_ext_i64(ext, "queueId", 0) as i32;
+    // Static topic: a logical queue maps to local physical queues via
+    // TopicQueueMappingDetail.hostedQueues; fall back to the requested queue.
+    let physical_queues: Vec<i32> = {
+        let mut ids = Vec::new();
+        if let Some(mapping) = config.store.static_mapping(&topic) {
+            if let Some(items) = mapping
+                .get("hostedQueues")
+                .and_then(|queues| queues.get(requested_queue_id.to_string()))
+                .and_then(|items| items.as_array())
+            {
+                for item in items {
+                    let local = item["brokerName"]
+                        .as_str()
+                        .map(|broker| broker == config.broker_name)
+                        .unwrap_or(true);
+                    if local {
+                        if let Some(physical) = item["physicalQueueId"].as_i64() {
+                            ids.push(physical as i32);
+                        }
+                    }
+                }
+            }
+        }
+        if ids.is_empty() {
+            ids.push(requested_queue_id);
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    };
     let max = pop_ext_i64(ext, "maxMsgNums", 32).clamp(1, 1024) as usize;
     let invisible = pop_ext_i64(ext, "invisibleTime", 60_000).max(1);
     let poll = pop_ext_i64(ext, "pollTime", 0);
@@ -1945,52 +1975,57 @@ async fn handle_pop_message(
     for pass in 0..2 {
         let now = std::time::Instant::now();
         revive_pop_leases(&config.store, now);
-        start_offset = config.store.query_offset(&group, &topic, queue_id);
-        let (raw, _, current_max) =
-            config
-                .store
-                .read(&topic, queue_id, start_offset, (max * 2).min(64))?;
-        max_offset = current_max;
-        for mut message in raw {
+        for &queue_id in &physical_queues {
             if delivered >= max {
                 break;
             }
-            let key = crate::pop::LeaseKey::new(&group, &topic, queue_id, message.queue_offset);
-            if pop_leases().is_invisible(&key, now) {
-                if ordered {
-                    // Ordered POP never skips over an in-flight message.
-                    // 顺序 POP 不允许越过仍在途的消息。
+            start_offset = config.store.query_offset(&group, &topic, queue_id);
+            let (raw, _, current_max) =
+                config
+                    .store
+                    .read(&topic, queue_id, start_offset, (max * 2).min(64))?;
+            max_offset = current_max;
+            for mut message in raw {
+                if delivered >= max {
                     break;
                 }
-                continue;
-            }
-            pop_leases().reserve(
-                key.clone(),
-                std::time::Duration::from_millis(invisible as u64),
-                &attempt,
-                now,
-            );
-            let retry = pop_leases().attempts(&key).saturating_sub(1);
-            let extra = crate::pop::PopExtraInfo {
-                ck_offset: start_offset,
-                pop_time,
-                invisible_time: invisible,
-                revive_qid: 0,
-                retry: retry.to_string(),
-                broker_name: config.broker_name.clone(),
-                queue_id,
-                msg_offset: message.queue_offset,
-            };
-            let mut properties = message.properties.clone();
-            if !properties.ends_with(mq_protocol::message::PROPERTY_SEPARATOR) {
+                let key = crate::pop::LeaseKey::new(&group, &topic, queue_id, message.queue_offset);
+                if pop_leases().is_invisible(&key, now) {
+                    if ordered {
+                        // Ordered POP never skips over an in-flight message.
+                        // 顺序 POP 不允许越过仍在途的消息。
+                        break;
+                    }
+                    continue;
+                }
+                pop_leases().reserve(
+                    key.clone(),
+                    std::time::Duration::from_millis(invisible as u64),
+                    &attempt,
+                    now,
+                );
+                let retry = pop_leases().attempts(&key).saturating_sub(1);
+                let extra = crate::pop::PopExtraInfo {
+                    ck_offset: start_offset,
+                    pop_time,
+                    invisible_time: invisible,
+                    revive_qid: 0,
+                    retry: retry.to_string(),
+                    broker_name: config.broker_name.clone(),
+                    queue_id,
+                    msg_offset: message.queue_offset,
+                };
+                let mut properties = message.properties.clone();
+                if !properties.ends_with(mq_protocol::message::PROPERTY_SEPARATOR) {
+                    properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
+                }
+                properties.push_str("POP_CK\u{1}");
+                properties.push_str(&crate::pop::build_extra_info(&extra));
                 properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
+                message.properties = properties;
+                body.extend_from_slice(&message.encode());
+                delivered += 1;
             }
-            properties.push_str("POP_CK\u{1}");
-            properties.push_str(&crate::pop::build_extra_info(&extra));
-            properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
-            message.properties = properties;
-            body.extend_from_slice(&message.encode());
-            delivered += 1;
         }
         if delivered > 0 || poll <= 0 || pass == 1 {
             break;

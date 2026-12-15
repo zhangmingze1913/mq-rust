@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.17.0-dev
+
+- POP（200050）按静态主题 `hostedQueues` 将逻辑队列解析为本地物理队列后消费，
+  未映射时回退请求 queueId；`static_topic_pop` e2e 覆盖（455 tests）。
+
+
 ## 2.16.0 — 2026-12-15 (tag `v2.16.0`)
 
 > 验证：454 tests、clippy/docs gate；矩阵 4.9.8 38/38、5.5.1 Remoting 38/38、
