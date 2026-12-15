@@ -2,7 +2,9 @@
 
 ## 2.13.0-dev
 
-- 验收证据整理：docs/103 记录 451 tests 的 crate 分布、DLedger e2e 与复现步骤；
+- 实现 QUERY_ASSIGNMENT (400)：按 topic 队列返回 `messageQueueAssignments`
+  （POP；%RETRY% topic 为 PULL），`query_assignment` e2e 覆盖（452 tests）。
+- 验收证据整理：docs/103 记录 crate 分布、DLedger e2e 与复现步骤；
   docs/67 更新已完成项与剩余差距。
 
 

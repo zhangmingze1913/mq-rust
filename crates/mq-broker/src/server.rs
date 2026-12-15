@@ -5409,6 +5409,44 @@ async fn handle_command(
                 RemotingCommand::response(response_code::SUCCESS, opaque).with_body(body),
             ))
         }
+        400 => {
+            // QUERY_ASSIGNMENT (5.x POP/assignment): return every queue of the
+            // topic to the asking client, with the request mode.
+            let payload: serde_json::Value =
+                serde_json::from_slice(&cmd.body).unwrap_or(serde_json::json!({}));
+            let field = |name: &str| {
+                payload[name]
+                    .as_str()
+                    .map(str::to_string)
+                    .or_else(|| ext.and_then(|m| m.get(name).cloned()))
+                    .unwrap_or_default()
+            };
+            let topic = field("topic");
+            let mode = if topic.starts_with("%RETRY%") {
+                "PULL"
+            } else {
+                "POP"
+            };
+            let assignments: Vec<serde_json::Value> = (0..config.store.queue_nums())
+                .map(|queue_id| {
+                    serde_json::json!({
+                        "messageQueue": {
+                            "topic": topic,
+                            "brokerName": config.broker_name,
+                            "queueId": queue_id,
+                        },
+                        "mode": mode,
+                    })
+                })
+                .collect();
+            let body = serde_json::json!({
+                "messageQueueAssignments": assignments,
+            })
+            .to_string();
+            Ok(Some(
+                RemotingCommand::response(response_code::SUCCESS, opaque).with_body(body),
+            ))
+        }
         215 => {
             let topic = ext
                 .and_then(|m| m.get("topic"))
