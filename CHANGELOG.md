@@ -1,6 +1,9 @@
 # Changelog
 
-## 2.13.0-dev
+## 2.13.0 — 2026-12-15 (tag `v2.13.0`)
+
+> 验证：453 tests、clippy/docs gate；矩阵 38/38、7/7；宿主环境持续降级，单轮
+> async 20,333 TPS，标准性能门槛待环境恢复后补测（docs/93）。
 
 - 实现 QUERY_ASSIGNMENT (400)：按 topic 队列返回 `messageQueueAssignments`
   （POP；%RETRY% topic 为 PULL），`query_assignment` e2e 覆盖。
