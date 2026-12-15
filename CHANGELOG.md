@@ -1,6 +1,10 @@
 # Changelog
 
-## 2.17.0-dev
+## 2.17.0 — 2026-12-16 (tag `v2.17.0`)
+
+> 验证：455 tests、clippy/docs gate；矩阵 4.9.8 38/38、5.5.1 Remoting 38/38、
+> 5.2.2 gRPC 7/7、5.5.1 gRPC 5.0.5 7/7；宿主并发占 CPU，单轮 async 17,129 /
+> sync 9,124 TPS，标准性能门槛待环境恢复后补测（docs/93）。
 
 - POP（200050）按静态主题 `hostedQueues` 将逻辑队列解析为本地物理队列后消费，
   未映射时回退请求 queueId；`static_topic_pop` e2e 覆盖（455 tests）。
