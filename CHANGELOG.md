@@ -1,6 +1,9 @@
 # Changelog
 
-## 2.8.0-dev
+## 2.8.0 — 2026-12-15 (tag `v2.8.0`)
+
+> 验证：450 tests、clippy/docs gate；3 节点故障切换/补追/up-to-date e2e 连续
+> 5 次通过；矩阵 38/38、7/7；宿主环境持续降级，标准性能门槛待恢复后补测。
 
 - 自动选主模式下 follower 增加 GET 补追线程：leader 变化时重置游标，按批拉取
   leader 日志并写入 store；晚启动 follower 可追上已有消息
