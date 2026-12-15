@@ -10,8 +10,8 @@
 
 - **Version**: `2.14.0` (2.x GA; 5.5.1 surface in [docs/105](docs/105-2.14.0-发布说明.md); 1.0.0 history in [docs/32](docs/32-1.0-checklist.md))
 - **Tests**: `cargo test --workspace` → **454 passed / 0 failed**; fmt/clippy clean
-- **Client matrices**: official 4.9.8 Java client **38/38 scenarios**, official 5.2.2
-  client **7/7 scenarios**, stable
+- **Client matrices**: official 4.9.8 Remoting **38/38**, 5.5.1 Remoting **38/38**;
+  official 5.2.2 gRPC **7/7**, RocketMQ 5.5.1's gRPC client 5.0.5 **7/7**
 - **Cluster**: three-replica Broker Raft (log/snapshot/group commit/connection pool),
   leader-only nameserver registration, no acknowledged message loss on failover;
   three-node kind with required anti-affinity and PVC catch-up validated

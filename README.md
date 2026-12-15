@@ -8,7 +8,7 @@
 
 - **版本**：`2.14.0`（2.x GA，5.5.1 功能面见 [docs/105](docs/105-2.14.0-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
 - **测试**：`cargo test --workspace` → **454 passed / 0 failed**；fmt/clippy 干净
-- **功能矩阵**：官方 4.9.8 Java 客户端 **38/38 场景**、官方 5.2.2 客户端 **7/7 场景** 稳定通过
+- **功能矩阵**：官方 4.9.8 Remoting **38/38**、5.5.1 Remoting **38/38**、5.2.2 gRPC **7/7**、5.5.1 gRPC 客户端 5.0.5 **7/7**
 - **集群**：Broker Raft 三副本（日志/快照/组提交/连接复用）、仅 leader 注册 namesrv、
   故障切换无已确认消息丢失；kind 三节点 + required anti-affinity + PVC 追平已验证
 - **验收**：`scripts/acceptance.sh quick|full|docker`；quick 含 gate、4.x/5.x SDK、lazy、admin smoke

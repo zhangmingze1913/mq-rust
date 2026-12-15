@@ -2,6 +2,8 @@
 
 ## 2.15.0-dev
 
+- 新增 `tools/java-matrix551`：5.5.1 Remoting 客户端 38/38 场景通过
+  （docs/107）；4.9.8 矩阵保持 38/38。
 - `tools/java-matrix5` 支持 `MATRIX5_CLIENT_VERSION`；FIFO 场景兼容 5.0.5
   （反射调用 5.2.2 的 accelerator API）。RocketMQ 5.5.1 声明的 gRPC 客户端 5.0.5
   矩阵 7/7 通过，默认 5.2.2 回归 7/7（docs/106）。
