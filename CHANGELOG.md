@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.8.0-dev
+
+- 自动选主模式下 follower 增加 GET 补追线程：leader 变化时重置游标，按批拉取
+  leader 日志并写入 store；晚启动 follower 可追上已有消息
+  （`late_auto_follower_catches_up_from_leader`，450 tests）。详见
+  [docs/94](docs/94-DLedger-Follower自动补追.md)。
+
+
 ## 2.7.0 — 2026-12-15 (tag `v2.7.0`)
 
 > 验证：449 tests、clippy/docs gate；矩阵 38/38、7/7；性能受宿主环境降级，

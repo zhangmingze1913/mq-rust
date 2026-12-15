@@ -191,3 +191,112 @@ fn auto_leader_requires_a_quorum() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn spawn_with_admin(
+    dir: &std::path::Path,
+    port: u16,
+    admin: u16,
+    extra: &[&str],
+) -> Broker {
+    let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
+    let err = log.try_clone().unwrap();
+    Broker {
+        child: Command::new(env!("CARGO_BIN_EXE_mq-broker"))
+            .arg("--listen")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--advertise-addr")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("--store-root")
+            .arg(dir)
+            .arg("--queues")
+            .arg("1")
+            .arg("--admin-listen")
+            .arg(format!("127.0.0.1:{admin}"))
+            .arg("--metrics-listen")
+            .arg(format!("127.0.0.1:{}", free_port()))
+            .arg("--audit-path")
+            .arg(dir.join("audit.log"))
+            .arg("--inbox-path")
+            .arg(dir.join("inbox.log"))
+            .args(extra)
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(err))
+            .spawn()
+            .expect("spawn mq-broker"),
+    }
+}
+
+#[test]
+fn late_auto_follower_catches_up_from_leader() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-dledger-catchup-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    for name in ["a", "b", "c"] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+    }
+    let port_a = free_port();
+    let port_b = free_port();
+    let port_c = free_port();
+    let listen_a = format!("127.0.0.1:{}", free_port());
+    let listen_b = format!("127.0.0.1:{}", free_port());
+    let listen_c = format!("127.0.0.1:{}", free_port());
+    let peers = format!("a@{listen_a};b@{listen_b};c@{listen_c}");
+    let args_for = |id: &str, listen: &str| {
+        vec![
+            "--enable-dledger".to_string(),
+            "--dledger-auto-leader".to_string(),
+            "--dledger-self-id".to_string(),
+            id.to_string(),
+            "--dledger-listen".to_string(),
+            listen.to_string(),
+            "--dledger-peers".to_string(),
+            peers.clone(),
+        ]
+    };
+    let args_a = args_for("a", &listen_a);
+    let args_b = args_for("b", &listen_b);
+    let args_c = args_for("c", &listen_c);
+    let _a = spawn(&dir.join("a"), port_a, &as_refs(&args_a));
+    let _b = spawn(&dir.join("b"), port_b, &as_refs(&args_b));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut sent = false;
+    while Instant::now() < deadline {
+        if TcpStream::connect(("127.0.0.1", port_b)).is_ok() && send(port_b, "catchup-topic") {
+            sent = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(sent, "send before the late follower started failed");
+
+    let admin_c = free_port();
+    let _c = spawn_with_admin(&dir.join("c"), port_c, admin_c, &as_refs(&args_c));
+    use std::io::{Read, Write};
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut caught_up = false;
+    while Instant::now() < deadline {
+        if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", admin_c)) {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let request = "GET /stats HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+            if stream.write_all(request.as_bytes()).is_ok() {
+                let mut response = String::new();
+                if stream.read_to_string(&mut response).is_ok()
+                    && response.contains("catchup-topic")
+                {
+                    caught_up = true;
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(caught_up, "late follower did not catch up from the leader log");
+    let _ = std::fs::remove_dir_all(&dir);
+}

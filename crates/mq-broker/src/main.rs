@@ -1495,6 +1495,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
             }
         });
     }
+    let auto_pull = auto_leader.clone();
     if args.enable_dledger {
         if args.raft_listen.is_some() {
             eprintln!("--enable-dledger and --raft-listen are mutually exclusive");
@@ -1757,6 +1758,43 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
             });
         } else {
             eprintln!("--enable-dledger requires --dledger-listen");
+        }
+        if let Some(auto) = auto_pull {
+            let pull_store = Arc::clone(&store);
+            let group = args
+                .dledger_group
+                .clone()
+                .unwrap_or_else(|| "mq-rust-dledger".to_string());
+            std::thread::spawn(move || {
+                let mut next = 1u64;
+                let mut leader: Option<(String, String)> = None;
+                loop {
+                    let current = auto.lock().unwrap().clone();
+                    if current != leader {
+                        leader = current;
+                        next = 1;
+                    }
+                    if let Some((leader_id, address)) = leader.clone() {
+                        let entries = dledger_get_entries(&address, &group, &leader_id, next, 32);
+                        for (index, body) in entries {
+                            if index < next {
+                                continue;
+                            }
+                            use base64::Engine;
+                            let bytes = base64::engine::general_purpose::STANDARD
+                                .decode(&body)
+                                .unwrap_or_default();
+                            if let Ok((message, _)) =
+                                mq_protocol::message::StoredMessage::decode(&bytes)
+                            {
+                                let _ = pull_store.append(message);
+                            }
+                            next = index + 1;
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
+            });
         }
         if let (Some(leader_addr), Some(leader_id)) = (
             args.dledger_leader_addr.clone(),
