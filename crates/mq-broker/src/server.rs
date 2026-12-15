@@ -5447,6 +5447,74 @@ async fn handle_command(
                 RemotingCommand::response(response_code::SUCCESS, opaque).with_body(body),
             ))
         }
+        18 | 225 | 5002 | 5003 => {
+            // Batch 5.x admin requests.
+            let payload: serde_json::Value =
+                serde_json::from_slice(&cmd.body).unwrap_or(serde_json::json!({}));
+            let mut changed = false;
+            match cmd.code {
+                18 => {
+                    if let Some(list) = payload["topicConfigList"].as_array() {
+                        for item in list {
+                            let topic = item["topicName"]
+                                .as_str()
+                                .or_else(|| item["topic"].as_str())
+                                .unwrap_or_default();
+                            if !topic.is_empty() {
+                                config.store.create_topic(topic);
+                                let perm = item["perm"].as_u64().unwrap_or(6) as u8;
+                                config.store.set_topic_perm(topic, perm);
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                5002 => {
+                    if let Some(list) = payload["topicList"].as_array() {
+                        for item in list {
+                            if let Some(topic) = item.as_str() {
+                                if !topic.is_empty() {
+                                    config.store.delete_topic(topic);
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                225 => {
+                    if let Some(list) = payload["groupConfigList"].as_array() {
+                        for item in list {
+                            if let Some(group) = item["groupName"].as_str() {
+                                if !group.is_empty() {
+                                    config.store.create_subscription_group(group);
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                5003 => {
+                    if let Some(list) = payload["groupNameList"].as_array() {
+                        for item in list {
+                            if let Some(group) = item.as_str() {
+                                if !group.is_empty() {
+                                    config.store.delete_subscription_group(group);
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if changed {
+                config.register_kick.notify_one();
+            }
+            Ok(Some(RemotingCommand::response(
+                response_code::SUCCESS,
+                opaque,
+            )))
+        }
         215 => {
             let topic = ext
                 .and_then(|m| m.get("topic"))

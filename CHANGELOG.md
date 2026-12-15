@@ -3,7 +3,9 @@
 ## 2.13.0-dev
 
 - 实现 QUERY_ASSIGNMENT (400)：按 topic 队列返回 `messageQueueAssignments`
-  （POP；%RETRY% topic 为 PULL），`query_assignment` e2e 覆盖（452 tests）。
+  （POP；%RETRY% topic 为 PULL），`query_assignment` e2e 覆盖。
+- 实现批量管理请求 18/225/5002/5003（topic/group 列表创建与删除），
+  `batch_admin` e2e 覆盖（453 tests）。
 - 验收证据整理：docs/103 记录 crate 分布、DLedger e2e 与复现步骤；
   docs/67 更新已完成项与剩余差距。
 
