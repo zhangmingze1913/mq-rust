@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.13.0-dev
+
+- 验收证据整理：docs/103 记录 451 tests 的 crate 分布、DLedger e2e 与复现步骤；
+  docs/67 更新已完成项与剩余差距。
+
+
 ## 2.12.0 — 2026-12-15 (tag `v2.12.0`)
 
 > 验证：451 tests、clippy/docs gate；矩阵 38/38、7/7；宿主环境持续降级，单轮
