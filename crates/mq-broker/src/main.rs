@@ -1572,6 +1572,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                     let election_peers = peers.clone();
                     let election_leader = Arc::clone(&dledger_leader);
                     std::thread::spawn(move || {
+                        let mut tick = 0u64;
                         let peer_list: Vec<(String, String)> = election_peers
                             .split(';')
                             .filter_map(|pair| {
@@ -1706,7 +1707,14 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                                     Some((lowest.clone(), address.clone()))
                                 };
                             }
-                            std::thread::sleep(std::time::Duration::from_millis(300));
+                            tick = tick.wrapping_add(1);
+                            let jitter = (election_self
+                                .bytes()
+                                .map(u64::from)
+                                .sum::<u64>()
+                                .wrapping_add(tick))
+                                % 200;
+                            std::thread::sleep(std::time::Duration::from_millis(300 + jitter));
                         }
                     });
                 } else {

@@ -5,6 +5,8 @@
 - 自动选主 follower 补追同时把 entry 写入本地 Raft 日志并持久化，follower 的
   DLedger GET 与 VOTE lastIndex/lastTerm 随补追前进
   （`late_auto_follower_catches_up_from_leader` 增加 follower GET 断言，450 tests）。
+- 选举循环加入按节点 id + tick 的 0–199ms 抖动（基础 300ms），降低同步探测/选举尖峰。
+- docs/67 更新：200052/200053/200056/200073/200075/200079 已实现并由 pop_e2e 覆盖。
 
 
 ## 2.8.0 — 2026-12-15 (tag `v2.8.0`)
