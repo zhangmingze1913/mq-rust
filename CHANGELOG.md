@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.10.0-dev
+
+- 自动选主 follower 补追游标改为本地 Raft 日志 `last_index + 1`（随日志持久化），
+  不再从 1 重放；重启后 entry 数量保持不变
+  （`late_auto_follower_catches_up_from_leader` 增加重启断言，450 tests）。
+
+
 ## 2.9.0 — 2026-12-15 (tag `v2.9.0`)
 
 > 验证：450 tests、clippy/docs gate；3 节点自动选主 e2e 通过；矩阵 38/38、7/7；

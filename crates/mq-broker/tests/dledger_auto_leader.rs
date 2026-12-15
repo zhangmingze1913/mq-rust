@@ -194,12 +194,7 @@ fn auto_leader_requires_a_quorum() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn spawn_with_admin(
-    dir: &std::path::Path,
-    port: u16,
-    admin: u16,
-    extra: &[&str],
-) -> Broker {
+fn spawn_with_admin(dir: &std::path::Path, port: u16, admin: u16, extra: &[&str]) -> Broker {
     let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
     let err = log.try_clone().unwrap();
     Broker {
@@ -277,7 +272,7 @@ fn late_auto_follower_catches_up_from_leader() {
     assert!(sent, "send before the late follower started failed");
 
     let admin_c = free_port();
-    let _c = spawn_with_admin(&dir.join("c"), port_c, admin_c, &as_refs(&args_c));
+    let c_broker = spawn_with_admin(&dir.join("c"), port_c, admin_c, &as_refs(&args_c));
     use std::io::{Read, Write};
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut caught_up = false;
@@ -299,15 +294,39 @@ fn late_auto_follower_catches_up_from_leader() {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    assert!(caught_up, "late follower did not catch up from the leader log");
+    assert!(
+        caught_up,
+        "late follower did not catch up from the leader log"
+    );
     let dl_port: u16 = listen_c
         .rsplit(':')
         .next()
         .and_then(|port| port.parse().ok())
         .unwrap();
+    let entries_before = dledger_entries(dl_port);
     assert!(
-        dledger_entries(dl_port) >= 1,
+        entries_before >= 1,
         "late follower Raft log was not updated by catch-up"
+    );
+
+    // The local Raft log is the catch-up cursor: restart keeps the entry count.
+    drop(c_broker);
+    std::thread::sleep(Duration::from_secs(1));
+    let _restarted = spawn_with_admin(&dir.join("c"), port_c, admin_c, &as_refs(&args_c));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut restored = 0;
+    while Instant::now() < deadline {
+        if TcpStream::connect(("127.0.0.1", dl_port)).is_ok() {
+            restored = dledger_entries(dl_port);
+            if restored >= entries_before {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(
+        restored, entries_before,
+        "restart should not duplicate or lose catch-up entries"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

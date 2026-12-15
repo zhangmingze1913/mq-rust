@@ -1780,59 +1780,54 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                 .dledger_group
                 .clone()
                 .unwrap_or_else(|| "mq-rust-dledger".to_string());
-            std::thread::spawn(move || {
-                let mut next = 1u64;
-                let mut leader: Option<(String, String)> = None;
-                loop {
-                    let current = auto.lock().unwrap().clone();
-                    if current != leader {
-                        leader = current;
-                        next = 1;
-                    }
-                    if let Some((leader_id, address)) = leader.clone() {
-                        let entries = dledger_get_entries(&address, &group, &leader_id, next, 32);
-                        for (index, term, body) in entries {
-                            if index < next {
-                                continue;
-                            }
-                            if let Some(service) = pull_service.lock().unwrap().clone() {
-                                let mut guard = service.lock().unwrap();
-                                if index > guard.raft().last_index() {
-                                    let prev = index.saturating_sub(1);
-                                    let prev_term = guard
-                                        .raft()
-                                        .entry(prev)
-                                        .map(|entry| entry.term)
-                                        .unwrap_or(0);
-                                    let _ = guard.raft_mut().append_entries(
-                                        term,
-                                        &leader_id,
-                                        prev,
-                                        prev_term,
-                                        vec![mq_controller::raft::LogEntry {
-                                            index,
-                                            term,
-                                            command: body.clone(),
-                                        }],
+            std::thread::spawn(move || loop {
+                let current = auto.lock().unwrap().clone();
+                if let Some((leader_id, address)) = current {
+                    let next = match pull_service.lock().unwrap().clone() {
+                        Some(service) => service.lock().unwrap().raft().last_index() + 1,
+                        None => 1,
+                    };
+                    let entries = dledger_get_entries(&address, &group, &leader_id, next, 32);
+                    for (index, term, body) in entries {
+                        if index < next {
+                            continue;
+                        }
+                        if let Some(service) = pull_service.lock().unwrap().clone() {
+                            let mut guard = service.lock().unwrap();
+                            if index > guard.raft().last_index() {
+                                let prev = index.saturating_sub(1);
+                                let prev_term = guard
+                                    .raft()
+                                    .entry(prev)
+                                    .map(|entry| entry.term)
+                                    .unwrap_or(0);
+                                let _ = guard.raft_mut().append_entries(
+                                    term,
+                                    &leader_id,
+                                    prev,
+                                    prev_term,
+                                    vec![mq_controller::raft::LogEntry {
                                         index,
-                                    );
-                                    guard.persist_now();
-                                }
+                                        term,
+                                        command: body.clone(),
+                                    }],
+                                    index,
+                                );
+                                guard.persist_now();
                             }
-                            use base64::Engine;
-                            let bytes = base64::engine::general_purpose::STANDARD
-                                .decode(&body)
-                                .unwrap_or_default();
-                            if let Ok((message, _)) =
-                                mq_protocol::message::StoredMessage::decode(&bytes)
-                            {
-                                let _ = pull_store.append(message);
-                            }
-                            next = index + 1;
+                        }
+                        use base64::Engine;
+                        let bytes = base64::engine::general_purpose::STANDARD
+                            .decode(&body)
+                            .unwrap_or_default();
+                        if let Ok((message, _)) =
+                            mq_protocol::message::StoredMessage::decode(&bytes)
+                        {
+                            let _ = pull_store.append(message);
                         }
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(300));
                 }
+                std::thread::sleep(std::time::Duration::from_millis(300));
             });
         }
         if let (Some(leader_addr), Some(leader_id)) = (
