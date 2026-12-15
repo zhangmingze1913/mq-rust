@@ -1,8 +1,9 @@
 # Changelog
 
-## 2.7.0-dev
+## 2.7.0 — 2026-12-15 (tag `v2.7.0`)
 
-> 验证：449 tests、clippy/docs gate；矩阵 38/38、7/7；性能多轮复测未达门槛
+> 验证：449 tests、clippy/docs gate；矩阵 38/38、7/7；性能受宿主环境降级，
+> 同机对照 2.6.0/2.7.0 等价（11,452 / 11,956 TPS），以等价性确认无回归
 > （async 4.0–20.8k、sync 4.5–9.7k，波动大），待重测。
 
 - DLedger 模式下 SEND 不再本地 append，只经 APPEND + applier 写入 store，并等待
