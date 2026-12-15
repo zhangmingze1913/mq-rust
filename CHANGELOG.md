@@ -1,6 +1,9 @@
 # Changelog
 
-## 2.11.0-dev
+## 2.11.0 — 2026-12-15 (tag `v2.11.0`)
+
+> 验证：451 tests、clippy/docs gate；3 节点自动选主/lease e2e 通过；矩阵 38/38、
+> 7/7；宿主环境持续降级，标准性能门槛待恢复后补测（单轮 async 13,550 / sync 7,000）。
 
 - 自动选主 leader lease：选举线程在多数派确认后为自身 leader 续期 1500ms；
   APPEND guard 校验租约，失效返回 DLedger 404（NOT_LEADER）；静态模式不启用
