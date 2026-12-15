@@ -402,7 +402,13 @@ fn dispatch(
                 .state()
                 .leader()
                 .map(|broker| broker.broker_name.clone());
-            let allowed = leader.as_deref() == Some(local.as_str());
+            let lease_enabled = service.config().contains_key("leaseMs");
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis() as u64)
+                .unwrap_or(0);
+            let lease_ok = service.leader_lease_valid(now_ms, lease_enabled);
+            let allowed = leader.as_deref() == Some(local.as_str()) && lease_ok;
             if !allowed {
                 let reply = dledger_reply(
                     &body,

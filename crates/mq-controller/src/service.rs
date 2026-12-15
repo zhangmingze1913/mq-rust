@@ -42,6 +42,7 @@ pub struct ControllerService {
     config: std::collections::BTreeMap<String, String>,
     dledger_term: u64,
     dledger_voted: Option<String>,
+    leader_lease_until_ms: std::sync::atomic::AtomicU64,
 }
 
 impl Default for ControllerService {
@@ -54,6 +55,7 @@ impl Default for ControllerService {
             config: std::collections::BTreeMap::new(),
             dledger_term: 0,
             dledger_voted: None,
+            leader_lease_until_ms: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -74,6 +76,7 @@ impl ControllerService {
             config: std::collections::BTreeMap::new(),
             dledger_term: 0,
             dledger_voted: None,
+            leader_lease_until_ms: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -151,6 +154,7 @@ impl ControllerService {
             config,
             dledger_term,
             dledger_voted,
+            leader_lease_until_ms: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -280,6 +284,21 @@ impl ControllerService {
             .set_role(BrokerIdentity::new(cluster, broker_name), master);
         self.persist();
         changed
+    }
+
+    /// Renew the leader lease (auto-leader mode); the endpoint checks it on APPEND.
+    pub fn renew_leader_lease(&self, until_ms: u64) {
+        self.leader_lease_until_ms
+            .store(until_ms, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// True when the lease is disabled or still valid at `now_ms`.
+    pub fn leader_lease_valid(&self, now_ms: u64, enabled: bool) -> bool {
+        !enabled
+            || self
+                .leader_lease_until_ms
+                .load(std::sync::atomic::Ordering::Relaxed)
+                >= now_ms
     }
 
     /// Current DLedger term used for vote decisions.
@@ -620,6 +639,15 @@ mod tests {
         assert_eq!(reloaded.dledger_term(), 2);
         assert!(reloaded.dledger_vote(3, "c"));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn leader_lease_expires_and_can_be_disabled() {
+        let service = ControllerService::new();
+        assert!(service.leader_lease_valid(u64::MAX / 2, false));
+        service.renew_leader_lease(1_000);
+        assert!(service.leader_lease_valid(999, true));
+        assert!(!service.leader_lease_valid(1_001, true));
     }
 
     #[test]

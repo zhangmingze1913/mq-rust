@@ -1613,8 +1613,10 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                                 guard.update_config(&serde_json::json!({
                                     "peers": election_peers,
                                     "selfId": election_self,
-                                    "push": "0"
+                                    "push": "0",
+                                    "leaseMs": "1500"
                                 }));
+                                guard.renew_leader_lease(0);
                                 election_leader.store(false, std::sync::atomic::Ordering::Relaxed);
                                 *auto.lock().unwrap() = None;
                             } else if let Some((lowest, address)) = alive.first() {
@@ -1697,8 +1699,14 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                                 guard.update_config(&serde_json::json!({
                                     "peers": election_peers,
                                     "selfId": election_self,
-                                    "push": if is_self { "1" } else { "0" }
+                                    "push": if is_self { "1" } else { "0" },
+                                    "leaseMs": "1500"
                                 }));
+                                let now_ms = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|duration| duration.as_millis() as u64)
+                                    .unwrap_or(0);
+                                guard.renew_leader_lease(if is_self { now_ms + 1500 } else { 0 });
                                 election_leader
                                     .store(is_self, std::sync::atomic::Ordering::Relaxed);
                                 *auto.lock().unwrap() = if is_self {
