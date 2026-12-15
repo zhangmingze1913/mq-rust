@@ -27,7 +27,7 @@ fn free_port() -> u16 {
         .port()
 }
 
-fn spawn(dir: &std::path::Path, port: u16, dledger: u16) -> Broker {
+fn spawn(dir: &std::path::Path, port: u16, dledger: u16, admin: u16) -> Broker {
     let log = std::fs::File::create(dir.join(format!("broker-{port}.log"))).unwrap();
     let err = log.try_clone().unwrap();
     Broker {
@@ -41,7 +41,7 @@ fn spawn(dir: &std::path::Path, port: u16, dledger: u16) -> Broker {
             .arg("--queues")
             .arg("1")
             .arg("--admin-listen")
-            .arg(format!("127.0.0.1:{}", free_port()))
+            .arg(format!("127.0.0.1:{admin}"))
             .arg("--metrics-listen")
             .arg(format!("127.0.0.1:{}", free_port()))
             .arg("--audit-path")
@@ -108,8 +108,9 @@ fn dledger_log_survives_broker_restart() {
     std::fs::create_dir_all(&dir).unwrap();
     let port = free_port();
     let dledger = free_port();
+    let admin = free_port();
     {
-        let _broker = spawn(&dir, port, dledger);
+        let _broker = spawn(&dir, port, dledger, admin);
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut sent = false;
         while Instant::now() < deadline {
@@ -133,6 +134,17 @@ fn dledger_log_survives_broker_restart() {
         }
         assert!(sent, "send before restart failed");
         assert!(entries(dledger) >= 1, "no entries before restart");
+        use std::io::Write;
+        let mut stream = TcpStream::connect(("127.0.0.1", admin)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let request = "GET /dledger HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.contains("\"enabled\":true"), "{response}");
+        assert!(response.contains("\"lastIndex\""), "{response}");
     }
     // Broker exited; wait for the port to be free.
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -140,7 +152,7 @@ fn dledger_log_survives_broker_restart() {
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    let _restarted = spawn(&dir, port, dledger);
+    let _restarted = spawn(&dir, port, dledger, admin);
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut restored = 0;
     while Instant::now() < deadline {

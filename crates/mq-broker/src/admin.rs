@@ -821,8 +821,7 @@ async fn handle(
             }
             (
                 "200 OK",
-                serde_json::json!({"group": group, "topic": topic, "offsets": offsets})
-                    .to_string(),
+                serde_json::json!({"group": group, "topic": topic, "offsets": offsets}).to_string(),
             )
         }
     } else if path.starts_with("/groups/delete-subscription") && method == "POST" {
@@ -846,8 +845,7 @@ async fn handle(
             let removed = store.remove_subscription(&group, &topic).is_some();
             (
                 "200 OK",
-                serde_json::json!({"removed": removed, "group": group, "topic": topic})
-                    .to_string(),
+                serde_json::json!({"removed": removed, "group": group, "topic": topic}).to_string(),
             )
         }
     } else if path.starts_with("/topics/time-span") {
@@ -1047,8 +1045,7 @@ async fn handle(
                 .is_some_and(|message| message.topic == topic);
             (
                 "200 OK",
-                serde_json::json!({"found": found, "topic": topic, "msg_id": msg_id})
-                    .to_string(),
+                serde_json::json!({"found": found, "topic": topic, "msg_id": msg_id}).to_string(),
             )
         }
     } else if path.starts_with("/messages/query") {
@@ -1123,6 +1120,34 @@ async fn handle(
             })
             .to_string(),
         )
+    } else if path == "/dledger" {
+        let mut status = serde_json::json!({"enabled": false});
+        if let Ok(entries) = std::fs::read_dir(store_root.as_str()) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with("dledger-") && name.ends_with(".json") {
+                    if let Ok(text) = std::fs::read_to_string(entry.path()) {
+                        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
+                            status = serde_json::json!({
+                                "enabled": true,
+                                "file": name,
+                                "leader": json["controller"]["leader"],
+                                "epoch": json["controller"]["epoch"],
+                                "dledgerTerm": json["dledger_term"],
+                                "votedFor": json["dledger_voted"],
+                                "raftTerm": json["raft"]["term"],
+                                "lastIndex": json["raft"]["log"]
+                                    .as_array()
+                                    .map(|log| log.len())
+                                    .unwrap_or(0),
+                            });
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        ("200 OK", status.to_string())
     } else if path == "/replica" {
         (
             "200 OK",
