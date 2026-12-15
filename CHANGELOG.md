@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.7.0-dev
+
+- Broker DLedger 配置兼容 RocketMQ `broker.conf` 键：`enableDLegerCommitLog`、
+  `dLegerGroup`、`dLegerPeers`、`dLegerSelfId`、`dLegerListenPort`（默认
+  `listenPort + 1`，主机取 `brokerIP1`）；`--config-file` 单测覆盖（447 tests）。
+
+
 ## 2.6.0 — 2026-12-15 (tag `v2.6.0`)
 
 > 验证：446 tests、clippy/docs gate；3 节点 VOTE+quorum 切换 e2e 连续 5 次

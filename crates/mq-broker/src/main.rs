@@ -200,8 +200,8 @@ struct Args {
     enable_dledger: bool,
     #[arg(long)]
     dledger_listen: Option<String>,
-    #[arg(long, default_value = "mq-rust-dledger")]
-    dledger_group: String,
+    #[arg(long)]
+    dledger_group: Option<String>,
     #[arg(long)]
     dledger_self_id: Option<String>,
     #[arg(long)]
@@ -236,6 +236,11 @@ struct BrokerProperties {
     broker_name: Option<String>,
     broker_ip: Option<String>,
     cluster: Option<String>,
+    enable_dledger: Option<bool>,
+    dledger_group: Option<String>,
+    dledger_peers: Option<String>,
+    dledger_self_id: Option<String>,
+    dledger_listen_port: Option<u16>,
 }
 
 fn read_properties(path: &std::path::Path) -> Result<Vec<(String, String)>, String> {
@@ -289,6 +294,20 @@ impl BrokerProperties {
                 "brokerIP1" => properties.broker_ip = Some(value),
                 "brokerClusterName" => properties.cluster = Some(value),
                 "namesrvAddr" => properties.namesrv = Some(value),
+                "enableDLegerCommitLog" | "enableDLedgerCommitLog" => {
+                    properties.enable_dledger =
+                        Some(value.eq_ignore_ascii_case("true") || value == "1");
+                }
+                "dLegerGroup" | "dledgerGroup" => properties.dledger_group = Some(value),
+                "dLegerPeers" | "dledgerPeers" => properties.dledger_peers = Some(value),
+                "dLegerSelfId" | "dledgerSelfId" => properties.dledger_self_id = Some(value),
+                "dLegerListenPort" | "dledgerListenPort" => {
+                    properties.dledger_listen_port = Some(
+                        value
+                            .parse()
+                            .map_err(|_| format!("dLegerListenPort is not a port: {value}"))?,
+                    );
+                }
                 "defaultTopicQueueNums" => {
                     properties.queues =
                         Some(value.parse().map_err(|_| {
@@ -357,6 +376,35 @@ fn apply_config_file(args: &mut Args) -> Result<(), String> {
                 .and_then(|port| port.parse::<u16>().ok())
                 .unwrap_or(10921);
             args.advertise_addr = Some(format!("{ip}:{port}"));
+        }
+    }
+    if !args.enable_dledger && properties.enable_dledger == Some(true) {
+        args.enable_dledger = true;
+    }
+    if args.dledger_group.is_none() {
+        args.dledger_group = properties.dledger_group;
+    }
+    if args.dledger_peers.is_none() {
+        args.dledger_peers = properties.dledger_peers;
+    }
+    if args.dledger_self_id.is_none() {
+        args.dledger_self_id = properties.dledger_self_id;
+    }
+    if args.dledger_listen.is_none() && args.enable_dledger {
+        let listen_port = properties.dledger_listen_port.or_else(|| {
+            args.listen
+                .as_deref()
+                .and_then(|listen| listen.rsplit(':').next())
+                .and_then(|port| port.parse::<u16>().ok())
+                .and_then(|port| port.checked_add(1))
+        });
+        if let Some(port) = listen_port {
+            let host = args
+                .advertise_addr
+                .as_deref()
+                .and_then(|addr| addr.rsplit_once(':').map(|(host, _)| host.to_string()))
+                .unwrap_or_else(|| "127.0.0.1".to_string());
+            args.dledger_listen = Some(format!("{host}:{port}"));
         }
     }
     Ok(())
@@ -1348,7 +1396,10 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         dledger_leader_addr: args.dledger_leader_addr.clone(),
         dledger_leader_id: args.dledger_leader_id.clone(),
         dledger_auto_leader: auto_leader.clone(),
-        dledger_group: args.dledger_group.clone(),
+        dledger_group: args
+            .dledger_group
+            .clone()
+            .unwrap_or_else(|| "mq-rust-dledger".to_string()),
         dledger_self_id: args
             .dledger_self_id
             .clone()
@@ -1469,7 +1520,10 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                     format!("invalid --dledger-listen: {err}"),
                 )
             })?;
-            let group = args.dledger_group.clone();
+            let group = args
+                .dledger_group
+                .clone()
+                .unwrap_or_else(|| "mq-rust-dledger".to_string());
             let self_id = args
                 .dledger_self_id
                 .clone()
@@ -1706,7 +1760,10 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                 .clone()
                 .unwrap_or_else(|| broker_name.clone());
             if leader_id != self_id {
-                let group = args.dledger_group.clone();
+                let group = args
+                    .dledger_group
+                    .clone()
+                    .unwrap_or_else(|| "mq-rust-dledger".to_string());
                 let pull_store = Arc::clone(&store);
                 std::thread::spawn(move || {
                     let mut next = 1u64;
@@ -2061,6 +2118,25 @@ mod config_tests {
         apply_config_file(&mut args).unwrap();
         assert_eq!(args.fifo_groups.as_deref(), Some("cli-group"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn properties_enable_dledger_commitlog() {
+        let dir = temp_dir("dledger-props");
+        let path = write_config(
+            &dir,
+            "broker.properties",
+            "listenPort=10911\nbrokerIP1=10.0.0.9\n\
+             enableDLegerCommitLog=true\ndLegerGroup=dg\n\
+             dLegerPeers=n1@10.0.0.9:10912\ndLegerSelfId=n1\n",
+        );
+        let mut args = Args::parse_from(["mq-broker", "--config-file", path.to_str().unwrap()]);
+        apply_config_file(&mut args).unwrap();
+        assert!(args.enable_dledger);
+        assert_eq!(args.dledger_group.as_deref(), Some("dg"));
+        assert_eq!(args.dledger_peers.as_deref(), Some("n1@10.0.0.9:10912"));
+        assert_eq!(args.dledger_self_id.as_deref(), Some("n1"));
+        assert_eq!(args.dledger_listen.as_deref(), Some("10.0.0.9:10912"));
     }
 
     #[test]

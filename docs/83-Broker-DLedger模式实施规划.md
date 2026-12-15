@@ -28,6 +28,9 @@
    `--dledger-peers`、`--dledger-self-id`、`--dledger-listen`；peers 接受
    `id@addr` 或 `id-addr`；`--enable-dledger` 必须配 `--dledger-listen`，与
    `--raft-listen` 互斥，self-id 必须在 peers 中（退出码 2，测试覆盖）。
+   `--config-file` 支持 RocketMQ 键：`enableDLegerCommitLog`、`dLegerGroup`、
+   `dLegerPeers`、`dLegerSelfId`、`dLegerListenPort`；未给端口时用
+   `listenPort + 1`，监听主机取 `brokerIP1`。
 2. **嵌入式 DLedger endpoint**（已完成）：启用时 broker 启动 mq-controller
    Remoting dispatcher，注册/选举自身并回答 HEARTBEAT/APPEND/GET
    （`broker_dledger_mode` 测试覆盖）；与 `--raft-listen` 的二选一互斥仍待加。
