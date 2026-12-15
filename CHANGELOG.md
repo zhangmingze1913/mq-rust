@@ -1,6 +1,16 @@
 # Changelog
 
-## 2.18.0-dev
+## 2.19.0-dev
+
+- 实现 POP NOTIFICATION (200054)：按 topic/queue 与消费位点判断 hasMsg，返回
+  pollingFull=false；POLLING_INFO (200055) 返回 pollingNum=0；`pop_notification`
+  e2e 覆盖（457 tests）。
+
+
+## 2.18.0 — 2026-12-16 (tag `v2.18.0`)
+
+> 验证：456 tests、clippy/docs gate；矩阵与性能复测待执行（同机 v2.7.0
+> 对照已证明性能受宿主影响，见 docs/93）。
 
 - NameServer 实现 REGISTER_TOPIC_IN_NAMESRV (217)：按请求 body 的 TopicRouteData
   覆盖主题路由（路由查询优先），216 同时删除覆盖；新增单测（456 tests）。

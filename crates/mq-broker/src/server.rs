@@ -2053,6 +2053,56 @@ async fn handle_pop_message(
     Ok(resp)
 }
 
+/// NOTIFICATION (200054): POP long-poll clients ask whether a queue/topic has
+/// unconsumed messages; answer hasMsg/pollingFull.
+fn handle_notification(
+    config: &BrokerConfig,
+    ext: Option<&std::collections::BTreeMap<String, String>>,
+    opaque: i32,
+) -> Result<RemotingCommand, MqError> {
+    let group = pop_ext(ext, "consumerGroup");
+    let topic = pop_ext(ext, "topic");
+    if !config.store.topic_exists(&topic) {
+        return Ok(
+            RemotingCommand::response(response_code::TOPIC_NOT_EXIST, opaque)
+                .with_remark(format!("topic[{topic}] not exist, apply first please!")),
+        );
+    }
+    let requested_queue = pop_ext_i64(ext, "queueId", -1);
+    let queues: Vec<i32> = if requested_queue >= 0 {
+        vec![requested_queue as i32]
+    } else {
+        (0..config.store.queue_nums()).collect()
+    };
+    let has_msg = queues.iter().any(|queue_id| {
+        config.store.max_offset(&topic, *queue_id)
+            > config.store.query_offset(&group, &topic, *queue_id)
+    });
+    let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+    resp.put_ext("hasMsg", if has_msg { "true" } else { "false" });
+    resp.put_ext("pollingFull", "false");
+    Ok(resp)
+}
+
+/// POLLING_INFO (200055): report how many POP long polls are waiting on a queue.
+/// This broker does not track suspended polls, so the answer is always 0.
+fn handle_polling_info(
+    config: &BrokerConfig,
+    ext: Option<&std::collections::BTreeMap<String, String>>,
+    opaque: i32,
+) -> Result<RemotingCommand, MqError> {
+    let topic = pop_ext(ext, "topic");
+    if !config.store.topic_exists(&topic) {
+        return Ok(
+            RemotingCommand::response(response_code::TOPIC_NOT_EXIST, opaque)
+                .with_remark(format!("topic[{topic}] not exist, apply first please!")),
+        );
+    }
+    let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
+    resp.put_ext("pollingNum", "0");
+    Ok(resp)
+}
+
 /// RECALL_MESSAGE (370): cancel a scheduled message identified by a v1 recall
 /// handle (`v1 topic brokerName timestamp messageId`, base64 URL).
 /// RECALL_MESSAGE（370）：按 v1 撤回句柄取消定时消息。
@@ -3414,6 +3464,8 @@ async fn handle_command(
             Ok(Some(handle_get_message_request_mode(opaque)))
         }
         request_code::POP_MESSAGE => Ok(Some(handle_pop_message(config, ext, opaque).await?)),
+        request_code::NOTIFICATION => Ok(Some(handle_notification(config, ext, opaque)?)),
+        request_code::POLLING_INFO => Ok(Some(handle_polling_info(config, ext, opaque)?)),
         request_code::POP_LITE_MESSAGE => {
             Ok(Some(handle_pop_lite_message(config, ext, opaque).await?))
         }
