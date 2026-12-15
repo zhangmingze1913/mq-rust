@@ -476,7 +476,7 @@ fn dledger_get_entries(
     local_id: &str,
     begin: u64,
     max: u32,
-) -> Vec<(u64, String)> {
+) -> Vec<(u64, u64, String)> {
     use std::io::{Read, Write};
     let Ok(mut stream) = std::net::TcpStream::connect(addr) else {
         return Vec::new();
@@ -524,8 +524,9 @@ fn dledger_get_entries(
                         .iter()
                         .filter_map(|entry| {
                             let index = entry["index"].as_u64()?;
+                            let term = entry["term"].as_u64().unwrap_or(1);
                             let body = entry["body"].as_str()?.to_string();
-                            Some((index, body))
+                            Some((index, term, body))
                         })
                         .collect()
                 })
@@ -1496,6 +1497,9 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         });
     }
     let auto_pull = auto_leader.clone();
+    let dledger_service_handle: Arc<
+        std::sync::Mutex<Option<Arc<std::sync::Mutex<mq_controller::ControllerService>>>>,
+    > = Arc::new(std::sync::Mutex::new(None));
     if args.enable_dledger {
         if args.raft_listen.is_some() {
             eprintln!("--enable-dledger and --raft-listen are mutually exclusive");
@@ -1533,6 +1537,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
             let leader_id = args.dledger_leader_id.clone();
             let dledger_leader = Arc::clone(&dledger_leader);
             let auto_leader = auto_leader.clone();
+            let service_handle = Arc::clone(&dledger_service_handle);
             let apply_store = Arc::clone(&store);
             std::thread::spawn(move || {
                 let listener = match std::net::TcpListener::bind(addr) {
@@ -1559,6 +1564,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                     "push": "0"
                 }));
                 let service = Arc::new(std::sync::Mutex::new(service));
+                *service_handle.lock().unwrap() = Some(Arc::clone(&service));
                 if let Some(auto) = auto_leader {
                     let election_service = Arc::clone(&service);
                     let election_group = group.clone();
@@ -1761,6 +1767,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
         }
         if let Some(auto) = auto_pull {
             let pull_store = Arc::clone(&store);
+            let pull_service = Arc::clone(&dledger_service_handle);
             let group = args
                 .dledger_group
                 .clone()
@@ -1776,9 +1783,33 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                     }
                     if let Some((leader_id, address)) = leader.clone() {
                         let entries = dledger_get_entries(&address, &group, &leader_id, next, 32);
-                        for (index, body) in entries {
+                        for (index, term, body) in entries {
                             if index < next {
                                 continue;
+                            }
+                            if let Some(service) = pull_service.lock().unwrap().clone() {
+                                let mut guard = service.lock().unwrap();
+                                if index > guard.raft().last_index() {
+                                    let prev = index.saturating_sub(1);
+                                    let prev_term = guard
+                                        .raft()
+                                        .entry(prev)
+                                        .map(|entry| entry.term)
+                                        .unwrap_or(0);
+                                    let _ = guard.raft_mut().append_entries(
+                                        term,
+                                        &leader_id,
+                                        prev,
+                                        prev_term,
+                                        vec![mq_controller::raft::LogEntry {
+                                            index,
+                                            term,
+                                            command: body.clone(),
+                                        }],
+                                        index,
+                                    );
+                                    guard.persist_now();
+                                }
                             }
                             use base64::Engine;
                             let bytes = base64::engine::general_purpose::STANDARD
@@ -1815,7 +1846,7 @@ async fn async_main() -> Result<(), Box<dyn Error>> {
                     loop {
                         let entries =
                             dledger_get_entries(&leader_addr, &group, &leader_id, next, 32);
-                        for (index, body) in entries {
+                        for (index, _term, body) in entries {
                             if index < next {
                                 continue;
                             }

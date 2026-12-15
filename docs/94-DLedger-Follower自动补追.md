@@ -15,14 +15,17 @@
   - 向 leader endpoint 发 DLedger GET（beginIndex=next，maxSize=32）；
   - entry body base64 解码为 StoredMessage，写入本地 store；
   - 游标推进到 index+1；
-- 与 leader PUSH 并存；store 对相同 msgId 幂等，重复应用不会产生重复消息。
+- 与 leader PUSH 并存；store 对相同 msgId 幂等，重复应用不会产生重复消息；
+- 补追 entry 通过本地 ControllerService 的 `append_entries` 写入本地 Raft 日志
+  并持久化，使 follower 的 GET 与 VOTE lastIndex/lastTerm 同步前进。
 
 ## 3. 测试
 
 `dledger_auto_leader` 新增 `late_auto_follower_catches_up_from_leader`：
 1. a、b 启动（auto，peers 含 a/b/c），通过 b 发送 `catchup-topic`；
 2. 之后才启动 c；
-3. 轮询 c 的 `/stats`，断言 `catchup-topic` 出现，证明 c 从 leader 日志补追。
+3. 轮询 c 的 `/stats`，断言 `catchup-topic` 出现；
+4. 向 c 的 DLedger 端点 GET，断言 entries ≥ 1（本地 Raft 日志也已补追）。
 
 `dledger_auto_leader` 3 个测试全部通过；workspace：**450 passed / 0 failed**；
 clippy、docs gate。
@@ -30,5 +33,4 @@ clippy、docs gate。
 ## 4. 限制
 
 - 补追游标仅内存保存，重启后从 1 重放（store 幂等）；
-- 未应用补追 entry 到本地 Raft 日志（仅 store）；
 - 候选选择仍为最小存活 id。

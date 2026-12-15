@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.9.0-dev
+
+- 自动选主 follower 补追同时把 entry 写入本地 Raft 日志并持久化，follower 的
+  DLedger GET 与 VOTE lastIndex/lastTerm 随补追前进
+  （`late_auto_follower_catches_up_from_leader` 增加 follower GET 断言，450 tests）。
+
+
 ## 2.8.0 — 2026-12-15 (tag `v2.8.0`)
 
 > 验证：450 tests、clippy/docs gate；3 节点故障切换/补追/up-to-date e2e 连续

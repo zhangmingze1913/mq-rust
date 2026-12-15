@@ -1,5 +1,7 @@
 //! Automatic leader election by peer priority with a majority quorum.
 
+use bytes::BytesMut;
+use mq_protocol::{decode_frame, dledger_code, response_code, RemotingCommand};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -298,5 +300,40 @@ fn late_auto_follower_catches_up_from_leader() {
         std::thread::sleep(Duration::from_millis(200));
     }
     assert!(caught_up, "late follower did not catch up from the leader log");
+    let dl_port: u16 = listen_c
+        .rsplit(':')
+        .next()
+        .and_then(|port| port.parse().ok())
+        .unwrap();
+    assert!(
+        dledger_entries(dl_port) >= 1,
+        "late follower Raft log was not updated by catch-up"
+    );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn dledger_entries(port: u16) -> usize {
+    use std::io::{Read, Write};
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut get = RemotingCommand::request(dledger_code::GET, 9);
+    get.body = br#"{"group":"mq-rust-dledger","localId":"c","beginIndex":1,"maxSize":32}"#
+        .to_vec()
+        .into();
+    stream.write_all(&get.encode().unwrap()).unwrap();
+    let mut buffer = BytesMut::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let read = stream.read(&mut chunk).unwrap();
+        assert!(read > 0);
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Some(frame) = decode_frame(&mut buffer).unwrap() {
+            let reply = RemotingCommand::decode(frame).unwrap();
+            assert_eq!(reply.code, response_code::SUCCESS);
+            let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+            return body["entries"].as_array().map(Vec::len).unwrap_or(0);
+        }
+    }
 }
