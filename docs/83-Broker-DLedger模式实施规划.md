@@ -35,8 +35,9 @@
 2. **嵌入式 DLedger endpoint**（已完成）：启用时 broker 启动 mq-controller
    Remoting dispatcher，注册/选举自身并回答 HEARTBEAT/APPEND/GET
    （`broker_dledger_mode` 测试覆盖）；与 `--raft-listen` 的二选一互斥仍待加。
-3. **CommitLog 路由**（部分完成）：启用 DLedger 时 broker SEND 在本地 append
-   前通过 DLedger APPEND 提交（`broker_dledger_mode` 用真实 Producer 覆盖）；
+3. **CommitLog 路由**（已完成写入路径）：启用 DLedger 时 broker SEND 只走 DLedger
+   APPEND，不再本地 append，等待 applier 把 entry 写入 store（`broker_dledger_mode`
+   用真实 Producer 覆盖）；
    APPEND 校验 localId 与当前 leader，无 leader 或非 leader 返回 DLedger 404
    （测试覆盖 slave 清除 leader → 404、重新 master → 200）；follower 在本地
    endpoint 返回 404 时按 `--dledger-leader-id/--dledger-leader-addr` 转发到 leader

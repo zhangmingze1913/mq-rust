@@ -5,6 +5,8 @@
 > 验证：449 tests、clippy/docs gate；矩阵 38/38、7/7；性能多轮复测未达门槛
 > （async 4.0–20.8k、sync 4.5–9.7k，波动大），待重测。
 
+- DLedger 模式下 SEND 不再本地 append，只经 APPEND + applier 写入 store，并等待
+  应用完成；6 组 DLedger e2e 全部通过。
 - Broker DLedger endpoint 使用持久化 ControllerService（`<store>/dledger-<group>.json`），
   重启后日志/term/voted-for 恢复（`dl_persistence` e2e，449 tests）。
 - Broker DLedger 配置兼容 RocketMQ `broker.conf` 键：`enableDLegerCommitLog`、

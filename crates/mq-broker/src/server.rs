@@ -3078,8 +3078,8 @@ async fn handle_command(
                                 MqError::Store("raft applied message not found".into())
                             })?
                     }
-                } else {
-                    if let Some(addr) = config.dledger_append.clone() {
+                } else if let Some(addr) = config.dledger_append.clone() {
+                    {
                         let payload = msg.encode();
                         let group = config.dledger_group.clone();
                         let self_id = config.dledger_self_id.clone();
@@ -3110,11 +3110,13 @@ async fn handle_command(
                         .map_err(|err| MqError::Store(err.to_string()))?
                         .map_err(MqError::Store)?;
                     }
-                    {
-                        let saved = config.store.append(msg)?;
-                        config.delivery_notify.notify_waiters();
-                        saved
-                    }
+                    wait_applied(&config.store, &msg.msg_id)
+                        .await
+                        .ok_or_else(|| MqError::Store("DLedger applied message not found".into()))?
+                } else {
+                    let saved = config.store.append(msg)?;
+                    config.delivery_notify.notify_waiters();
+                    saved
                 }
             };
             let append_us = append_started.elapsed().as_micros() as u64;
