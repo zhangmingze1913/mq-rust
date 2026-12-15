@@ -1,6 +1,9 @@
 # Changelog
 
-## 2.12.0-dev
+## 2.12.0 — 2026-12-15 (tag `v2.12.0`)
+
+> 验证：451 tests、clippy/docs gate；矩阵 38/38、7/7；宿主环境持续降级，单轮
+> async 16,093 TPS，标准性能门槛待环境恢复后补测（docs/93）。
 
 - 新增管理端点 `GET /dledger`：读取 DLedger ControllerService 持久化快照，返回
   leader/epoch/term/votedFor/raftTerm/lastIndex（`dl_persistence` 覆盖，451 tests）。
