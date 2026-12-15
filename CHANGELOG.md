@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.9.0-dev
+## 2.9.0 — 2026-12-15 (tag `v2.9.0`)
 
 - 自动选主 follower 补追同时把 entry 写入本地 Raft 日志并持久化，follower 的
   DLedger GET 与 VOTE lastIndex/lastTerm 随补追前进
