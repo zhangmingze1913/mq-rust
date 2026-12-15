@@ -1,6 +1,10 @@
 # Changelog
 
-## 2.15.0-dev
+## 2.15.0 — 2026-12-15 (tag `v2.15.0`)
+
+> 验证：454 tests、clippy/docs gate；矩阵 4.9.8 38/38、5.5.1 Remoting 38/38、
+> 5.2.2 gRPC 7/7、5.5.1 gRPC 5.0.5 7/7；宿主环境仍不稳定，2.15.0 单轮 async
+> 13,434 / sync 5,543 TPS，标准性能门槛待环境恢复后补测（docs/93）。
 
 - 新增 `tools/java-matrix551`：5.5.1 Remoting 客户端 38/38 场景通过
   （docs/107）；4.9.8 矩阵保持 38/38。
