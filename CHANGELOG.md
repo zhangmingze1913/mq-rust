@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.11.0-dev
+
+- 自动选主 leader lease：选举线程在多数派确认后为自身 leader 续期 1500ms；
+  APPEND guard 校验租约，失效返回 DLedger 404（NOT_LEADER）；静态模式不启用
+  （`leader_lease_expires_and_can_be_disabled`，451 tests）。详见
+  [docs/99](docs/99-DLedger-Leader-Lease.md)。
+
+
 ## 2.10.0 — 2026-12-15 (tag `v2.10.0`)
 
 > 验证：450 tests、clippy/docs gate；矩阵 38/38、7/7；宿主环境持续降级，单轮
