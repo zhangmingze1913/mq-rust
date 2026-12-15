@@ -4,6 +4,8 @@
 
 - 新增 `scripts/bench-suite.sh`：先 `clean-test-env.sh`、release 构建，再执行
   3×async + 3×sync 并输出 TPS 中位（WARMUP/条数/线程/端口可覆盖）。
+- 实现 UPDATE_AND_CREATE_STATIC_TOPIC (513)：与 17 共用创建路径（静态队列映射
+  未建模），`batch_admin` e2e 覆盖（453 tests）。
 
 
 ## 2.13.0 — 2026-12-15 (tag `v2.13.0`)

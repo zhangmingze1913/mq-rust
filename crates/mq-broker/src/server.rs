@@ -5529,7 +5529,7 @@ async fn handle_command(
                 opaque,
             )))
         }
-        17 => {
+        17 | 513 => {
             let topic = ext
                 .and_then(|m| m.get("topic"))
                 .map(String::as_str)

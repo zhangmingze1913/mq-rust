@@ -156,4 +156,14 @@ fn batch_topic_and_group_admin() {
         body["subscriptionGroupTable"].get("bg1").is_none(),
         "{body}"
     );
+
+    // UPDATE_AND_CREATE_STATIC_TOPIC (513) shares the create-topic path.
+    let mut cmd = request(513, 9, "");
+    cmd.put_ext("topic", "st1");
+    cmd.put_ext("perm", "6");
+    let reply = call(&mut stream, cmd);
+    assert_eq!(reply.code, response_code::SUCCESS);
+    let reply = call(&mut stream, request(21, 10, ""));
+    let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert!(body["topicConfigTable"].get("st1").is_some(), "{body}");
 }
