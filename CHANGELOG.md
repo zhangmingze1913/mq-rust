@@ -1,6 +1,9 @@
 # Changelog
 
-## 2.10.0-dev
+## 2.10.0 — 2026-12-15 (tag `v2.10.0`)
+
+> 验证：450 tests、clippy/docs gate；矩阵 38/38、7/7；宿主环境持续降级，单轮
+> async 18,818 / sync 7,143 TPS，标准性能门槛待环境恢复后补测（docs/93）。
 
 - 自动选主 follower 补追游标改为本地 Raft 日志 `last_index + 1`（随日志持久化），
   不再从 1 重放；重启后 entry 数量保持不变
