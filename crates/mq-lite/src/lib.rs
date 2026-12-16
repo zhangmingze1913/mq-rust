@@ -18,6 +18,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 
 pub const LMQ_PREFIX: &str = "%LMQ%";
+pub const LITE_TOPIC_LMQ_PREFIX: &str = "%LMQ%$";
 pub const LMQ_QUEUE_ID: i32 = 0;
 
 /// Errors raised by the lite subscription registry.
@@ -48,6 +49,26 @@ pub fn lite_topic_name(topic: &str) -> Option<&str> {
     topic
         .strip_prefix(LMQ_PREFIX)
         .filter(|name| !name.is_empty())
+}
+
+/// 5.5.1 `LiteUtil.toLmqName`: `%LMQ%$<parentTopic>$<liteTopic>`.
+pub fn encode_lite_lmq_topic(parent_topic: &str, lite_topic: &str) -> String {
+    format!("{LITE_TOPIC_LMQ_PREFIX}{parent_topic}${lite_topic}")
+}
+
+/// True when `topic` is a 5.5.1 LiteTopic queue (`%LMQ%$...$...`).
+pub fn is_lite_lmq_topic(topic: &str) -> bool {
+    topic.starts_with(LITE_TOPIC_LMQ_PREFIX)
+}
+
+/// Split `%LMQ%$<parent>$<lite>` into (parent, lite).
+pub fn split_lite_lmq_topic(topic: &str) -> Option<(&str, &str)> {
+    let rest = topic.strip_prefix(LITE_TOPIC_LMQ_PREFIX)?;
+    let (parent, lite) = rest.split_once('$')?;
+    if parent.is_empty() || lite.is_empty() || lite.contains('$') {
+        return None;
+    }
+    Some((parent, lite))
 }
 
 /// Lite consumer-group metadata mirrored from 5.5.1 `SubscriptionGroupConfig`.

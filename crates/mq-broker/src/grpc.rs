@@ -1311,7 +1311,7 @@ impl MessagingService for MessagingSvc {
                     .filter(|lite_topic| !lite_topic.is_empty())
                     .map(|lite_topic| {
                         let mut shadow = stored.clone();
-                        shadow.topic = mq_lite::encode_lmq_topic(lite_topic);
+                        shadow.topic = mq_lite::encode_lite_lmq_topic(&lite_bind_topic, lite_topic);
                         shadow.queue_id = 0;
                         shadow.queue_offset = 0;
                         shadow.physical_offset = 0;
@@ -1517,19 +1517,23 @@ impl MessagingService for MessagingSvc {
         // 5.5.1 Lite consumers POP from each subscribed %LMQ%<lite> queue with
         // an independent group offset; normal consumers POP the bind topic.
         let receive_targets: Vec<(String, i32)> = if lite_consumer {
-            let mut subscriptions = self.store.lite_subscriptions(&group, &topic);
+            let subscriptions = self.store.lite_subscriptions(&group, &topic);
             if subscriptions.iter().any(|lite| lite == "*") {
-                subscriptions = self
-                    .store
+                self.store
                     .topic_names()
                     .into_iter()
-                    .filter(|name| name.starts_with(mq_lite::LMQ_PREFIX))
-                    .collect();
+                    .filter(|name| {
+                        mq_lite::split_lite_lmq_topic(name)
+                            .is_some_and(|(parent, _)| parent == topic)
+                    })
+                    .map(|name| (name, 0))
+                    .collect()
+            } else {
+                subscriptions
+                    .into_iter()
+                    .map(|lite| (mq_lite::encode_lite_lmq_topic(&topic, &lite), 0))
+                    .collect()
             }
-            subscriptions
-                .into_iter()
-                .map(|lite| (mq_lite::encode_lmq_topic(&lite), 0))
-                .collect()
         } else {
             (0..self.store.queue_nums().max(1))
                 .map(|queue_id| (topic.clone(), queue_id))

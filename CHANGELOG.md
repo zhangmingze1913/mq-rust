@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.19.12 — 2026-12-17 (tag `v2.19.12`)
+
+> 验证：469 tests、矩阵 5.2.2 8/8 / 5.0.5 8/8；客户端 30/30；Perf5 10000 条
+> send 4791 TPS / recv 2023 TPS。
+
+- LiteTopic LMQ 命名对齐 5.5.1：%LMQ%$<bindTopic>$<liteTopic>，不同 bind topic
+  的同名 lite topic 相互隔离；* 通配符仅枚举当前 bind topic 的 LMQ 队列。
+- 新增 grpc_lite_lmq_isolated_by_bind_topic 测试。
+
 ## 2.19.11 — 2026-12-17 (tag `v2.19.11`)
 
 > 验证：468 tests、矩阵 5.2.2 8/8 / 5.0.5 8/8；客户端 30/30；Perf5 10000 条

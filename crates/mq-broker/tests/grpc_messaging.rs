@@ -5693,3 +5693,236 @@ fn grpc_lite_consumer_filters_subscribed_lite_topics() {
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+
+#[test]
+fn grpc_lite_lmq_isolated_by_bind_topic() {
+    let dir = temp_dir("grpc-lite-lmq-iso");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, remoting, grpc) =
+        spawn_broker_retry(&dir, &[("MQ_GRPC_LONG_POLL_MS", "200")]);
+    create_topic_with_attributes(remoting, "grpc-lite-iso-topic-a", "+message.type=LITE");
+    create_topic_with_attributes(remoting, "grpc-lite-iso-topic-b", "+message.type=LITE");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+    let group = "grpc-lite-iso-group";
+    let with_metadata = |payload| {
+        let mut request = tonic::Request::new(payload);
+        request
+            .metadata_mut()
+            .insert("x-mq-client-id", "lite-iso-client".parse().unwrap());
+        request
+    };
+    let topic_resource = |name: &str| Resource {
+        resource_namespace: String::new(),
+        name: name.into(),
+    };
+    register_settings(
+        &runtime,
+        &mut client,
+        "lite-iso-client",
+        ClientType::LiteSimpleConsumer as i32,
+    );
+    let heartbeat = runtime
+        .block_on(client.heartbeat(with_metadata(HeartbeatRequest {
+            group: Some(topic_resource(group)),
+            client_type: ClientType::LiteSimpleConsumer as i32,
+        })))
+        .expect("heartbeat")
+        .into_inner();
+    assert_eq!(heartbeat.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let send_lite = |topic: &str, id: &str, lite: &str, body: &[u8]| SendMessageRequest {
+        messages: vec![Message {
+            topic: Some(topic_resource(topic)),
+            body: body.to_vec(),
+            system_properties: Some(SystemProperties {
+                message_id: id.into(),
+                lite_topic: Some(lite.into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }],
+    };
+    for request in [
+        send_lite("grpc-lite-iso-topic-a", "iso-a", "lite-a", b"a-1"),
+        send_lite("grpc-lite-iso-topic-b", "iso-b", "lite-a", b"b-1"),
+    ] {
+        let response = runtime
+            .block_on(client.send_message(request))
+            .expect("send lite")
+            .into_inner();
+        assert_eq!(
+            response.entries[0].status.as_ref().unwrap().code,
+            Code::Ok as i32
+        );
+    }
+    let sync = |runtime: &tokio::runtime::Runtime,
+                client: &mut MessagingServiceClient<tonic::transport::Channel>,
+                topic: &str,
+                set: Vec<String>| {
+        let request = SyncLiteSubscriptionRequest {
+            action: mq_broker::grpc::messaging::LiteSubscriptionAction::CompleteAdd as i32,
+            topic: Some(topic_resource(topic)),
+            group: Some(topic_resource(group)),
+            lite_topic_set: set,
+            version: Some(1),
+            offset_option: None,
+        };
+        runtime
+            .block_on(client.sync_lite_subscription(request))
+            .expect("sync lite")
+            .into_inner()
+    };
+    assert_eq!(
+        sync(&runtime, &mut client, "grpc-lite-iso-topic-a", vec!["lite-a".into()])
+            .status
+            .as_ref()
+            .unwrap()
+            .code,
+        Code::Ok as i32
+    );
+    assert_eq!(
+        sync(&runtime, &mut client, "grpc-lite-iso-topic-b", vec!["lite-a".into()])
+            .status
+            .as_ref()
+            .unwrap()
+            .code,
+        Code::Ok as i32
+    );
+
+    let receive = |topic: &str| {
+        let mut request = tonic::Request::new(ReceiveMessageRequest {
+            long_polling_timeout: None,
+            attempt_id: String::new(),
+            group: Some(topic_resource(group)),
+            message_queue: Some(MessageQueue {
+                topic: Some(topic_resource(topic)),
+                id: 0,
+                ..Default::default()
+            }),
+            filter_expression: None,
+            batch_size: 1,
+            invisible_duration: Some(prost_types::Duration {
+                seconds: 60,
+                nanos: 0,
+            }),
+            auto_renew: false,
+        });
+        request
+            .metadata_mut()
+            .insert("x-mq-client-id", "lite-iso-client".parse().unwrap());
+        request
+    };
+    let receive_one = |runtime: &tokio::runtime::Runtime,
+                       client: &mut MessagingServiceClient<tonic::transport::Channel>,
+                       topic: &str| {
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            let mut stream = runtime
+                .block_on(client.receive_message(receive(topic)))
+                .expect("receive")
+                .into_inner();
+            let mut found = None;
+            while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+                if let Some(Content::Message(message)) = frame.content {
+                    found = Some(message);
+                }
+            }
+            if let Some(message) = found {
+                return message;
+            }
+            assert!(Instant::now() < deadline, "lite message not delivered");
+        }
+    };
+    let ack = |runtime: &tokio::runtime::Runtime,
+               client: &mut MessagingServiceClient<tonic::transport::Channel>,
+               topic: &str,
+               message: &Message| {
+        let properties = message.system_properties.as_ref().unwrap();
+        let response = runtime
+            .block_on(client.ack_message(AckMessageRequest {
+                group: Some(topic_resource(group)),
+                topic: Some(topic_resource(topic)),
+                entries: vec![AckMessageEntry {
+                    message_id: properties.message_id.clone(),
+                    receipt_handle: properties.receipt_handle.clone().unwrap_or_default(),
+                    lite_topic: properties.lite_topic.clone(),
+                }],
+            }))
+            .expect("ack")
+            .into_inner();
+        assert_eq!(response.status.as_ref().unwrap().code, Code::Ok as i32);
+    };
+
+    // Same lite topic under two bind topics: LMQ queues and offsets must be isolated.
+    let message_a = receive_one(&runtime, &mut client, "grpc-lite-iso-topic-a");
+    assert_eq!(message_a.body, b"a-1");
+    assert_eq!(
+        message_a.topic.as_ref().unwrap().name,
+        "grpc-lite-iso-topic-a"
+    );
+    assert_eq!(
+        message_a
+            .system_properties
+            .as_ref()
+            .unwrap()
+            .lite_topic
+            .as_deref(),
+        Some("lite-a")
+    );
+    ack(&runtime, &mut client, "grpc-lite-iso-topic-a", &message_a);
+    let message_b = receive_one(&runtime, &mut client, "grpc-lite-iso-topic-b");
+    assert_eq!(message_b.body, b"b-1");
+    assert_eq!(
+        message_b.topic.as_ref().unwrap().name,
+        "grpc-lite-iso-topic-b"
+    );
+    ack(&runtime, &mut client, "grpc-lite-iso-topic-b", &message_b);
+
+    // Wildcard enumerates only this bind topic's %LMQ%$<parent>$* queues.
+    assert_eq!(
+        sync(&runtime, &mut client, "grpc-lite-iso-topic-b", vec!["*".into()])
+            .status
+            .as_ref()
+            .unwrap()
+            .code,
+        Code::Ok as i32
+    );
+    let response = runtime
+        .block_on(client.send_message(send_lite(
+            "grpc-lite-iso-topic-b",
+            "iso-b-x",
+            "lite-x",
+            b"b-x",
+        )))
+        .expect("send lite x")
+        .into_inner();
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+    let message_x = receive_one(&runtime, &mut client, "grpc-lite-iso-topic-b");
+    assert_eq!(message_x.body, b"b-x");
+    assert_eq!(
+        message_x
+            .system_properties
+            .as_ref()
+            .unwrap()
+            .lite_topic
+            .as_deref(),
+        Some("lite-x")
+    );
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
