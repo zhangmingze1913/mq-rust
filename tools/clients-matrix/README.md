@@ -14,6 +14,7 @@ starts the broker with `--grpc-listen`/`--grpc-tls-*`, then runs each client:
 | go | `github.com/apache/rocketmq-clients/golang/v5` v5.1.4 | ✅ |
 | node | `rocketmq-client-nodejs` 1.1.0 | ✅ |
 | python | `rocketmq-python-client` 5.1.2 | ✅ |
+| csharp | NuGet `RocketMQ.Client` 5.2.1 (.NET 8) | ✅ |
 | java | `tools/java-matrix5` (separate runner) | ✅ |
 
 Each client sends `COUNT` messages and then receives/ACKs them with a

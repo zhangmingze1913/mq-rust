@@ -81,6 +81,16 @@ run_client() {
                 COUNT="$COUNT" python3 main.py
             )
             ;;
+        csharp)
+            (
+                cd "$ROOT/tools/clients-matrix/csharp" || exit 1
+                export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+                dotnet build -c Release -o /tmp/mqrust-clients-csharp >/dev/null 2>&1 || exit 1
+                ROCKETMQ_ENDPOINT="127.0.0.1:${GRPC_PORT}" \
+                TOPIC="clients-csharp-topic" GROUP="clients-csharp-group" \
+                COUNT="$COUNT" dotnet /tmp/mqrust-clients-csharp/mqrust-clients-csharp.dll
+            )
+            ;;
         *)
             echo "unknown client: $1"
             return 2

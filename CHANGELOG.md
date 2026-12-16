@@ -6,7 +6,8 @@
   Go 官方 `rocketmq-clients/golang/v5` v5.1.4 发送/接收/ACK 通过
   （50/50、100/100，docs/114）；Node.js `rocketmq-client-nodejs` 1.1.0 通过
   （50/50，TLS + `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`）；Python
-  `rocketmq-python-client` 5.1.2 通过（50/50，tls_enable）。
+  `rocketmq-python-client` 5.1.2 通过（50/50，tls_enable）；C#
+  `RocketMQ.Client` 5.2.1（.NET 8）通过（50/50）。
 
 
 
