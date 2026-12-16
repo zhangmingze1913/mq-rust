@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.19.0-dev
+
+- 新增 `tools/clients-matrix/`：TLS gRPC broker + 多语言客户端运行器；
+  Go 官方 `rocketmq-clients/golang/v5` v5.1.4 发送/接收/ACK 通过
+  （50/50、100/100，docs/114）。
+
+
 
 ## 2.18.0 — 2026-12-16 (tag `v2.18.0`)
 
