@@ -1,0 +1,9 @@
+{
+  "name": "mqrust-clients-nodejs",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RocketMQ 5.x Node.js client smoke test for mq-rust",
+  "dependencies": {
+    "rocketmq-client-nodejs": "1.1.0"
+  }
+}

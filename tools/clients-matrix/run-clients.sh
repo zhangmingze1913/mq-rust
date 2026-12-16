@@ -56,6 +56,18 @@ run_client() {
                 COUNT="$COUNT" /tmp/mqrust-clients-go
             )
             ;;
+        node)
+            (
+                cd "$ROOT/tools/clients-matrix/nodejs" || exit 1
+                if [ ! -d node_modules ]; then
+                    npm install --no-audit --no-fund >/dev/null 2>&1
+                fi
+                GRPC_DEFAULT_SSL_ROOTS_FILE_PATH="$CERT_DIR/cert.pem" \
+                ROCKETMQ_ENDPOINT="127.0.0.1:${GRPC_PORT}" \
+                TOPIC="clients-node-topic" GROUP="clients-node-group" \
+                COUNT="$COUNT" NODE_SSL=true node main.cjs
+            )
+            ;;
         *)
             echo "unknown client: $1"
             return 2
