@@ -2,6 +2,9 @@
 
 ## 2.19.0-dev
 
+- 与官方 RocketMQ 5.5.1（bin-release，WSL 7GB 下 1–2g broker 堆）同机同客户端
+  对比：官方 async 50k/8 线程大量 failed、sync 中位 9,289；mq-rs async 24,027、
+  sync 中位 9,935–10,560 且 failed=0（docs/115）。
 - 性能复测（2026-12-16 宿主 Load 7%，CPU 2.8GHz）：2.18.0 标准套件中位 async
   23,674 / sync 9,935 TPS（p99 5.16ms，failed=0），接近门槛；同机 v2.6.0 对照
   async 23,452 / sync 10,560、v2.7.0 sync 10,923，证明无回归（docs/93）。
