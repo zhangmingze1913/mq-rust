@@ -197,6 +197,9 @@ fn spawn_broker_with_env(
         .stderr(Stdio::from(err));
     // Keep empty-queue receives fast in tests; individual tests override it.
     command.env("MQ_GRPC_LONG_POLL_MS", "200");
+    // Legacy mixed-type behavior for most gRPC tests; the topic-type test
+    // overrides this to NORMAL to verify the 5.5.1 auto-create default.
+    command.env("MQ_DEFAULT_TOPIC_MESSAGE_TYPE", "MIXED");
     for (key, value) in extra_env {
         command.env(key, value);
     }
@@ -5224,7 +5227,8 @@ fn grpc_delay_message_reports_type_and_due_time() {
 fn grpc_topic_message_type_limits_accepted_types() {
     let dir = temp_dir("grpc-topic-message-type");
     std::fs::create_dir_all(&dir).unwrap();
-    let (mut child, remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let (mut child, remoting, grpc) =
+        spawn_broker_retry(&dir, &[("MQ_DEFAULT_TOPIC_MESSAGE_TYPE", "NORMAL")]);
     create_topic_with_attributes(remoting, "grpc-typed-fifo-topic", "+message.type=FIFO");
     create_topic_with_attributes(remoting, "grpc-typed-normal-topic", "+message.type=NORMAL");
     create_topic_with_attributes(remoting, "grpc-typed-priority-topic", "+message.type=PRIORITY");
@@ -5431,6 +5435,42 @@ fn grpc_topic_message_type_limits_accepted_types() {
         &runtime,
         &mut client,
         make_send("grpc-admin-default-topic", "default-normal", None),
+    );
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    // Auto-created (send/route) topic also defaults to NORMAL; this test
+    // overrides MQ_DEFAULT_TOPIC_MESSAGE_TYPE to NORMAL.
+    let route = runtime
+        .block_on(client.query_route(QueryRouteRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-auto-default-topic".into(),
+            }),
+            endpoints: None,
+        }))
+        .expect("route auto default")
+        .into_inner();
+    assert_eq!(
+        route.message_queues[0].accept_message_types,
+        vec![MessageType::Normal as i32],
+        "auto-created topic defaults to NORMAL"
+    );
+    let response = send(
+        &runtime,
+        &mut client,
+        make_send("grpc-auto-default-topic", "auto-default-fifo", Some("g1")),
+    );
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::MessagePropertyConflictWithType as i32
+    );
+    let response = send(
+        &runtime,
+        &mut client,
+        make_send("grpc-auto-default-topic", "auto-default-normal", None),
     );
     assert_eq!(
         response.entries[0].status.as_ref().unwrap().code,

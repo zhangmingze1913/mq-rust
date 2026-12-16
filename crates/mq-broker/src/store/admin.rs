@@ -195,15 +195,15 @@ impl BrokerStore {
         self.persist_admin_meta();
     }
 
-    /// 5.5.1 TopicConfig defaults to NORMAL; mq-rs allows mixed types by default
-    /// so auto-created topics keep accepting FIFO/DELAY/TRANSACTION.
+    /// 5.5.1 TopicConfig defaults to NORMAL; `MQ_DEFAULT_TOPIC_MESSAGE_TYPE`
+    /// can opt into the historical MIXED default for compatibility.
     pub fn topic_message_type(&self, topic: &str) -> String {
         self.topic_message_types
             .read()
             .unwrap()
             .get(topic)
             .cloned()
-            .unwrap_or_else(|| "MIXED".to_string())
+            .unwrap_or_else(default_topic_message_type)
     }
 
     pub fn topic_accepts_message_type(&self, topic: &str, message_type: &str) -> bool {
@@ -355,5 +355,22 @@ impl BrokerStore {
                 let _ = log.append(&payload);
             }
         }
+    }
+}
+
+/// 5.5.1 auto-created topic default is NORMAL. `MQ_DEFAULT_TOPIC_MESSAGE_TYPE`
+/// allows deployments/tests to opt into the historical MIXED default.
+fn default_topic_message_type() -> String {
+    let value = std::env::var("MQ_DEFAULT_TOPIC_MESSAGE_TYPE")
+        .unwrap_or_else(|_| "NORMAL".to_string())
+        .trim()
+        .to_ascii_uppercase();
+    if matches!(
+        value.as_str(),
+        "NORMAL" | "FIFO" | "DELAY" | "TRANSACTION" | "LITE" | "PRIORITY" | "MIXED"
+    ) {
+        value
+    } else {
+        "NORMAL".to_string()
     }
 }

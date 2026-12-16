@@ -1355,7 +1355,7 @@ fn tags_code_matches_java_string_hash() {
 }
 
 #[test]
-fn topic_message_type_defaults_mixed_and_persists() {
+fn topic_message_type_defaults_normal_and_persists() {
     let dir = std::env::temp_dir().join(format!(
         "mq-rust-topic-type-{}-{}",
         std::process::id(),
@@ -1364,9 +1364,9 @@ fn topic_message_type_defaults_mixed_and_persists() {
     let _ = std::fs::remove_dir_all(&dir);
     {
         let store = BrokerStore::open(&dir, 1).unwrap();
-        assert_eq!(store.topic_message_type("type-topic"), "MIXED");
+        assert_eq!(store.topic_message_type("type-topic"), "NORMAL");
         assert!(store.topic_accepts_message_type("type-topic", "NORMAL"));
-        assert!(store.topic_accepts_message_type("type-topic", "FIFO"));
+        assert!(!store.topic_accepts_message_type("type-topic", "FIFO"));
         assert!(!store.topic_accepts_message_type("type-topic", "PRIORITY"));
         assert!(!store.topic_accepts_message_type("type-topic", "LITE"));
         store.set_topic_message_type("type-topic", "FIFO");
@@ -1383,11 +1383,11 @@ fn topic_message_type_defaults_mixed_and_persists() {
         assert!(store.topic_accepts_message_type("type-topic", "LITE"));
         assert!(!store.topic_accepts_message_type("type-topic", "PRIORITY"));
         store.set_topic_message_type("type-topic", "");
-        assert_eq!(store.topic_message_type("type-topic"), "MIXED");
+        assert_eq!(store.topic_message_type("type-topic"), "NORMAL");
     }
     {
         let store = BrokerStore::open(&dir, 1).unwrap();
-        assert_eq!(store.topic_message_type("type-topic"), "MIXED");
+        assert_eq!(store.topic_message_type("type-topic"), "NORMAL");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

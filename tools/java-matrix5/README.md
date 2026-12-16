@@ -10,7 +10,9 @@ tools/java-matrix5/run-matrix.sh            # remoting port 39501, gRPC port 395
 
 The runner generates a throwaway TLS certificate (the 5.2.2 client always builds
 a TLS gRPC channel), starts a fresh broker with `--grpc-listen`,
-`MQ_GRPC_FIFO_GROUPS=matrix5-fifo-group`, then runs the scenarios:
+`MQ_GRPC_FIFO_GROUPS=matrix5-fifo-group`, pre-creates the LITE/DELAY/FIFO topics
+with explicit `message.type` attributes (5.5.1 default is NORMAL), then runs the
+scenarios:
 
 ```text
 MATRIX <scenario> PASS|FAIL <detail> (<ms>)

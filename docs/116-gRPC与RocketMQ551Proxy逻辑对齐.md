@@ -74,7 +74,9 @@
    attributes；gRPC/Remoting 发送按 `TopicMessageType.parseFromMessageProperty`
    校验，冲突分别返回 `MESSAGE_PROPERTY_CONFLICT_WITH_TYPE` / `MESSAGE_ILLEGAL`。
    **2.19.17**：UPDATE_AND_CREATE_TOPIC 新建且未给 attributes 时默认 NORMAL
-   （对齐 5.5.1 TopicConfig 默认 message.type）；自动创建主题仍保持 MIXED 兼容。
+   （对齐 5.5.1 TopicConfig 默认 message.type）。
+   **2.19.18**：自动创建主题（发送/路由首次触达）默认也改为 NORMAL（5.5.1 对齐）；
+   可通过 `MQ_DEFAULT_TOPIC_MESSAGE_TYPE=MIXED` 显式回退旧的混合类型行为。
 9. **PRIORITY / LITE（2.19.7）**：MessageType 增加 LITE/PRIORITY，SystemProperties
    增加 `lite_topic=21`、`priority=22`；写入官方属性 `_SYS_MSG_PRIORITY_`、
    `__LITE_TOPIC`；消费端按 TRANSACTION→DELAY→FIFO→PRIORITY→LITE 推断消息类型并回传；
@@ -125,14 +127,14 @@
   （5.0.5 无 lite API，该场景 skipped）；
 - `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
 - Perf5（Java 5.2.2，TLS，1KB）：3000 条 `send` 1973 / `recv` 1510 TPS；
-  10000 条 `send` 4466 / `recv` 2060 TPS，全部 `unique=expected`、
+  10000 条 `send` 4636 / `recv` 1861 TPS，全部 `unique=expected`、
   `empty_rounds=0`；
 - workspace tests 470 passed。
 
 ## 4. 尚未对齐/说明
 
-- TopicMessageType 支持主题级配置与校验；显式 UPDATE_AND_CREATE_TOPIC 默认
-  NORMAL（5.5.1 一致），自动创建的主题仍默认 MIXED（5.5.1 默认 NORMAL）；
+- TopicMessageType 支持主题级配置与校验；显式创建与自动创建主题均默认 NORMAL
+  （5.5.1 一致）；`MQ_DEFAULT_TOPIC_MESSAGE_TYPE` 可回退 MIXED；
 - PRIORITY/LITE 类型与字段已支持；PRIORITY 按 5.5.1 broker queueId 映射；gRPC
   lite 消费者已使用 `%LMQ%$<bindTopic>$<liteTopic>` 多分发与每 lite topic 独立组偏移；
   剩余差异：全局 lite 信息接口/事件仍使用 group-only 旧注册表与兼容回退

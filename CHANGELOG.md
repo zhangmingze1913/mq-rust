@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.19.18 — 2026-12-17 (tag `v2.19.18`)
+
+- 自动创建主题默认消息类型改为 NORMAL（对齐 5.5.1）；MQ_DEFAULT_TOPIC_MESSAGE_TYPE
+  可回退 MIXED。显式创建默认 NORMAL 与 attributes 优先级不变。
+- gRPC 主题类型测试在 NORMAL 默认下验证自动创建主题；java-matrix5 预创建
+  DELAY/FIFO 主题以适配 5.5.1 默认类型。
+
 ## 2.19.17 — 2026-12-17 (tag `v2.19.17`)
 
 - UPDATE_AND_CREATE_TOPIC 新建且无 attributes 时默认 NORMAL（对齐 5.5.1）；

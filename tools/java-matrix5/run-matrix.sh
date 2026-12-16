@@ -54,6 +54,8 @@ for _ in $(seq 1 100); do
 done
 
 python3 "$ROOT/tools/java-matrix5/create_topic.py" "$PORT" "matrix5-lite-topic" "+message.type=LITE"
+python3 "$ROOT/tools/java-matrix5/create_topic.py" "$PORT" "matrix5-delay-topic" "+message.type=DELAY"
+python3 "$ROOT/tools/java-matrix5/create_topic.py" "$PORT" "matrix5-fifo-topic" "+message.type=FIFO"
 
 cd "$ROOT/tools/java-matrix5" || exit 1
 CLIENT_VERSION=${MATRIX5_CLIENT_VERSION:-5.2.2}
