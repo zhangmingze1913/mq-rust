@@ -283,6 +283,70 @@ public final class Matrix5 {
             return "ordered=" + bodies;
         });
 
+        run("lite_simple_consumer", () -> {
+            String topic = "matrix5-lite-topic";
+            String group = "matrix5-lite-group";
+            // Lite APIs exist in newer 5.x clients only; skip on older matrices.
+            try {
+                Class.forName("org.apache.rocketmq.client.apis.consumer.LiteSimpleConsumerBuilder");
+                provider.getClass().getMethod("newLiteSimpleConsumerBuilder");
+            } catch (ReflectiveOperationException unavailable) {
+                return "skipped: client lacks lite API";
+            }
+            Producer producer = provider.newProducerBuilder().setClientConfiguration(configuration).build();
+            for (int i = 0; i < 2; i++) {
+                String liteTopic = i == 0 ? "lite-a" : "lite-b";
+                org.apache.rocketmq.client.apis.message.MessageBuilder builder = provider.newMessageBuilder()
+                        .setTopic(topic)
+                        .setBody(("lite-" + liteTopic).getBytes(StandardCharsets.UTF_8));
+                Class.forName("org.apache.rocketmq.client.apis.message.MessageBuilder")
+                        .getMethod("setLiteTopic", String.class)
+                        .invoke(builder, liteTopic);
+                Message message = builder.build();
+                producer.send(message);
+            }
+            producer.close();
+            Class<?> builderApi =
+                    Class.forName("org.apache.rocketmq.client.apis.consumer.LiteSimpleConsumerBuilder");
+            Class<?> consumerApi =
+                    Class.forName("org.apache.rocketmq.client.apis.consumer.LiteSimpleConsumer");
+            Class<?> viewApi = Class.forName("org.apache.rocketmq.client.apis.message.MessageView");
+            Object builder = provider.getClass().getMethod("newLiteSimpleConsumerBuilder").invoke(provider);
+            builderApi.getMethod("setClientConfiguration", ClientConfiguration.class).invoke(builder, configuration);
+            builderApi.getMethod("bindTopic", String.class).invoke(builder, topic);
+            builderApi.getMethod("setConsumerGroup", String.class).invoke(builder, group);
+            builderApi.getMethod("setAwaitDuration", Duration.class).invoke(builder, Duration.ofSeconds(5));
+            Object consumer = builderApi.getMethod("build").invoke(builder);
+            consumerApi.getMethod("subscribeLite", String.class).invoke(consumer, "lite-a");
+            List<MessageView> received = new ArrayList<>();
+            long deadline = System.currentTimeMillis() + 15000;
+            while (received.isEmpty() && System.currentTimeMillis() < deadline) {
+                @SuppressWarnings("unchecked")
+                List<MessageView> batch =
+                        (List<MessageView>) consumerApi.getMethod("receive", int.class, Duration.class)
+                                .invoke(consumer, 8, Duration.ofSeconds(15));
+                for (MessageView view : batch) {
+                    Object liteTopic = viewApi.getMethod("getLiteTopic").invoke(view);
+                    Object actualLiteTopic = ((java.util.Optional<?>) liteTopic).orElse(null);
+                    if (!"lite-a".equals(actualLiteTopic)) {
+                        throw new IllegalStateException("unexpected lite topic: " + liteTopic);
+                    }
+                    if (!"lite-lite-a".equals(body(view))) {
+                        throw new IllegalStateException("unexpected lite body: " + body(view));
+                    }
+                    received.add(view);
+                }
+            }
+            for (MessageView view : received) {
+                consumerApi.getMethod("ack", viewApi).invoke(consumer, view);
+            }
+            consumerApi.getMethod("close").invoke(consumer);
+            if (received.isEmpty()) {
+                throw new IllegalStateException("no lite message received");
+            }
+            return "lite_received=" + received.size();
+        });
+
         System.out.println("MATRIX_SUMMARY passed=" + (total - failures.size()) + " failed=" + failures.size());
         if (!failures.isEmpty()) {
             System.out.println("MATRIX_FAILURES " + failures);

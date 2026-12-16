@@ -18,7 +18,8 @@ MATRIX_SUMMARY passed=N failed=M        # exit 1 when any scenario fails
 ```
 
 Scenarios (R952): producer send + SimpleConsumer ack, async send, PushConsumer,
-tag filter, delivery timestamp (delay), invisible-duration redelivery, FIFO order.
+tag filter, delivery timestamp (delay), invisible-duration redelivery, FIFO order,
+lite simple consumer (Lite APIs exist only in newer 5.x clients; 5.0.5 reports skipped).
 
 Add a scenario by appending a `run("name", () -> ...)` block in
 `src/main/java/dev/mqrust/Matrix5.java`.

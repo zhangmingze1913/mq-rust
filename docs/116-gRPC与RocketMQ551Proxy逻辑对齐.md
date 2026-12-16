@@ -78,27 +78,35 @@
    `__LITE_TOPIC`；消费端按 TRANSACTION→DELAY→FIFO→PRIORITY→LITE 推断消息类型并回传；
    gRPC/Remoting 校验 `ILLEGAL_LITE_TOPIC`；PRIORITY 主题按
    `queueId=min(priority, queues-1)` 映射。
+10. **gRPC LITE 消费者（2.19.9）**：ClientType 补齐 PULL_CONSUMER=4、
+    LITE_PUSH_CONSUMER=5、LITE_SIMPLE_CONSUMER=6；Telemetry 按 5.5.1 返回
+    `lite_subscription_quota=2000` 与 `max_lite_topic_size=64`；SyncLiteSubscription
+    写入组订阅；Lite 消费者 ReceiveMessage 仅投递已订阅 lite topic（支持 `*`），
+    未订阅 lite 消息跳过并推进组位点。
 
 ## 3. 测试
 
-- `grpc_messaging` 共 36 tests：新增
+- `grpc_messaging` 共 37 tests：新增
   `grpc_validation_codes_match_rocketmq_5_5_1`、
   `grpc_send_validation_codes_match_5_5_1`、`grpc_receive_polling_errors_and_auto_renew_match_5_5_1`、
   `grpc_max_attempts_moves_message_to_dlq`、`grpc_delay_message_reports_type_and_due_time`、
-  `grpc_topic_message_type_limits_accepted_types` 与 GZIP body_encoding 断言；
-- `java-matrix5` 5.2.2 / 5.0.5 矩阵均 **7/7**；
+  `grpc_topic_message_type_limits_accepted_types`、
+  `grpc_lite_consumer_filters_subscribed_lite_topics` 与 GZIP body_encoding 断言；
+- `java-matrix5` 5.2.2 **8/8**（含官方 LiteSimpleConsumer 场景）、5.0.5 **8/8**
+  （5.0.5 无 lite API，该场景 skipped）；
 - `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
 - Perf5（Java 5.2.2，TLS，1KB）：3000 条 `send` 1973 / `recv` 1510 TPS；
-  10000 条 `send` 4789 / `recv` 2069 TPS，全部 `unique=expected`、
+  10000 条 `send` 4705 / `recv` 2040 TPS，全部 `unique=expected`、
   `empty_rounds=0`；
-- workspace tests 467 passed。
+- workspace tests 468 passed。
 
 ## 4. 尚未对齐/说明
 
 - TopicMessageType 支持主题级配置与校验，但默认值为 MIXED（5.5.1 默认 NORMAL）；
   自动创建的主题继续保持宽松；
 - PRIORITY/LITE 类型与字段已支持；PRIORITY 按 5.5.1 broker queueId 映射；gRPC
-  lite 订阅/LMQ 路由尚未接入（lite 消息按普通主题队列投递）；
+  lite 消费者已支持 SyncLiteSubscription 与按 lite topic 过滤，但仍共享 bind
+  topic 组偏移，尚未实现独立 LMQ 队列与每 lite topic 偏移/LMQ 路由；
 - 部分校验错误在 5.5.1 通过顶层 gRPC 异常返回，mq-rs 使用响应内 status/entry status；
   官方客户端均可识别；
 - broker 仅记录/回传 GZIP 标记，不做解压/重压缩；

@@ -173,6 +173,8 @@ pub struct MessagingSvc {
     /// Last request_timeout (ms) sent by each client through Telemetry Settings.
     client_request_timeouts:
         Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
+    /// ClientType observed through Telemetry Settings / Heartbeat (5.5.1 ctx).
+    client_types: Arc<std::sync::Mutex<std::collections::HashMap<String, i32>>>,
     /// Present when `MQ_GRPC_ACL_FILE` is configured.
     auth: Option<Arc<crate::grpc_auth::GrpcAuth>>,
     /// Wakes parked long-poll receives when a message is appended.
@@ -834,6 +836,8 @@ fn server_settings(client: &messaging::Settings, fifo_groups: &[String]) -> mess
         settings.backoff_policy = Some(retry_policy(3, 10, 1_000, 2.0));
     } else if client_type == messaging::ClientType::PushConsumer as i32
         || client_type == messaging::ClientType::SimpleConsumer as i32
+        || client_type == messaging::ClientType::LitePushConsumer as i32
+        || client_type == messaging::ClientType::LiteSimpleConsumer as i32
     {
         let (group, subscriptions) = match &client.pub_sub {
             Some(messaging::settings::PubSub::Subscription(subscription)) => {
@@ -859,8 +863,10 @@ fn server_settings(client: &messaging::Settings, fifo_groups: &[String]) -> mess
                     seconds: 20,
                     nanos: 0,
                 }),
-                lite_subscription_quota: None,
-                max_lite_topic_size: None,
+                // 5.5.1 GrpcClientSettingsManager.mergeSubscriptionData:
+                // lite.sub.client.quota default 2000, ProxyConfig maxLiteTopicSize 64.
+                lite_subscription_quota: Some(2000),
+                max_lite_topic_size: Some(64),
             },
         ));
         // 5.5.1: maxAttempts = subscription group retryMaxTimes (16) + 1.
@@ -1447,6 +1453,32 @@ impl MessagingService for MessagingSvc {
                 vec![None],
             )));
         }
+        let client_type = self
+            .client_types
+            .lock()
+            .unwrap()
+            .get(&client_id)
+            .copied()
+            .or_else(|| {
+                self.clients
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|entry| entry.client_id == client_id)
+                    .map(|entry| entry.client_type)
+            })
+            .unwrap_or(0);
+        let lite_consumer = client_type == messaging::ClientType::LitePushConsumer as i32
+            || client_type == messaging::ClientType::LiteSimpleConsumer as i32;
+        let lite_subscriptions: std::collections::HashSet<String> = if lite_consumer {
+            self.store
+                .lite_subscriptions(&group, &topic)
+                .into_iter()
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
+        let lite_wildcard = lite_subscriptions.contains("*");
         let invisible_for = if request.auto_renew {
             60_000
         } else {
@@ -1474,6 +1506,7 @@ impl MessagingService for MessagingSvc {
         let mut delivered = Vec::new();
         let mut leases: Vec<Option<InvisibleEntry>> = Vec::new();
         let mut dlq_pending: Vec<(i32, StoredMessage)> = Vec::new();
+        let mut lite_skipped: Vec<(i32, i64)> = Vec::new();
         let max_attempts = grpc_consumer_max_attempts();
         // RocketMQ 5.5.1 proxy ReceiveMessage uses POP with
         // ReceiveMessageQueueSelector(brokerName): it pops across all queues of
@@ -1512,6 +1545,23 @@ impl MessagingService for MessagingSvc {
                         if !matches_grpc_filter(filter.as_ref(), &message.properties) {
                             continue;
                         }
+                        // 5.5.1 lite consumers pop only their subscribed LMQs;
+                        // mq-rs filters the bind-topic queue by __LITE_TOPIC.
+                        if lite_consumer {
+                            let lite_topic = mq_protocol::message::property_value(
+                                &message.properties,
+                                "__LITE_TOPIC",
+                            );
+                            let matches_lite = lite_topic.as_deref().is_some_and(|lite_topic| {
+                                lite_wildcard || lite_subscriptions.contains(lite_topic)
+                            });
+                            if !matches_lite {
+                                if !lite_subscriptions.is_empty() {
+                                    lite_skipped.push((queue_id, message.queue_offset));
+                                }
+                                continue;
+                            }
+                        }
                         let key = (
                             group.clone(),
                             topic.clone(),
@@ -1548,6 +1598,15 @@ impl MessagingService for MessagingSvc {
                         delivered.push(message);
                     }
                 }
+            }
+            for (queue_id, offset) in lite_skipped.drain(..) {
+                self.acked.lock().unwrap().insert((
+                    group.clone(),
+                    topic.clone(),
+                    queue_id,
+                    offset,
+                ));
+                self.advance_commit(&group, &topic, queue_id);
             }
             for (queue_id, message) in dlq_pending.drain(..) {
                 let offset = message.queue_offset;
@@ -2201,6 +2260,10 @@ impl MessagingService for MessagingSvc {
             .as_ref()
             .map(|group| group.name.clone())
             .unwrap_or_default();
+        self.client_types
+            .lock()
+            .unwrap()
+            .insert(client_id.clone(), request.client_type);
         prune_clients(&self.clients);
         {
             let mut clients = self.clients.lock().unwrap();
@@ -2333,6 +2396,7 @@ impl MessagingService for MessagingSvc {
         let (tx, rx) = tokio::sync::mpsc::channel(16);
         let fifo_groups = Arc::clone(&self.fifo_groups);
         let client_request_timeouts = Arc::clone(&self.client_request_timeouts);
+        let client_types = Arc::clone(&self.client_types);
         tokio::spawn(async move {
             while let Ok(Some(command)) = inbound.message().await {
                 let reply = match command.command {
@@ -2354,6 +2418,12 @@ impl MessagingService for MessagingSvc {
                                         .lock()
                                         .unwrap()
                                         .insert(client_id.clone(), proto_duration_ms(duration));
+                                }
+                                if let Some(client_type) = settings.client_type {
+                                    client_types
+                                        .lock()
+                                        .unwrap()
+                                        .insert(client_id.clone(), client_type);
                                 }
                             }
                             // The 5.x client's ClientSessionImpl resolves its
@@ -3427,6 +3497,7 @@ pub async fn serve(
         invisible: Arc::new(std::sync::Mutex::new(Vec::new())),
         clients,
         client_request_timeouts: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        client_types: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         auth: auth.clone(),
         delivery_notify,
         fifo_groups,

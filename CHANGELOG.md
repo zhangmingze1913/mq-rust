@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.19.9 — 2026-12-16 (tag `v2.19.9`)
+
+> 验证：468 tests、clippy/docs gate；gRPC 矩阵 5.2.2 8/8（含官方 LiteSimpleConsumer）、
+> 5.0.5 8/8；多语言客户端 Go/Node/Python/C# 30/30；Perf5 10000 条 send 4705 TPS /
+> recv 2040 TPS。
+
+- gRPC LITE 消费者：ClientType 补齐 PULL/LITE_PUSH/LITE_SIMPLE；Telemetry 返回
+  lite 配额/最大 topic 长度；SyncLiteSubscription 驱动 ReceiveMessage 按 lite topic 过滤。
+- 官方 Java 5.2.2 LiteSimpleConsumer 场景通过；run-matrix.sh 预创建 LITE 主题。
+- 新增 grpc_lite_consumer_filters_subscribed_lite_topics 测试。
+
 ## 2.19.8 — 2026-12-16 (tag `v2.19.8`)
 
 > 验证：467 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；

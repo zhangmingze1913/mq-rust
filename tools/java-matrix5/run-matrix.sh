@@ -53,6 +53,8 @@ for _ in $(seq 1 100); do
     sleep 0.1
 done
 
+python3 "$ROOT/tools/java-matrix5/create_topic.py" "$PORT" "matrix5-lite-topic" "+message.type=LITE"
+
 cd "$ROOT/tools/java-matrix5" || exit 1
 CLIENT_VERSION=${MATRIX5_CLIENT_VERSION:-5.2.2}
 mvn -q -DskipTests -Drocketmq.client.version="$CLIENT_VERSION" package dependency:build-classpath -Dmdep.outputFile=target/cp.txt || exit 1
