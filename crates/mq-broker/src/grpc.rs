@@ -949,68 +949,93 @@ impl MessagingService for MessagingSvc {
         let batch = request.batch_size.clamp(1, 32) as usize;
         let fifo_consumer = is_fifo_group(&self.fifo_groups, &group);
         let invisible_for = duration_ms(&request.invisible_duration, 60_000);
-        // 5.x clients expect the broker to hold a receive until a message shows
-        // up or the subscription's long-polling window expires. The client sets a
-        // gRPC deadline from `awaitDuration`; never hold past its budget or the
-        // client sees a cancelled/timed-out stream instead of an empty response.
-        let long_poll = std::time::Duration::from_millis(grpc_long_poll_ms());
-        let wait = match deadline_budget {
-            Some(budget) => budget
-                .saturating_sub(std::time::Duration::from_millis(200))
-                .max(std::time::Duration::from_millis(50))
-                .min(long_poll),
-            None => long_poll,
-        }
-        // The 5.x client asks one queue per ReceiveMessage call and only moves
-        // to the next assignment after the call returns, so a long hold on an
-        // empty queue starves the others. Keep empty holds short.
-        .min(std::time::Duration::from_millis(500));
+        // 5.5.1 ReceiveMessageActivity: pollingTime = client deadline -
+        // requestTimeout/2, clamped to [5s, 20s]; an explicit
+        // MQ_GRPC_LONG_POLL_MS (used by tests) overrides the window.
+        let wait = if let Some(ms) = std::env::var("MQ_GRPC_LONG_POLL_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+        {
+            let hold = std::time::Duration::from_millis(ms);
+            match deadline_budget {
+                Some(budget) => hold
+                    .min(budget.saturating_sub(std::time::Duration::from_millis(200)))
+                    .max(std::time::Duration::from_millis(50)),
+                None => hold,
+            }
+        } else {
+            let min_poll = std::time::Duration::from_millis(5_000);
+            let max_poll = std::time::Duration::from_millis(20_000);
+            match deadline_budget {
+                Some(budget) => {
+                    let desired = budget
+                        .saturating_sub(std::time::Duration::from_millis(1_500))
+                        .clamp(min_poll, max_poll);
+                    desired
+                        .min(budget.saturating_sub(std::time::Duration::from_millis(200)))
+                        .max(std::time::Duration::from_millis(50))
+                }
+                None => std::time::Duration::from_millis(grpc_long_poll_ms())
+                    .clamp(min_poll, max_poll),
+            }
+        };
         let deadline = std::time::Instant::now() + wait;
         let mut delivered = Vec::new();
         let mut leases: Vec<Option<InvisibleEntry>> = Vec::new();
+        // RocketMQ 5.5.1 proxy ReceiveMessage uses POP with
+        // ReceiveMessageQueueSelector(brokerName): it pops across all queues of
+        // the topic on the broker, not only the request's messageQueue.id.
+        let queue_count = self.store.queue_nums().max(1);
         loop {
-            let offset = self.store.query_offset(&group, &topic, queue.id);
             let now = std::time::Instant::now();
             {
                 let mut invisible = self.invisible.lock().unwrap();
                 invisible.retain(|entry| entry.visible_at > now);
-                let blocked: std::collections::HashSet<i64> = invisible
-                    .iter()
-                    .filter(|entry| {
-                        entry.group == group && entry.topic == topic && entry.queue_id == queue.id
-                    })
-                    .map(|entry| entry.offset)
-                    .collect();
-                let (messages, _, _) = self
-                    .store
-                    .read(&topic, queue.id, offset, (batch * 2).min(64))
-                    .map_err(|err| Status::internal(err.to_string()))?;
-                for message in messages {
+                for queue_id in 0..queue_count {
                     if delivered.len() >= batch {
                         break;
                     }
-                    if !matches_grpc_filter(filter.as_ref(), &message.properties) {
-                        continue;
-                    }
-                    if blocked.contains(&message.queue_offset) {
-                        if fifo_consumer {
-                            // FIFO consumes the queue in offset order: never
-                            // hand out a later message while the head is
-                            // still in flight.
+                    let offset = self.store.query_offset(&group, &topic, queue_id);
+                    let blocked: std::collections::HashSet<i64> = invisible
+                        .iter()
+                        .filter(|entry| {
+                            entry.group == group
+                                && entry.topic == topic
+                                && entry.queue_id == queue_id
+                        })
+                        .map(|entry| entry.offset)
+                        .collect();
+                    let (messages, _, _) = self
+                        .store
+                        .read(&topic, queue_id, offset, (batch * 2).min(64))
+                        .map_err(|err| Status::internal(err.to_string()))?;
+                    for message in messages {
+                        if delivered.len() >= batch {
                             break;
                         }
-                        continue;
+                        if !matches_grpc_filter(filter.as_ref(), &message.properties) {
+                            continue;
+                        }
+                        if blocked.contains(&message.queue_offset) {
+                            if fifo_consumer {
+                                // FIFO consumes the queue in offset order: never
+                                // hand out a later message while the head is
+                                // still in flight.
+                                break;
+                            }
+                            continue;
+                        }
+                        let lease = InvisibleEntry {
+                            group: group.clone(),
+                            topic: topic.clone(),
+                            queue_id,
+                            offset: message.queue_offset,
+                            visible_at: now + std::time::Duration::from_millis(invisible_for),
+                        };
+                        invisible.push(lease.clone());
+                        leases.push(Some(lease));
+                        delivered.push(message);
                     }
-                    let lease = InvisibleEntry {
-                        group: group.clone(),
-                        topic: topic.clone(),
-                        queue_id: queue.id,
-                        offset: message.queue_offset,
-                        visible_at: now + std::time::Duration::from_millis(invisible_for),
-                    };
-                    invisible.push(lease.clone());
-                    leases.push(Some(lease));
-                    delivered.push(message);
                 }
             }
             if !delivered.is_empty() || std::time::Instant::now() >= deadline {

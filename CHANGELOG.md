@@ -2,6 +2,8 @@
 
 ## 2.19.0-dev
 
+- gRPC ReceiveMessage 改为跨 topic 全队列 POP 并按 5.5.1 公式计算 5–20s
+  pollingTime（客户端矩阵复测仍全绿）。
 - gRPC 数据面对齐 RocketMQ 5.5.1 Proxy 校验：Code 枚举补齐官方值、topic/group/
   tag/key/group/delay/body 校验、invisible time [10s,12h]、filter 表达式、
   INVALID_RECEIPT_HANDLE（docs/116；grpc_messaging 30 tests，458 tests）。

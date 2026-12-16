@@ -28,7 +28,12 @@
 3. **接收路径**：
    - 校验 topic/group 格式与系统资源 → `ILLEGAL_TOPIC` / `ILLEGAL_CONSUMER_GROUP`；
    - `invisible_duration` 必须在 [10s, 12h] → `ILLEGAL_INVISIBLE_TIME`；
-   - tag 过滤器表达式校验 → `ILLEGAL_FILTER_EXPRESSION`。
+   - tag 过滤器表达式校验 → `ILLEGAL_FILTER_EXPRESSION`；
+   - **跨队列 POP**：与 5.5.1 `ReceiveMessageQueueSelector(brokerName)` 一致，
+     ReceiveMessage 扫描 topic 的全部本地队列（不再局限请求 messageQueue.id），
+     避免多队列下空队列长轮询饿死客户端；
+   - **pollingTime**：无 `MQ_GRPC_LONG_POLL_MS` 时按 5.5.1 公式
+     `deadline - requestTimeout/2` 并夹在 [5s, 20s]；测试用环境变量覆盖保持快速。
 4. **ACK / 修改不可见时间**：
    - topic/group 校验；无效 receipt handle → `INVALID_RECEIPT_HANDLE`；
    - ChangeInvisibleDuration 上限 12h。
@@ -43,14 +48,16 @@
 - `grpc_messaging` 共 30 个测试通过；
 - 因 5.5.1 receive 最小不可见时间为 10s，`java-matrix5` 的 SimpleConsumer
   invisible 从 3s 调整为 15s，重跑 5.2.2 矩阵仍 **7/7**；
-- `run-clients.sh go node python csharp` 复测（各 30 条）仍全部通过；
+- `run-clients.sh go node python csharp` 复测（各 30 条）仍全部通过；Rust 10/10；
+- Java Matrix5 在跨队列 POP 后重跑 5.2.2 矩阵仍 **7/7**（push/FIFO 因 5–20s
+  长轮询有 22s 级耗时但通过）；
 - workspace tests 458 passed。
 
 ## 4. 尚未对齐/说明
 
-- 5.5.1 `ReceiveMessageActivity` 对 `pollingTime` 使用 5–20s 配置区间与 client deadline
-  计算；本实现为 500ms–15s（`MQ_GRPC_LONG_POLL_MS`，且对空队列持有上限 500ms），
-  以避免多队列 assignment 饥饿；后续可改为按 5.5.1 公式并补超时错误码。
+- 5.5.1 在 deadline 不足最小轮询时间时返回 BAD_REQUEST/ILLEGAL_POLLING_TIME；本实现
+  回退到 `deadline - 200ms`（避免 gRPC deadline 竞态），未返回该错误码；
+- 请求级显式 `long_polling_timeout` 字段不在 5.x 客户端 proto 中，未建模；
 - 5.5.1 的 `MESSAGE_BODY_EMPTY`（空 body 检查默认开启）未在客户端 proto 中提供，
-  本实现暂不拒绝空 body。
+  本实现暂不拒绝空 body；
 - 5.5.1 对 message property 总大小、事务恢复时长等限制未全部纳入。
