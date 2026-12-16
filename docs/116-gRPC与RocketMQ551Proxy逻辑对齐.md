@@ -83,6 +83,10 @@
     `lite_subscription_quota=2000` 与 `max_lite_topic_size=64`；SyncLiteSubscription
     写入组订阅；Lite 消费者 ReceiveMessage 仅投递已订阅 lite topic（支持 `*`），
     未订阅 lite 消息跳过并推进组位点。
+    **2.19.11 增强**：gRPC SendMessage 将 LITE 消息多分发到 `%LMQ%<lite>`（保留
+    bind topic 副本，LMQ 副本带 `__LMQ_BIND_TOPIC` 用于回显）；Lite 消费者从各自的
+    `%LMQ%<lite>` 队列读取，receipt handle 指向 LMQ topic，从而拥有每个 lite topic
+    独立的组偏移；普通消费者仍从 bind topic 读取。
 11. **Heartbeat / Settings 严格化（2.19.10）**：Telemetry 按 client_id 保存 Settings；
     Heartbeat 必须已收到 Settings，否则返回 `UNRECOGNIZED_CLIENT_TYPE`；类型以
     Settings.client_type 为准（不再使用 Heartbeat 请求字段）；消费者类型校验 group
@@ -101,7 +105,7 @@
   （5.0.5 无 lite API，该场景 skipped）；
 - `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
 - Perf5（Java 5.2.2，TLS，1KB）：3000 条 `send` 1973 / `recv` 1510 TPS；
-  10000 条 `send` 4897 / `recv` 1984 TPS，全部 `unique=expected`、
+  10000 条 `send` 4440 / `recv` 1857 TPS，全部 `unique=expected`、
   `empty_rounds=0`；
 - workspace tests 468 passed。
 
@@ -110,8 +114,9 @@
 - TopicMessageType 支持主题级配置与校验，但默认值为 MIXED（5.5.1 默认 NORMAL）；
   自动创建的主题继续保持宽松；
 - PRIORITY/LITE 类型与字段已支持；PRIORITY 按 5.5.1 broker queueId 映射；gRPC
-  lite 消费者已支持 SyncLiteSubscription 与按 lite topic 过滤，但仍共享 bind
-  topic 组偏移，尚未实现独立 LMQ 队列与每 lite topic 偏移/LMQ 路由；
+  lite 消费者已使用 `%LMQ%<lite>` 多分发与每 lite topic 独立组偏移；剩余差异：
+  remoting 发送路径尚未 LMQ 多分发、SyncLiteSubscription 的 offsetOption 尚未应用、
+  LMQ 名仅按 lite topic 编码（跨 bind topic 同名 lite topic 会共享 LMQ 队列）；
 - 部分校验错误在 5.5.1 通过顶层 gRPC 异常返回，mq-rs 使用响应内 status/entry status；
   官方客户端均可识别；
 - broker 仅记录/回传 GZIP 标记，不做解压/重压缩（与 5.5.1 proxy 一致）；

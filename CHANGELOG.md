@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.19.11 — 2026-12-17 (tag `v2.19.11`)
+
+> 验证：468 tests、矩阵 5.2.2 8/8 / 5.0.5 8/8；客户端 30/30；Perf5 10000 条
+> send 4440 TPS / recv 1857 TPS。
+
+- gRPC LITE 消息多分发到 %LMQ%<lite>（保留 bind topic 副本）；Lite 消费者从
+  LMQ 队列读取并使用每 lite topic 独立组偏移。
+- receipt handle/ack/invisibleDuration 按 LMQ topic 处理；消息视图通过 REAL_TOPIC
+  回显 bind topic。
+- 测试验证重新订阅后可读到此前未消费的 lite 消息。
+
 ## 2.19.10 — 2026-12-16 (tag `v2.19.10`)
 
 > 验证：468 tests、clippy/docs gate；gRPC 矩阵 5.2.2 8/8、5.0.5 8/8；

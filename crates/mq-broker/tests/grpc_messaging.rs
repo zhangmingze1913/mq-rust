@@ -5672,16 +5672,22 @@ fn grpc_lite_consumer_filters_subscribed_lite_topics() {
         Code::Ok as i32
     );
     let second_batch = collect_messages(&runtime, &mut client, receive());
-    assert_eq!(second_batch.len(), 1);
     assert_eq!(
-        second_batch[0]
-            .system_properties
-            .as_ref()
-            .unwrap()
-            .lite_topic
-            .as_deref(),
-        Some("lite-b")
+        second_batch.len(),
+        2,
+        "LMQ offset must preserve the earlier unsubscribed lite message"
     );
+    for message in &second_batch {
+        assert_eq!(
+            message
+                .system_properties
+                .as_ref()
+                .unwrap()
+                .lite_topic
+                .as_deref(),
+            Some("lite-b")
+        );
+    }
 
     let _ = child.kill();
     let _ = child.wait();

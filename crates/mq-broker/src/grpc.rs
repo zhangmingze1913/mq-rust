@@ -682,9 +682,11 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
     let mut is_delay = false;
     let mut is_priority = false;
     let mut is_lite = false;
+    let mut display_topic = None;
     let mut delivery_timestamp_ms = None;
     for (key, value) in pairs {
         match key.as_str() {
+            "__LMQ_BIND_TOPIC" => display_topic = Some(value),
             "TAGS" => tag = Some(value),
             "KEYS" => keys = value.split_whitespace().map(str::to_string).collect(),
             "MESSAGE_GROUP" | "__SHARDINGKEY" => message_group = Some(value),
@@ -751,7 +753,7 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
     messaging::Message {
         topic: Some(messaging::Resource {
             resource_namespace: String::new(),
-            name: msg.topic,
+            name: display_topic.unwrap_or_else(|| msg.topic.clone()),
         }),
         user_properties,
         system_properties: Some(messaging::SystemProperties {
@@ -1265,6 +1267,7 @@ impl MessagingService for MessagingSvc {
             } else {
                 system.queue_id.max(0)
             };
+            let lite_bind_topic = topic.clone();
             let stored = StoredMessage {
                 msg_id: msg_id.clone(),
                 topic,
@@ -1298,6 +1301,28 @@ impl MessagingService for MessagingSvc {
                 });
                 continue;
             }
+            // 5.5.1 broker multi-dispatches LITE messages to %LMQ%<lite>
+            // alongside the bind topic, so normalize/lite consumers keep
+            // independent LMQ offsets while normal consumers still read bind.
+            let lite_shadow = if message_type_name == "LITE" {
+                system
+                    .lite_topic
+                    .as_deref()
+                    .filter(|lite_topic| !lite_topic.is_empty())
+                    .map(|lite_topic| {
+                        let mut shadow = stored.clone();
+                        shadow.topic = mq_lite::encode_lmq_topic(lite_topic);
+                        shadow.queue_id = 0;
+                        shadow.queue_offset = 0;
+                        shadow.physical_offset = 0;
+                        shadow
+                            .properties
+                            .push_str(&format!("__LMQ_BIND_TOPIC\u{1}{lite_bind_topic}\u{2}"));
+                        shadow
+                    })
+            } else {
+                None
+            };
             let saved = if is_transaction {
                 self.store.prepare_half(stored)
             } else {
@@ -1305,6 +1330,11 @@ impl MessagingService for MessagingSvc {
             };
             match saved {
                 Ok(saved) => {
+                    if let Some(shadow) = lite_shadow {
+                        if let Err(err) = self.store.append(shadow) {
+                            tracing::warn!(topic = %lite_bind_topic, %err, "lite LMQ multi-dispatch failed");
+                        }
+                    }
                     self.delivery_notify.notify_waiters();
                     entries.push(messaging::SendResultEntry {
                         status: Some(status_ok()),
@@ -1484,15 +1514,27 @@ impl MessagingService for MessagingSvc {
             .unwrap_or(0);
         let lite_consumer = client_type == messaging::ClientType::LitePushConsumer as i32
             || client_type == messaging::ClientType::LiteSimpleConsumer as i32;
-        let lite_subscriptions: std::collections::HashSet<String> = if lite_consumer {
-            self.store
-                .lite_subscriptions(&group, &topic)
+        // 5.5.1 Lite consumers POP from each subscribed %LMQ%<lite> queue with
+        // an independent group offset; normal consumers POP the bind topic.
+        let receive_targets: Vec<(String, i32)> = if lite_consumer {
+            let mut subscriptions = self.store.lite_subscriptions(&group, &topic);
+            if subscriptions.iter().any(|lite| lite == "*") {
+                subscriptions = self
+                    .store
+                    .topic_names()
+                    .into_iter()
+                    .filter(|name| name.starts_with(mq_lite::LMQ_PREFIX))
+                    .collect();
+            }
+            subscriptions
                 .into_iter()
+                .map(|lite| (mq_lite::encode_lmq_topic(&lite), 0))
                 .collect()
         } else {
-            std::collections::HashSet::new()
+            (0..self.store.queue_nums().max(1))
+                .map(|queue_id| (topic.clone(), queue_id))
+                .collect()
         };
-        let lite_wildcard = lite_subscriptions.contains("*");
         let invisible_for = if request.auto_renew {
             60_000
         } else {
@@ -1519,13 +1561,11 @@ impl MessagingService for MessagingSvc {
         let deadline = std::time::Instant::now() + wait;
         let mut delivered = Vec::new();
         let mut leases: Vec<Option<InvisibleEntry>> = Vec::new();
-        let mut dlq_pending: Vec<(i32, StoredMessage)> = Vec::new();
-        let mut lite_skipped: Vec<(i32, i64)> = Vec::new();
+        let mut dlq_pending: Vec<(String, i32, StoredMessage)> = Vec::new();
         let max_attempts = grpc_consumer_max_attempts();
         // RocketMQ 5.5.1 proxy ReceiveMessage uses POP with
         // ReceiveMessageQueueSelector(brokerName): it pops across all queues of
         // the topic on the broker, not only the request's messageQueue.id.
-        let queue_count = self.store.queue_nums().max(1);
         loop {
             let now = std::time::Instant::now();
             {
@@ -1534,23 +1574,24 @@ impl MessagingService for MessagingSvc {
                 let mut invisible = self.invisible.lock().unwrap();
                 invisible.retain(|entry| entry.visible_at > now);
                 let mut acked = self.acked.lock().unwrap();
-                for queue_id in 0..queue_count {
+                for (read_topic, queue_id) in &receive_targets {
+                    let queue_id = *queue_id;
                     if delivered.len() >= batch {
                         break;
                     }
-                    let offset = self.store.query_offset(&group, &topic, queue_id);
+                    let offset = self.store.query_offset(&group, read_topic, queue_id);
                     let blocked: std::collections::HashSet<i64> = invisible
                         .iter()
                         .filter(|entry| {
                             entry.group == group
-                                && entry.topic == topic
+                                && entry.topic == *read_topic
                                 && entry.queue_id == queue_id
                         })
                         .map(|entry| entry.offset)
                         .collect();
                     let (messages, _, _) = self
                         .store
-                        .read(&topic, queue_id, offset, (batch * 2).min(64))
+                        .read(read_topic, queue_id, offset, (batch * 2).min(64))
                         .map_err(|err| Status::internal(err.to_string()))?;
                     for message in messages {
                         if delivered.len() >= batch {
@@ -1559,26 +1600,9 @@ impl MessagingService for MessagingSvc {
                         if !matches_grpc_filter(filter.as_ref(), &message.properties) {
                             continue;
                         }
-                        // 5.5.1 lite consumers pop only their subscribed LMQs;
-                        // mq-rs filters the bind-topic queue by __LITE_TOPIC.
-                        if lite_consumer {
-                            let lite_topic = mq_protocol::message::property_value(
-                                &message.properties,
-                                "__LITE_TOPIC",
-                            );
-                            let matches_lite = lite_topic.as_deref().is_some_and(|lite_topic| {
-                                lite_wildcard || lite_subscriptions.contains(lite_topic)
-                            });
-                            if !matches_lite {
-                                if !lite_subscriptions.is_empty() {
-                                    lite_skipped.push((queue_id, message.queue_offset));
-                                }
-                                continue;
-                            }
-                        }
                         let key = (
                             group.clone(),
-                            topic.clone(),
+                            read_topic.clone(),
                             queue_id,
                             message.queue_offset,
                         );
@@ -1597,12 +1621,12 @@ impl MessagingService for MessagingSvc {
                         if attempts.get(&key).copied().unwrap_or(0) >= max_attempts {
                             // 5.5.1 PopMessageResultFilterImpl: TO_DLQ.
                             acked.insert(key);
-                            dlq_pending.push((queue_id, message));
+                            dlq_pending.push((read_topic.clone(), queue_id, message));
                             continue;
                         }
                         let lease = InvisibleEntry {
                             group: group.clone(),
-                            topic: topic.clone(),
+                            topic: read_topic.clone(),
                             queue_id,
                             offset: message.queue_offset,
                             visible_at: now + std::time::Duration::from_millis(invisible_for),
@@ -1613,29 +1637,20 @@ impl MessagingService for MessagingSvc {
                     }
                 }
             }
-            for (queue_id, offset) in lite_skipped.drain(..) {
-                self.acked.lock().unwrap().insert((
-                    group.clone(),
-                    topic.clone(),
-                    queue_id,
-                    offset,
-                ));
-                self.advance_commit(&group, &topic, queue_id);
-            }
-            for (queue_id, message) in dlq_pending.drain(..) {
+            for (read_topic, queue_id, message) in dlq_pending.drain(..) {
                 let offset = message.queue_offset;
                 if self.write_dead_letter(&group, &topic, queue_id, offset, message) {
                     self.delivery_attempts.lock().unwrap().remove(&(
                         group.clone(),
-                        topic.clone(),
+                        read_topic.clone(),
                         queue_id,
                         offset,
                     ));
-                    self.advance_commit(&group, &topic, queue_id);
+                    self.advance_commit(&group, &read_topic, queue_id);
                 } else {
                     self.acked.lock().unwrap().remove(&(
                         group.clone(),
-                        topic.clone(),
+                        read_topic.clone(),
                         queue_id,
                         offset,
                     ));
