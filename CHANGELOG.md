@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.19.2 — 2026-12-16 (tag `v2.19.2`)
+
+> 验证：462 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；
+> 多语言客户端 Go/Node/Python/C# 30/30；Perf5 10000 条 send 5005 TPS /
+> recv 2058 TPS。
+
+- Telemetry Settings 对齐 5.5.1 `GrpcClientSettingsManager`：克隆客户端设置并覆盖
+  Producer/Consumer 的 max_body_size、validate_message_type、batch=32、
+  long_polling_timeout=20s、backoff maxAttempts（Producer 3 / Consumer 17）及
+  exponential 策略；Consumer 保留订阅列表。
+- QueryRoute/QueryAssignment 的 accept_message_types 覆盖
+  NORMAL/FIFO/DELAY/TRANSACTION（主题按 MIXED 处理）。
+- 新增 Telemetry 设置断言（backoff/batch/long polling/validate_message_type）。
+
 ## 2.19.1 — 2026-12-16 (tag `v2.19.1`)
 
 > 验证：462 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；

@@ -794,8 +794,13 @@ fn grpc_telemetry_and_client_termination() {
                 panic!("expected echoed publishing settings");
             };
             assert_eq!(publishing.max_body_size, 4 * 1024 * 1024);
+            assert!(publishing.validate_message_type);
             assert_eq!(publishing.topics.len(), 1);
             assert_eq!(publishing.topics[0].name, "telemetry-topic");
+            assert_eq!(
+                echoed.backoff_policy.as_ref().map(|policy| policy.max_attempts),
+                Some(3)
+            );
         }
         other => panic!("expected echoed settings, got {other:?}"),
     }
@@ -829,28 +834,33 @@ fn grpc_telemetry_and_client_termination() {
         .expect("consumer telemetry stream")
         .expect("frame");
     assert_eq!(frame.status.as_ref().unwrap().code, Code::Ok as i32);
+    let Some(mq_broker::grpc::messaging::telemetry_command::Command::Settings(echoed)) =
+        frame.command
+    else {
+        panic!("expected subscription settings for a consumer");
+    };
+    assert_eq!(
+        echoed.backoff_policy.as_ref().map(|policy| policy.max_attempts),
+        Some(17)
+    );
     let Some(mq_broker::grpc::messaging::settings::PubSub::Subscription(subscription)) =
-        frame.command.and_then(|command| match command {
-            mq_broker::grpc::messaging::telemetry_command::Command::Settings(settings) => {
-                settings.pub_sub
-            }
-        })
+        echoed.pub_sub
     else {
         panic!("expected subscription settings for a consumer");
     };
     assert_eq!(
         subscription.receive_batch_size,
-        Some(1),
-        "FIFO groups receive one message at a time"
+        Some(32),
+        "5.5.1 advertises batch 32 even for FIFO consumer groups"
     );
     assert_eq!(subscription.fifo, Some(true));
-    assert!(
+    assert_eq!(
         subscription
             .long_polling_timeout
             .as_ref()
-            .map(|duration| duration.seconds >= 1)
-            .unwrap_or(false),
-        "consumer settings must advertise a long-polling window"
+            .map(|duration| duration.seconds),
+        Some(20),
+        "5.5.1 advertises the 20s max long-polling window"
     );
 
     let non_fifo = TelemetryCommand {

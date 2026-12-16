@@ -47,6 +47,15 @@
    - ChangeInvisibleDuration 上限 12h；Recall/DLQ 校验 topic/group。
 5. **QueryRoute / QueryAssignment / QueryOffset / UpdateOffset**：
    topic/group 格式与系统资源校验；负 offset 拒绝。
+6. **Telemetry Settings（2.19.2）**：协议与 5.5.1 `GrpcClientSettingsManager` 对齐，
+   克隆客户端 Settings 后覆盖：
+   - Producer：`publishing.max_body_size=4MB`、`validate_message_type=true`；
+     backoff maxAttempts=3、exponential 10ms–1000ms×2；
+   - Consumer：保留客户端订阅列表；fifo 由 group 配置决定；
+     `receive_batch_size=32`（FIFO 同样 32）、`long_polling_timeout=20s`；
+     backoff maxAttempts=17、exponential 5s–2h×2；
+   - QueryRoute/QueryAssignment 的 `accept_message_types` 包含
+     NORMAL/FIFO/DELAY/TRANSACTION（所有主题视为 MIXED）。
 
 ## 3. 测试
 
@@ -56,16 +65,19 @@
   与 GZIP body_encoding 断言；
 - `java-matrix5` 5.2.2 / 5.0.5 矩阵均 **7/7**；
 - `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
-- Perf5（Java 5.2.2，TLS，1KB）：`send count=3000` 1973 TPS、`recv` 1510 TPS，
-  3000/3000，empty_rounds=0；
+- Perf5（Java 5.2.2，TLS，1KB）：3000 条 `send` 1973 / `recv` 1510 TPS；
+  10000 条 `send` 5005 / `recv` 2058 TPS，全部 `unique=expected`、
+  `empty_rounds=0`；
 - workspace tests 462 passed。
 
 ## 4. 尚未对齐/说明
 
-- 5.5.1 按客户端 Telemetry Settings 的订阅 fifo/backoff/maxAttempts 决定消费行为；
-  mq-rs 仍以 broker 配置/环境变量决定 FIFO group，request_timeout 已纳入；
-- Lite topic、priority、trace_context 等较新 SystemProperties 字段与完整 lite
-  订阅未实现；
+- TopicMessageType 未按主题建模：mq-rs 所有主题可混合接收
+  NORMAL/FIFO/DELAY/TRANSACTION（等价 MIXED），并据此设置
+  `validate_message_type=true` 与 accept_message_types；
+- gRPC ReceiveMessage 尚未按 maxAttempts 自动转 DLQ（服务器已下发 17；
+  显式 ForwardMessageToDLQ 可用）；
+- Lite topic、priority 等较新 SystemProperties 字段与完整 lite 订阅未实现；
 - 部分校验错误在 5.5.1 通过顶层 gRPC 异常返回，mq-rs 使用响应内 status/entry status；
   官方客户端均可识别；
 - broker 仅记录/回传 GZIP 标记，不做解压/重压缩；

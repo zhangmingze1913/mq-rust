@@ -690,81 +690,89 @@ fn status_frame(
 /// Broker-side settings sent back over telemetry, mirroring what a 5.x broker
 /// advertises to clients: a body-size limit for producers and batch/long-poll
 /// hints for consumers.
+fn retry_policy(
+    max_attempts: i32,
+    initial_ms: i64,
+    max_ms: i64,
+    multiplier: f32,
+) -> messaging::RetryPolicy {
+    messaging::RetryPolicy {
+        max_attempts,
+        strategy: Some(messaging::retry_policy::Strategy::ExponentialBackoff(
+            messaging::ExponentialBackoff {
+                initial: Some(prost_types::Duration {
+                    seconds: initial_ms / 1_000,
+                    nanos: ((initial_ms % 1_000) * 1_000_000) as i32,
+                }),
+                max: Some(prost_types::Duration {
+                    seconds: max_ms / 1_000,
+                    nanos: ((max_ms % 1_000) * 1_000_000) as i32,
+                }),
+                multiplier,
+            },
+        )),
+    }
+}
+
+/// Broker-side settings sent back over telemetry, mirroring 5.5.1
+/// `GrpcClientSettingsManager`: the client's own settings are echoed with
+/// server-controlled publishing/subscription/backoff overrides.
 fn server_settings(client: &messaging::Settings, fifo_groups: &[String]) -> messaging::Settings {
     let client_type = client.client_type.unwrap_or(0);
-    let pub_sub = match client_type {
-        x if x == messaging::ClientType::Producer as i32 => {
-            let topics = match &client.pub_sub {
-                Some(messaging::settings::PubSub::Publishing(publishing)) => {
-                    publishing.topics.clone()
-                }
-                _ => Vec::new(),
-            };
-            Some(messaging::settings::PubSub::Publishing(
-                messaging::Publishing {
-                    topics,
-                    max_body_size: 4 * 1024 * 1024,
-                    validate_message_type: false,
-                },
-            ))
-        }
-        x if x == messaging::ClientType::PushConsumer as i32
-            || x == messaging::ClientType::SimpleConsumer as i32 =>
-        {
-            let group = match &client.pub_sub {
-                Some(messaging::settings::PubSub::Subscription(subscription)) => {
-                    subscription.group.clone()
-                }
-                _ => None,
-            };
-            let group_name = group
-                .as_ref()
-                .map(|resource| resource.name.as_str())
-                .unwrap_or_default();
-            // CLI/config wins; an empty list keeps the env fallback for tests.
-            let fifo = is_fifo_group(fifo_groups, group_name);
-            Some(messaging::settings::PubSub::Subscription(
-                messaging::Subscription {
-                    group,
-                    subscriptions: Vec::new(),
-                    fifo: Some(fifo),
-                    receive_batch_size: Some(if fifo { 1 } else { 32 }),
-                    // Advertise exactly the window this broker holds receives
-                    // for, so the client's gRPC deadline matches the broker.
-                    long_polling_timeout: Some(prost_types::Duration {
-                        seconds: (grpc_long_poll_ms() / 1000).max(1) as i64,
-                        nanos: 0,
-                    }),
-                    lite_subscription_quota: None,
-                    max_lite_topic_size: None,
-                },
-            ))
-        }
-        _ => None,
-    };
-    messaging::Settings {
-        client_type: Some(client_type),
-        // The 5.x client always inherits the server's retry policy; an unset
-        // strategy throws "strategy must be exponential backoff".
-        backoff_policy: Some(messaging::RetryPolicy {
-            max_attempts: 3,
-            strategy: Some(messaging::retry_policy::Strategy::ExponentialBackoff(
-                messaging::ExponentialBackoff {
-                    initial: Some(prost_types::Duration {
-                        seconds: 1,
-                        nanos: 0,
-                    }),
-                    max: Some(prost_types::Duration {
-                        seconds: 10,
-                        nanos: 0,
-                    }),
-                    multiplier: 2.0,
-                },
-            )),
-        }),
-        pub_sub,
-        ..Default::default()
+    let mut settings = client.clone();
+    settings.client_type = Some(client_type);
+    if client_type == messaging::ClientType::Producer as i32 {
+        let topics = match &client.pub_sub {
+            Some(messaging::settings::PubSub::Publishing(publishing)) => {
+                publishing.topics.clone()
+            }
+            _ => Vec::new(),
+        };
+        settings.pub_sub = Some(messaging::settings::PubSub::Publishing(
+            messaging::Publishing {
+                topics,
+                max_body_size: 4 * 1024 * 1024,
+                // Every mq-rs topic accepts all message types (effectively
+                // TopicMessageType.MIXED), so clients can safely validate.
+                validate_message_type: true,
+            },
+        ));
+        settings.backoff_policy = Some(retry_policy(3, 10, 1_000, 2.0));
+    } else if client_type == messaging::ClientType::PushConsumer as i32
+        || client_type == messaging::ClientType::SimpleConsumer as i32
+    {
+        let (group, subscriptions) = match &client.pub_sub {
+            Some(messaging::settings::PubSub::Subscription(subscription)) => {
+                (subscription.group.clone(), subscription.subscriptions.clone())
+            }
+            _ => (None, Vec::new()),
+        };
+        let group_name = group
+            .as_ref()
+            .map(|resource| resource.name.as_str())
+            .unwrap_or_default();
+        // CLI/config wins; an empty list keeps the env fallback for tests.
+        let fifo = is_fifo_group(fifo_groups, group_name);
+        settings.pub_sub = Some(messaging::settings::PubSub::Subscription(
+            messaging::Subscription {
+                group,
+                subscriptions,
+                fifo: Some(fifo),
+                // 5.5.1 ProxyConfig grpcClientConsumerLongPollingBatchSize=32
+                // even for FIFO consumer groups.
+                receive_batch_size: Some(32),
+                long_polling_timeout: Some(prost_types::Duration {
+                    seconds: 20,
+                    nanos: 0,
+                }),
+                lite_subscription_quota: None,
+                max_lite_topic_size: None,
+            },
+        ));
+        // 5.5.1: maxAttempts = subscription group retryMaxTimes (16) + 1.
+        settings.backoff_policy = Some(retry_policy(17, 5_000, 7_200_000, 2.0));
     }
+    settings
 }
 
 fn advertise_endpoints(advertise: &str) -> messaging::Endpoints {
@@ -798,7 +806,12 @@ impl MessagingSvc {
                 id,
                 permission: messaging::Permission::ReadWrite as i32,
                 broker: Some(broker.clone()),
-                accept_message_types: vec![messaging::MessageType::Normal as i32],
+                accept_message_types: vec![
+                    messaging::MessageType::Normal as i32,
+                    messaging::MessageType::Fifo as i32,
+                    messaging::MessageType::Delay as i32,
+                    messaging::MessageType::Transaction as i32,
+                ],
             })
             .collect()
     }
