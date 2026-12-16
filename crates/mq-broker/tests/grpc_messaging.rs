@@ -4581,6 +4581,11 @@ fn grpc_send_validation_codes_match_5_5_1() {
         resp.entries[0].status.as_ref().unwrap().code,
         Code::MessageBodyEmpty as i32
     );
+    assert_eq!(
+        resp.status.as_ref().unwrap().code,
+        Code::MessageBodyEmpty as i32,
+        "5.5.1 reports the first send validation error at response level"
+    );
 
     // Empty message id -> ILLEGAL_MESSAGE_ID.
     let resp = send(

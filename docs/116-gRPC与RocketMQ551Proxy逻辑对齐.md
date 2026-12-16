@@ -115,6 +115,10 @@
     Settings.client_type 为准（不再使用 Heartbeat 请求字段）；消费者类型校验 group
     （`ILLEGAL_CONSUMER_GROUP`）；PULL_CONSUMER 与未知类型返回
     `UNRECOGNIZED_CLIENT_TYPE`。
+12. **SendMessage 错误顶层 Status（2.19.20）**：gRPC SendMessage 的逐消息校验/写入
+    错误除保留 entry status 外，同时把首个错误提升为响应顶层 Status；空请求与混合
+    topic 继续直接返回顶层 `MESSAGE_CORRUPTED`。官方 5.x 客户端同时检查顶层与
+    entry status（Java `SendReceiptImpl.processResponseInvocation`）。
 
 ## 3. 测试
 
@@ -142,8 +146,8 @@
   lite 消费者已使用 `%LMQ%$<bindTopic>$<liteTopic>` 多分发与每 lite topic 独立组偏移；
   剩余差异：旧 group-only lite 注册表仅保留无 bind topic 的兼容回退与事件通知，
   信息接口与 POP_LITE 主路径均读取 store 的 group+bind 订阅；
-- 部分校验错误在 5.5.1 通过顶层 gRPC 异常返回，mq-rs 使用响应内 status/entry status；
-  官方客户端均可识别；
+- 5.5.1 校验失败以响应顶层 Status 返回且 entries 为空；mq-rs 现在同样返回顶层
+  Status（首个错误），同时保留 entries 中逐消息 status 以兼容旧客户端；
 - broker 仅记录/回传 GZIP 标记，不做解压/重压缩（与 5.5.1 proxy 一致）；
 - Heartbeat 已要求 Telemetry Settings；producer 的 topic 注册仅用于连接列表展示，
   mq-rs 未持久化 producer topic 集合。

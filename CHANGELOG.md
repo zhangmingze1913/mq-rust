@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.19.20 — 2026-12-17 (tag `v2.19.20`)
+
+- gRPC SendMessage 校验/写入错误除 entries[].status 外，同时将首个错误提升为响应
+  顶层 status（5.5.1 行为）；空请求/混合 topic 仍直接返回顶层 MESSAGE_CORRUPTED。
+- 扩展校验测试断言 MESSAGE_BODY_EMPTY 同时出现在 entry 与顶层 status。
+
 ## 2.19.19 — 2026-12-17 (tag `v2.19.19`)
 
 - 全局 lite 信息接口改为聚合 store 的 (group, bindTopic) 订阅；
