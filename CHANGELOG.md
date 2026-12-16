@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.26 — 2026-12-17 (tag `v2.19.26`)
+
+- gRPC SyncLiteSubscription 增加 group quota + 300 校验，超限返回
+  LITE_SUBSCRIPTION_QUOTA_EXCEEDED；MQ_LITE_CLIENT_QUOTA 可覆盖默认 2000。
+
 ## 2.19.25 — 2026-12-17 (tag `v2.19.25`)
 
 - gRPC SyncLiteSubscription 校验 topic/group 与 PARTIAL_ADD lite topic（5.5.1

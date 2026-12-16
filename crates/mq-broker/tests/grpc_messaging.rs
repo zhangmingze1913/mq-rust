@@ -2549,7 +2549,7 @@ fn grpc_admin_subscription_and_time_span() {
 fn grpc_recall_delay_message_and_sync_lite_subscription() {
     let dir = temp_dir("grpc-recall-lite");
     std::fs::create_dir_all(&dir).unwrap();
-    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[("MQ_LITE_CLIENT_QUOTA", "2")]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -2753,6 +2753,29 @@ fn grpc_recall_delay_message_and_sync_lite_subscription() {
     assert_eq!(
         bad_lite.status.as_ref().unwrap().code,
         Code::IllegalLiteTopic as i32
+    );
+
+    let many_lite: Vec<String> = (0..303).map(|index| format!("lite-{index}")).collect();
+    let over_quota = runtime
+        .block_on(client.sync_lite_subscription(SyncLiteSubscriptionRequest {
+            action: mq_broker::grpc::messaging::LiteSubscriptionAction::PartialAdd as i32,
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "bind-topic".into(),
+            }),
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "lite-group".into(),
+            }),
+            lite_topic_set: many_lite,
+            version: None,
+            offset_option: None,
+        }))
+        .expect("sync over quota")
+        .into_inner();
+    assert_eq!(
+        over_quota.status.as_ref().unwrap().code,
+        Code::LiteSubscriptionQuotaExceeded as i32
     );
 
     let _ = child.kill();

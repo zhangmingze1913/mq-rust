@@ -108,6 +108,9 @@
     topic/group（ILLEGAL_TOPIC / ILLEGAL_CONSUMER_GROUP）；PARTIAL_ADD 的每个
     lite topic 校验空白、>64 字节与字符集（ILLEGAL_LITE_TOPIC，与 SendMessage 共用
     校验函数）。
+    **2.19.26 增强**：SyncLiteSubscription 对齐 5.5.1 ClientProcessor 的配额校验：
+    liteTopicSet 大小超过 group quota + 300 时返回 LITE_SUBSCRIPTION_QUOTA_EXCEEDED；
+    group quota 默认 2000（MQ_LITE_CLIENT_QUOTA 可覆盖）。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

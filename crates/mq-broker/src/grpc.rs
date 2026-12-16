@@ -2179,6 +2179,23 @@ impl MessagingService for MessagingSvc {
                 status: Some(grpc_status(messaging::Code::IllegalConsumerGroup, error)),
             }));
         }
+        // 5.5.1 ClientProcessor.validateLiteSubscriptionQuota: the request's
+        // lite topic set may exceed the group quota by at most 300.
+        let group_quota = std::env::var("MQ_LITE_CLIENT_QUOTA")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|quota| *quota > 0)
+            .unwrap_or(2000);
+        if !request.lite_topic_set.is_empty()
+            && request.lite_topic_set.len() > group_quota + 300
+        {
+            return Ok(Response::new(messaging::SyncLiteSubscriptionResponse {
+                status: Some(grpc_status(
+                    messaging::Code::LiteSubscriptionQuotaExceeded,
+                    format!("lite subscription quota exceeded: {group_quota}"),
+                )),
+            }));
+        }
         let action = match request.action {
             value if value == messaging::LiteSubscriptionAction::PartialRemove as i32 => {
                 "PARTIAL_REMOVE"
