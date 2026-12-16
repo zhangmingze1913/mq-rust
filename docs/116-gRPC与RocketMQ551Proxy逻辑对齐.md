@@ -89,9 +89,9 @@
 - `java-matrix5` 5.2.2 / 5.0.5 矩阵均 **7/7**；
 - `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
 - Perf5（Java 5.2.2，TLS，1KB）：3000 条 `send` 1973 / `recv` 1510 TPS；
-  10000 条 `send` 4755 / `recv` 2065 TPS，全部 `unique=expected`、
+  10000 条 `send` 4789 / `recv` 2069 TPS，全部 `unique=expected`、
   `empty_rounds=0`；
-- workspace tests 466 passed。
+- workspace tests 467 passed。
 
 ## 4. 尚未对齐/说明
 

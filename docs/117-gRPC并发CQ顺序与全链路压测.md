@@ -58,3 +58,18 @@ Broker 调试日志显示：缺失消息位于内存队列尾部，`invisible=[]
   同机官方 5.5.1 对照见 docs/115；
 - `tools/java-matrix5/run-perf.sh` 支持 `QUEUES` 环境变量（默认 4），Perf5 输出
   增加 unique/empty_rounds 统计。
+
+## 5. 2.19.8：ConsumeQueue 定位写（2.19.8）
+
+- `ConsumeQueue::append` / `append_batch` 改用定位写（Unix `write_at`，Windows
+  `seek_write`），不再每次 `seek(End)`；批量追加按 segment 合并为单次写出。
+  这样共享文件上的读游标不会影响追加位置，同时减少一次系统调用。
+- 新增测试 `consumequeue_positional_append_after_read`：先读再追加并跨 segment
+  轮转，验证条目偏移连续。
+- Remoting 标准套件（release，8 线程，1024B）：
+  - async：16,093 / 20,964 / 20,105，中位 **20,105 TPS**（failed=0）；
+  - sync：9,906 / 9,823 / 9,592，中位 **9,823 TPS**（failed=0）；
+  - 相比 2.19.4 基线（async 20,392 / sync 9,272），sync 提升约 6%，async
+    在宿主波动范围内；25k/10k 门槛仍未完全达到。
+- Perf5（Java 5.2.2，TLS，1KB）：10000 条 send 4789 TPS、recv 2069 TPS，
+  `unique=expected`、`empty_rounds=0`。

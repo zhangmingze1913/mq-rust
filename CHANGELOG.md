@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.19.8 — 2026-12-16 (tag `v2.19.8`)
+
+> 验证：467 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；
+> 多语言客户端 Go/Node/Python/C# 30/30；Remoting async 中位 20,105 TPS /
+> sync 中位 9,823 TPS；Perf5 10000 条 send 4789 TPS / recv 2069 TPS。
+
+- ConsumeQueue append/append_batch 改用定位写（write_at / seek_write），
+  去掉每条消息的 seek(End)，批量按 segment 合并写出。
+- 共享文件游标不再影响追加位置；新增 consumequeue_positional_append_after_read 测试。
+- 与 5.5.1 MappedFile.appendMessage 的定位写语义对齐。
+
 ## 2.19.7 — 2026-12-16 (tag `v2.19.7`)
 
 > 验证：466 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；

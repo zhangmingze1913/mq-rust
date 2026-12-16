@@ -1460,6 +1460,60 @@ impl ConsumeQueue {
         self.entries == 0
     }
 
+    /// Positional write (pwrite): appends never have to seek the shared file
+    /// cursor, so concurrent reads on the same ConsumeQueue cannot move the
+    /// append offset. 与 RocketMQ MappedFile.appendMessage 的定位写一致。
+    fn write_at(file: &File, offset: u64, buf: &[u8]) -> Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt;
+            let mut written = 0usize;
+            while written < buf.len() {
+                match file.write_at(&buf[written..], offset + written as u64) {
+                    Ok(0) => {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::WriteZero,
+                            "failed to write whole ConsumeQueue entry",
+                        )
+                        .into());
+                    }
+                    Ok(n) => written += n,
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(err) => return Err(err.into()),
+                }
+            }
+            Ok(())
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::FileExt;
+            let mut written = 0usize;
+            while written < buf.len() {
+                match file.seek_write(&buf[written..], offset + written as u64) {
+                    Ok(0) => {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::WriteZero,
+                            "failed to write whole ConsumeQueue entry",
+                        )
+                        .into());
+                    }
+                    Ok(n) => written += n,
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(err) => return Err(err.into()),
+                }
+            }
+            Ok(())
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            use std::io::{Seek, SeekFrom, Write};
+            let mut file = file.try_clone()?;
+            file.seek(SeekFrom::Start(offset))?;
+            file.write_all(buf)?;
+            Ok(())
+        }
+    }
+
     pub fn append(&mut self, entry: CqEntry) -> Result<u64> {
         let index = self.entries;
         #[cfg(feature = "rocksdb")]
@@ -1482,13 +1536,12 @@ impl ConsumeQueue {
             self.segments.push(file);
             self.maps.push(None);
         }
-        let file = &mut self.segments[segment];
-        file.seek(SeekFrom::End(0))?;
+        let offset = (index % self.segment_entries) * CQ_ENTRY_LEN as u64;
         let mut buf = [0u8; CQ_ENTRY_LEN];
         buf[0..8].copy_from_slice(&entry.commitlog_offset.to_be_bytes());
         buf[8..12].copy_from_slice(&entry.msg_size.to_be_bytes());
         buf[12..20].copy_from_slice(&entry.tag_hash.to_be_bytes());
-        file.write_all(&buf)?;
+        Self::write_at(&self.segments[segment], offset, &buf)?;
         self.maps[segment] = None;
         self.entries += 1;
         Ok(index)
@@ -1538,8 +1591,8 @@ impl ConsumeQueue {
 
     pub fn append_batch(&mut self, entries: &[CqEntry]) -> Result<Vec<u64>> {
         let mut offsets = Vec::with_capacity(entries.len());
-        let mut current_segment = usize::MAX;
-        for entry in entries {
+        let mut done = 0usize;
+        while done < entries.len() {
             let index = self.entries;
             let segment = (index / self.segment_entries) as usize;
             while self.segments.len() <= segment {
@@ -1553,18 +1606,20 @@ impl ConsumeQueue {
                 self.segments.push(file);
                 self.maps.push(None);
             }
-            if segment != current_segment {
-                self.segments[segment].seek(SeekFrom::End(0))?;
-                current_segment = segment;
+            let in_segment = (self.segment_entries - index % self.segment_entries) as usize;
+            let take = (entries.len() - done).min(in_segment);
+            let offset = (index % self.segment_entries) * CQ_ENTRY_LEN as u64;
+            let mut buf = Vec::with_capacity(take * CQ_ENTRY_LEN);
+            for (i, entry) in entries[done..done + take].iter().enumerate() {
+                buf.extend_from_slice(&entry.commitlog_offset.to_be_bytes());
+                buf.extend_from_slice(&entry.msg_size.to_be_bytes());
+                buf.extend_from_slice(&entry.tag_hash.to_be_bytes());
+                offsets.push(index + i as u64);
             }
-            let mut buf = [0u8; CQ_ENTRY_LEN];
-            buf[0..8].copy_from_slice(&entry.commitlog_offset.to_be_bytes());
-            buf[8..12].copy_from_slice(&entry.msg_size.to_be_bytes());
-            buf[12..20].copy_from_slice(&entry.tag_hash.to_be_bytes());
-            self.segments[segment].write_all(&buf)?;
+            Self::write_at(&self.segments[segment], offset, &buf)?;
             self.maps[segment] = None;
-            self.entries += 1;
-            offsets.push(index);
+            self.entries += take as u64;
+            done += take;
         }
         Ok(offsets)
     }
@@ -2396,6 +2451,48 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].commitlog_offset, 100);
         assert_eq!(entries[1].msg_size, 64);
+    }
+
+    #[test]
+    fn consumequeue_positional_append_after_read() {
+        let dir = temp_dir("cq-positional");
+        let mut cq = ConsumeQueue::open_with_segment(dir.join("cq"), 4).unwrap();
+        for i in 0..3i64 {
+            cq.append(CqEntry {
+                commitlog_offset: i,
+                msg_size: 1,
+                tag_hash: 0,
+            })
+            .unwrap();
+        }
+        // A read moves the shared file cursor; positional append must still
+        // land at the next entry offset (including after segment rotation).
+        assert_eq!(cq.read(0, 10).unwrap().len(), 3);
+        for i in 3..7i64 {
+            cq.append(CqEntry {
+                commitlog_offset: i,
+                msg_size: 1,
+                tag_hash: 0,
+            })
+            .unwrap();
+        }
+        cq.append_batch(&[
+            CqEntry {
+                commitlog_offset: 7,
+                msg_size: 1,
+                tag_hash: 0,
+            },
+            CqEntry {
+                commitlog_offset: 8,
+                msg_size: 1,
+                tag_hash: 0,
+            },
+        ])
+        .unwrap();
+        assert_eq!(cq.read(0, 10).unwrap().len(), 9);
+        for (index, entry) in cq.read(0, 10).unwrap().into_iter().enumerate() {
+            assert_eq!(entry.commitlog_offset, index as i64);
+        }
     }
 }
 
