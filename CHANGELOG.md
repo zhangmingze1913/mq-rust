@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.19.13 — 2026-12-17 (tag `v2.19.13`)
+
+> 验证：470 tests、矩阵 5.2.2 8/8 / 5.0.5 8/8；客户端 30/30；Perf5 10000 条
+> send 4777 TPS / recv 2066 TPS。
+
+- gRPC SyncLiteSubscription PARTIAL_ADD 应用 offset_option（OFFSET、Policy
+  MIN/MAX、TAIL_N；TIMESTAMP 忽略、LAST 不变），重置时清理组在 LMQ 的状态。
+- 新增 grpc_lite_offset_option_resets_lite_offset 测试。
+
 ## 2.19.12 — 2026-12-17 (tag `v2.19.12`)
 
 > 验证：469 tests、矩阵 5.2.2 8/8 / 5.0.5 8/8；客户端 30/30；Perf5 10000 条

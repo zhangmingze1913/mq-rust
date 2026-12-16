@@ -1005,6 +1005,23 @@ impl MessagingSvc {
 }
 
 impl MessagingSvc {
+    /// 5.5.1 LiteSubscriptionRegistryImpl.resetOffset for gRPC SyncLiteSubscription.
+    fn reset_lite_offset(&self, group: &str, lmq_topic: &str, target: i64) {
+        self.store.update_offset(group, lmq_topic, 0, target);
+        self.invisible.lock().unwrap().retain(|entry| {
+            !(entry.group == group && entry.topic == lmq_topic && entry.queue_id == 0)
+        });
+        self.acked.lock().unwrap().retain(|(g, topic, queue_id, _)| {
+            !(g == group && topic == lmq_topic && *queue_id == 0)
+        });
+        self.delivery_attempts
+            .lock()
+            .unwrap()
+            .retain(|(g, topic, queue_id, _), _| {
+                !(g == group && topic == lmq_topic && *queue_id == 0)
+            });
+    }
+
     /// Move an over-attempted message to its group's DLQ topic and report
     /// whether the copy succeeded.
     fn write_dead_letter(
@@ -2151,9 +2168,42 @@ impl MessagingService for MessagingSvc {
             }
             _ => "PARTIAL_ADD",
         };
+        let lite_topic_set = request.lite_topic_set.clone();
+        let offset_option = request.offset_option;
         let bound =
             self.store
-                .sync_lite_subscription(&group, &bind_topic, action, &request.lite_topic_set);
+                .sync_lite_subscription(&group, &bind_topic, action, &lite_topic_set);
+        if action == "PARTIAL_ADD" {
+            if let Some(option) = offset_option {
+                for lite in &lite_topic_set {
+                    let lmq = mq_lite::encode_lite_lmq_topic(&bind_topic, lite);
+                    let current = self.store.query_offset(&group, &lmq, 0);
+                    let target = match &option.offset_type {
+                        Some(messaging::offset_option::OffsetType::Policy(policy)) => {
+                            if *policy == messaging::offset_option::Policy::Min as i32 {
+                                Some(0)
+                            } else if *policy == messaging::offset_option::Policy::Max as i32 {
+                                Some(self.store.max_offset(&lmq, 0))
+                            } else {
+                                None
+                            }
+                        }
+                        Some(messaging::offset_option::OffsetType::Offset(offset)) => {
+                            Some((*offset).max(0))
+                        }
+                        Some(messaging::offset_option::OffsetType::TailN(tail)) => {
+                            Some((current - *tail).max(0))
+                        }
+                        Some(messaging::offset_option::OffsetType::Timestamp(_)) | None => None,
+                    };
+                    if let Some(target) = target {
+                        if target != current {
+                            self.reset_lite_offset(&group, &lmq, target);
+                        }
+                    }
+                }
+            }
+        }
         tracing::info!(
             group,
             bind_topic,

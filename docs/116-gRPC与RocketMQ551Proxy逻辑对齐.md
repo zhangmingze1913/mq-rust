@@ -90,6 +90,9 @@
     **2.19.12 增强**：LMQ 名改为 5.5.1 `LiteUtil.toLmqName` 的
     `%LMQ%$<bindTopic>$<liteTopic>`，不同 bind topic 的同名 lite topic 相互隔离；
     `*` 通配符只枚举当前 bind topic 的 LiteTopic LMQ 队列。
+    **2.19.13 增强**：SyncLiteSubscription 的 PARTIAL_ADD 应用 `offset_option`，
+    支持 OFFSET、Policy MIN/MAX、TAIL_N（TIMESTAMP 忽略、Policy LAST 不变），
+    重置时会清理该组在该 LMQ 队列的 invisible/acked/attempt 状态。
 11. **Heartbeat / Settings 严格化（2.19.10）**：Telemetry 按 client_id 保存 Settings；
     Heartbeat 必须已收到 Settings，否则返回 `UNRECOGNIZED_CLIENT_TYPE`；类型以
     Settings.client_type 为准（不再使用 Heartbeat 请求字段）；消费者类型校验 group
@@ -98,20 +101,21 @@
 
 ## 3. 测试
 
-- `grpc_messaging` 共 38 tests：新增
+- `grpc_messaging` 共 39 tests：新增
   `grpc_validation_codes_match_rocketmq_5_5_1`、
   `grpc_send_validation_codes_match_5_5_1`、`grpc_receive_polling_errors_and_auto_renew_match_5_5_1`、
   `grpc_max_attempts_moves_message_to_dlq`、`grpc_delay_message_reports_type_and_due_time`、
   `grpc_topic_message_type_limits_accepted_types`、
   `grpc_lite_consumer_filters_subscribed_lite_topics`、
-  `grpc_lite_lmq_isolated_by_bind_topic` 与 GZIP body_encoding 断言；
+  `grpc_lite_lmq_isolated_by_bind_topic`、`grpc_lite_offset_option_resets_lite_offset`
+  与 GZIP body_encoding 断言；
 - `java-matrix5` 5.2.2 **8/8**（含官方 LiteSimpleConsumer 场景）、5.0.5 **8/8**
   （5.0.5 无 lite API，该场景 skipped）；
 - `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
 - Perf5（Java 5.2.2，TLS，1KB）：3000 条 `send` 1973 / `recv` 1510 TPS；
-  10000 条 `send` 4791 / `recv` 2023 TPS，全部 `unique=expected`、
+  10000 条 `send` 4777 / `recv` 2066 TPS，全部 `unique=expected`、
   `empty_rounds=0`；
-- workspace tests 469 passed。
+- workspace tests 470 passed。
 
 ## 4. 尚未对齐/说明
 
@@ -119,8 +123,8 @@
   自动创建的主题继续保持宽松；
 - PRIORITY/LITE 类型与字段已支持；PRIORITY 按 5.5.1 broker queueId 映射；gRPC
   lite 消费者已使用 `%LMQ%$<bindTopic>$<liteTopic>` 多分发与每 lite topic 独立组偏移；
-  剩余差异：remoting 发送路径尚未 LMQ 多分发、SyncLiteSubscription 的 offsetOption
-  尚未应用；
+  剩余差异：remoting 发送路径与 remoting POP_LITE 仍使用旧 `%LMQ%<lite>`
+  命名且未做 LiteTopic LMQ 多分发；offsetOption 仅在 gRPC SyncLiteSubscription 生效；
 - 部分校验错误在 5.5.1 通过顶层 gRPC 异常返回，mq-rs 使用响应内 status/entry status；
   官方客户端均可识别；
 - broker 仅记录/回传 GZIP 标记，不做解压/重压缩（与 5.5.1 proxy 一致）；

@@ -5926,3 +5926,178 @@ fn grpc_lite_lmq_isolated_by_bind_topic() {
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+
+#[test]
+fn grpc_lite_offset_option_resets_lite_offset() {
+    let dir = temp_dir("grpc-lite-offset-option");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, remoting, grpc) =
+        spawn_broker_retry(&dir, &[("MQ_GRPC_LONG_POLL_MS", "200")]);
+    create_topic_with_attributes(remoting, "grpc-lite-offset-topic", "+message.type=LITE");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+    let group = "grpc-lite-offset-group";
+    let topic = "grpc-lite-offset-topic";
+    let resource = |name: &str| Resource {
+        resource_namespace: String::new(),
+        name: name.into(),
+    };
+    let with_client_id = |payload| {
+        let mut request = tonic::Request::new(payload);
+        request
+            .metadata_mut()
+            .insert("x-mq-client-id", "lite-offset-client".parse().unwrap());
+        request
+    };
+    register_settings(
+        &runtime,
+        &mut client,
+        "lite-offset-client",
+        ClientType::LiteSimpleConsumer as i32,
+    );
+    let heartbeat = runtime
+        .block_on(client.heartbeat(with_client_id(HeartbeatRequest {
+            group: Some(resource(group)),
+            client_type: ClientType::LiteSimpleConsumer as i32,
+        })))
+        .expect("heartbeat")
+        .into_inner();
+    assert_eq!(heartbeat.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let send_lite = |id: &str, body: &[u8]| SendMessageRequest {
+        messages: vec![Message {
+            topic: Some(resource(topic)),
+            body: body.to_vec(),
+            system_properties: Some(SystemProperties {
+                message_id: id.into(),
+                lite_topic: Some("lite-a".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }],
+    };
+    for (id, body) in [
+        ("off-0", b"off-0".as_slice()),
+        ("off-1", b"off-1".as_slice()),
+        ("off-2", b"off-2".as_slice()),
+    ] {
+        let response = runtime
+            .block_on(client.send_message(send_lite(id, body)))
+            .expect("send lite")
+            .into_inner();
+        assert_eq!(
+            response.entries[0].status.as_ref().unwrap().code,
+            Code::Ok as i32
+        );
+    }
+
+    let sync = |runtime: &tokio::runtime::Runtime,
+                client: &mut MessagingServiceClient<tonic::transport::Channel>,
+                offset_option: mq_broker::grpc::messaging::OffsetOption| {
+        let request = SyncLiteSubscriptionRequest {
+            action: mq_broker::grpc::messaging::LiteSubscriptionAction::PartialAdd as i32,
+            topic: Some(resource(topic)),
+            group: Some(resource(group)),
+            lite_topic_set: vec!["lite-a".into()],
+            version: Some(1),
+            offset_option: Some(offset_option),
+        };
+        runtime
+            .block_on(client.sync_lite_subscription(request))
+            .expect("sync lite")
+            .into_inner()
+    };
+    use mq_broker::grpc::messaging::offset_option::{OffsetType, Policy};
+    let synced = sync(
+        &runtime,
+        &mut client,
+        mq_broker::grpc::messaging::OffsetOption {
+            offset_type: Some(OffsetType::Offset(1)),
+        },
+    );
+    assert_eq!(synced.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let receive = |runtime: &tokio::runtime::Runtime,
+                   client: &mut MessagingServiceClient<tonic::transport::Channel>| {
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            let mut request = tonic::Request::new(ReceiveMessageRequest {
+                long_polling_timeout: None,
+                attempt_id: String::new(),
+                group: Some(resource(group)),
+                message_queue: Some(MessageQueue {
+                    topic: Some(resource(topic)),
+                    id: 0,
+                    ..Default::default()
+                }),
+                filter_expression: None,
+                batch_size: 1,
+                invisible_duration: Some(prost_types::Duration {
+                    seconds: 60,
+                    nanos: 0,
+                }),
+                auto_renew: false,
+            });
+            request
+                .metadata_mut()
+                .insert("x-mq-client-id", "lite-offset-client".parse().unwrap());
+            let mut stream = runtime
+                .block_on(client.receive_message(request))
+                .expect("receive")
+                .into_inner();
+            let mut found = None;
+            while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+                if let Some(Content::Message(message)) = frame.content {
+                    found = Some(message);
+                }
+            }
+            if let Some(message) = found {
+                return message;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "lite message with offset option not delivered"
+            );
+        }
+    };
+    let first = receive(&runtime, &mut client);
+    assert_eq!(first.body, b"off-1");
+    let properties = first.system_properties.as_ref().unwrap();
+    let ack = runtime
+        .block_on(client.ack_message(AckMessageRequest {
+            group: Some(resource(group)),
+            topic: Some(resource(topic)),
+            entries: vec![AckMessageEntry {
+                message_id: properties.message_id.clone(),
+                receipt_handle: properties.receipt_handle.clone().unwrap_or_default(),
+                lite_topic: Some("lite-a".into()),
+            }],
+        }))
+        .expect("ack")
+        .into_inner();
+    assert_eq!(ack.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let synced = sync(
+        &runtime,
+        &mut client,
+        mq_broker::grpc::messaging::OffsetOption {
+            offset_type: Some(OffsetType::Policy(Policy::Min as i32)),
+        },
+    );
+    assert_eq!(synced.status.as_ref().unwrap().code, Code::Ok as i32);
+    let second = receive(&runtime, &mut client);
+    assert_eq!(second.body, b"off-0");
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
