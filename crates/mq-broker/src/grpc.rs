@@ -433,6 +433,30 @@ fn grpc_has_control(text: &str) -> bool {
     text.chars().any(|ch| ch.is_control())
 }
 
+fn grpc_send_message_type_name(system: &messaging::SystemProperties, now: i64) -> &'static str {
+    if system.message_type == messaging::MessageType::Transaction as i32 {
+        "TRANSACTION"
+    } else if delay_due_ms(system, now).is_some() {
+        "DELAY"
+    } else if system
+        .message_group
+        .as_deref()
+        .is_some_and(|group| !group.is_empty())
+    {
+        "FIFO"
+    } else if system.priority.is_some() {
+        "PRIORITY"
+    } else if system
+        .lite_topic
+        .as_deref()
+        .is_some_and(|lite_topic| !lite_topic.is_empty())
+    {
+        "LITE"
+    } else {
+        "NORMAL"
+    }
+}
+
 fn grpc_validate_send_message(
     user: &std::collections::HashMap<String, String>,
     system: &messaging::SystemProperties,
@@ -1186,6 +1210,56 @@ impl MessagingService for MessagingSvc {
                 entries: Vec::new(),
             }));
         }
+        // 5.5.1 SendMessageActivity validates every message before sending;
+        // the first validation failure aborts the whole request with a
+        // response-level Status and no entries.
+        let validation_now = mq_common::now_ms();
+        for message in &messages {
+            let topic = message
+                .topic
+                .as_ref()
+                .map(|topic| topic.name.as_str())
+                .unwrap_or_default();
+            if topic.is_empty() {
+                return Ok(Response::new(messaging::SendMessageResponse {
+                    status: Some(grpc_status(
+                        messaging::Code::IllegalTopic,
+                        "topic is required",
+                    )),
+                    entries: Vec::new(),
+                }));
+            }
+            if let Some(error) = grpc_validate_topic(topic) {
+                return Ok(Response::new(messaging::SendMessageResponse {
+                    status: Some(grpc_status(messaging::Code::IllegalTopic, error)),
+                    entries: Vec::new(),
+                }));
+            }
+            let system = message.system_properties.clone().unwrap_or_default();
+            if let Some((code, error)) = grpc_validate_send_message(
+                &message.user_properties,
+                &system,
+                message.body.len(),
+                validation_now,
+            ) {
+                return Ok(Response::new(messaging::SendMessageResponse {
+                    status: Some(grpc_status(code, error)),
+                    entries: Vec::new(),
+                }));
+            }
+            let message_type_name = grpc_send_message_type_name(&system, validation_now);
+            if !self.store.topic_accepts_message_type(topic, message_type_name) {
+                return Ok(Response::new(messaging::SendMessageResponse {
+                    status: Some(grpc_status(
+                        messaging::Code::MessagePropertyConflictWithType,
+                        format!(
+                            "message type not match with topic message type, topic={topic} messageType={message_type_name}"
+                        ),
+                    )),
+                    entries: Vec::new(),
+                }));
+            }
+        }
         let mut entries = Vec::with_capacity(messages.len());
         for message in messages {
             let topic = message
@@ -1193,71 +1267,9 @@ impl MessagingService for MessagingSvc {
                 .as_ref()
                 .map(|topic| topic.name.clone())
                 .unwrap_or_default();
-            if topic.is_empty() {
-                entries.push(messaging::SendResultEntry {
-                    status: Some(grpc_status(
-                        messaging::Code::IllegalTopic,
-                        "topic is required",
-                    )),
-                    ..Default::default()
-                });
-                continue;
-            }
             let system = message.system_properties.clone().unwrap_or_default();
-            if let Some(error) = grpc_validate_topic(&topic) {
-                entries.push(messaging::SendResultEntry {
-                    status: Some(grpc_status(messaging::Code::IllegalTopic, error)),
-                    ..Default::default()
-                });
-                continue;
-            }
             let now = mq_common::now_ms();
-            if let Some((code, error)) =
-                grpc_validate_send_message(&message.user_properties, &system, message.body.len(), now)
-            {
-                entries.push(messaging::SendResultEntry {
-                    status: Some(grpc_status(code, error)),
-                    ..Default::default()
-                });
-                continue;
-            }
-            let message_type_name = if system.message_type == messaging::MessageType::Transaction as i32
-            {
-                "TRANSACTION"
-            } else if delay_due_ms(&system, now).is_some() {
-                "DELAY"
-            } else if system
-                .message_group
-                .as_deref()
-                .is_some_and(|group| !group.is_empty())
-            {
-                "FIFO"
-            } else if system.priority.is_some() {
-                "PRIORITY"
-            } else if system
-                .lite_topic
-                .as_deref()
-                .is_some_and(|lite_topic| !lite_topic.is_empty())
-            {
-                "LITE"
-            } else {
-                "NORMAL"
-            };
-            if !self
-                .store
-                .topic_accepts_message_type(&topic, message_type_name)
-            {
-                entries.push(messaging::SendResultEntry {
-                    status: Some(grpc_status(
-                        messaging::Code::MessagePropertyConflictWithType,
-                        format!(
-                            "message type not match with topic message type, topic={topic} messageType={message_type_name}"
-                        ),
-                    )),
-                    ..Default::default()
-                });
-                continue;
-            }
+            let message_type_name = grpc_send_message_type_name(&system, now);
             let msg_id = if system.message_id.is_empty() {
                 mq_protocol::message::new_msg_id()
             } else {

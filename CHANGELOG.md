@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.22 — 2026-12-17 (tag `v2.19.22`)
+
+- SendMessage 校验失败对齐 5.5.1：整批预校验，任一失败返回顶层 Status 且 entries 为空；
+  写入阶段错误保留 entry + 顶层 Status。
+
 ## 2.19.21 — 2026-12-17 (tag `v2.19.21`)
 
 - 性能复测（无业务改动）：Remoting async 中位 24,378（单次 25,100）/ sync 中位

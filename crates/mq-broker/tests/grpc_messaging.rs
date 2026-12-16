@@ -295,7 +295,7 @@ fn grpc_send_message_stores_the_message() {
         .expect("send_message bad")
         .into_inner();
     assert_eq!(
-        bad_response.entries[0].status.as_ref().unwrap().code,
+        bad_response.status.as_ref().unwrap().code,
         Code::IllegalTopic as i32
     );
 
@@ -362,7 +362,7 @@ fn grpc_receive_and_ack_advance_the_consumer_offset() {
             .expect("send")
             .into_inner();
         assert_eq!(
-            response.entries[0].status.as_ref().unwrap().code,
+            response.status.as_ref().unwrap().code,
             Code::Ok as i32
         );
     }
@@ -1896,7 +1896,7 @@ fn grpc_forward_to_dead_letter_queue() {
         .expect("send")
         .into_inner();
     assert_eq!(
-        sent.entries[0].status.as_ref().unwrap().code,
+        sent.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
 
@@ -2055,7 +2055,7 @@ fn grpc_offsets_query_and_update() {
             .expect("send")
             .into_inner();
         assert_eq!(
-            sent.entries[0].status.as_ref().unwrap().code,
+            sent.status.as_ref().unwrap().code,
             Code::Ok as i32
         );
     }
@@ -2210,7 +2210,7 @@ fn grpc_pull_message_by_offset() {
             .expect("send")
             .into_inner();
         assert_eq!(
-            sent.entries[0].status.as_ref().unwrap().code,
+            sent.status.as_ref().unwrap().code,
             Code::Ok as i32
         );
     }
@@ -2782,7 +2782,7 @@ fn grpc_authentication_required() {
         .expect("signed request")
         .into_inner();
     assert_eq!(
-        sent.entries[0].status.as_ref().unwrap().code,
+        sent.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
 
@@ -2891,7 +2891,7 @@ fn grpc_topic_authorization() {
         .expect("writer can send")
         .into_inner();
     assert_eq!(
-        sent.entries[0].status.as_ref().unwrap().code,
+        sent.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
 
@@ -3167,7 +3167,7 @@ fn grpc_acl_hot_reload_and_ack_group_authz() {
         .expect("first send")
         .into_inner();
     assert_eq!(
-        sent.entries[0].status.as_ref().unwrap().code,
+        sent.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
 
@@ -3391,7 +3391,7 @@ fn grpc_receive_long_polls_until_a_message_arrives() {
         .expect("send")
         .into_inner();
     assert_eq!(
-        sent.entries[0].status.as_ref().unwrap().code,
+        sent.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
 
@@ -3538,7 +3538,7 @@ fn grpc_delivery_attempt_grows_after_invisible_duration_change() {
         .expect("send")
         .into_inner();
     assert_eq!(
-        sent.entries[0].status.as_ref().unwrap().code,
+        sent.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
 
@@ -3697,7 +3697,7 @@ fn grpc_forward_message_to_dlq_stores_it_in_dlq_topic() {
         .expect("send")
         .into_inner();
     assert_eq!(
-        sent.entries[0].status.as_ref().unwrap().code,
+        sent.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
 
@@ -3843,7 +3843,7 @@ fn grpc_message_group_round_trips() {
         .expect("send")
         .into_inner();
     assert_eq!(
-        sent.entries[0].status.as_ref().unwrap().code,
+        sent.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
 
@@ -3938,7 +3938,7 @@ fn grpc_fifo_consumer_does_not_skip_an_invisible_head() {
             .expect("send")
             .into_inner();
         assert_eq!(
-            sent.entries[0].status.as_ref().unwrap().code,
+            sent.status.as_ref().unwrap().code,
             Code::Ok as i32
         );
     }
@@ -4074,7 +4074,7 @@ fn grpc_ack_keeps_the_commit_contiguous() {
             .expect("send")
             .into_inner();
         assert_eq!(
-            response.entries[0].status.as_ref().unwrap().code,
+            response.status.as_ref().unwrap().code,
             Code::Ok as i32
         );
     }
@@ -4256,7 +4256,7 @@ fn grpc_validation_codes_match_rocketmq_5_5_1() {
         .expect("send system topic")
         .into_inner();
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::IllegalTopic as i32
     );
 
@@ -4266,7 +4266,7 @@ fn grpc_validation_codes_match_rocketmq_5_5_1() {
         .expect("send bad tag")
         .into_inner();
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::IllegalMessageTag as i32
     );
 
@@ -4284,7 +4284,7 @@ fn grpc_validation_codes_match_rocketmq_5_5_1() {
         .expect("send too-far delay")
         .into_inner();
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::IllegalDeliveryTime as i32
     );
 
@@ -4294,7 +4294,7 @@ fn grpc_validation_codes_match_rocketmq_5_5_1() {
         .expect("send valid")
         .into_inner();
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
 
@@ -4578,13 +4578,17 @@ fn grpc_send_validation_codes_match_5_5_1() {
         ),
     );
     assert_eq!(
-        resp.entries[0].status.as_ref().unwrap().code,
+        resp.status.as_ref().unwrap().code,
         Code::MessageBodyEmpty as i32
     );
     assert_eq!(
         resp.status.as_ref().unwrap().code,
         Code::MessageBodyEmpty as i32,
         "5.5.1 reports the first send validation error at response level"
+    );
+    assert!(
+        resp.entries.is_empty(),
+        "5.5.1 returns no entries for a validation failure"
     );
 
     // Empty message id -> ILLEGAL_MESSAGE_ID.
@@ -4599,7 +4603,7 @@ fn grpc_send_validation_codes_match_5_5_1() {
         ),
     );
     assert_eq!(
-        resp.entries[0].status.as_ref().unwrap().code,
+        resp.status.as_ref().unwrap().code,
         Code::IllegalMessageId as i32
     );
 
@@ -4620,7 +4624,7 @@ fn grpc_send_validation_codes_match_5_5_1() {
         ),
     );
     assert_eq!(
-        resp.entries[0].status.as_ref().unwrap().code,
+        resp.status.as_ref().unwrap().code,
         Code::IllegalMessagePropertyKey as i32
     );
 
@@ -4640,7 +4644,7 @@ fn grpc_send_validation_codes_match_5_5_1() {
         ),
     );
     assert_eq!(
-        resp.entries[0].status.as_ref().unwrap().code,
+        resp.status.as_ref().unwrap().code,
         Code::IllegalLiteTopic as i32
     );
 
@@ -4662,7 +4666,7 @@ fn grpc_send_validation_codes_match_5_5_1() {
         ),
     );
     assert_eq!(
-        resp.entries[0].status.as_ref().unwrap().code,
+        resp.status.as_ref().unwrap().code,
         Code::MessagePropertiesTooLarge as i32
     );
 
@@ -4686,7 +4690,7 @@ fn grpc_send_validation_codes_match_5_5_1() {
         ),
     );
     assert_eq!(
-        resp.entries[0].status.as_ref().unwrap().code,
+        resp.status.as_ref().unwrap().code,
         Code::BadRequest as i32
     );
 
@@ -4710,7 +4714,7 @@ fn grpc_send_validation_codes_match_5_5_1() {
         ),
     );
     assert_eq!(
-        resp.entries[0].status.as_ref().unwrap().code,
+        resp.status.as_ref().unwrap().code,
         Code::BadRequest as i32
     );
 
@@ -4770,7 +4774,7 @@ fn grpc_send_validation_codes_match_5_5_1() {
         ),
     );
     assert_eq!(
-        resp.entries[0].status.as_ref().unwrap().code,
+        resp.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
 
@@ -4790,7 +4794,7 @@ fn grpc_send_validation_codes_match_5_5_1() {
         ),
     );
     assert_eq!(
-        resp.entries[0].status.as_ref().unwrap().code,
+        resp.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
     let mut stream = runtime
@@ -4935,7 +4939,7 @@ fn grpc_receive_polling_errors_and_auto_renew_match_5_5_1() {
         .expect("send")
         .into_inner();
     assert_eq!(
-        sent.entries[0].status.as_ref().unwrap().code,
+        sent.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
     let mut stream = runtime
@@ -5009,7 +5013,7 @@ fn grpc_max_attempts_moves_message_to_dlq() {
         .expect("send")
         .into_inner();
     assert_eq!(
-        sent.entries[0].status.as_ref().unwrap().code,
+        sent.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
 
@@ -5162,7 +5166,7 @@ fn grpc_delay_message_reports_type_and_due_time() {
         .expect("send")
         .into_inner();
     assert_eq!(
-        sent.entries[0].status.as_ref().unwrap().code,
+        sent.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
     assert!(!sent.entries[0].recall_handle.is_empty());
@@ -5393,7 +5397,7 @@ fn grpc_topic_message_type_limits_accepted_types() {
         make_send("grpc-typed-fifo-topic", "typed-normal-on-fifo", None),
     );
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::MessagePropertyConflictWithType as i32
     );
     let response = send(
@@ -5402,7 +5406,7 @@ fn grpc_topic_message_type_limits_accepted_types() {
         make_send("grpc-typed-fifo-topic", "typed-fifo", Some("g1")),
     );
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
 
@@ -5413,7 +5417,7 @@ fn grpc_topic_message_type_limits_accepted_types() {
         make_send("grpc-typed-normal-topic", "typed-fifo-on-normal", Some("g1")),
     );
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::MessagePropertyConflictWithType as i32
     );
     let response = send(
@@ -5422,7 +5426,7 @@ fn grpc_topic_message_type_limits_accepted_types() {
         make_send("grpc-typed-normal-topic", "typed-normal", None),
     );
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
 
@@ -5433,7 +5437,7 @@ fn grpc_topic_message_type_limits_accepted_types() {
         make_send("grpc-admin-default-topic", "default-fifo", Some("g1")),
     );
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::MessagePropertyConflictWithType as i32
     );
     let response = send(
@@ -5442,7 +5446,7 @@ fn grpc_topic_message_type_limits_accepted_types() {
         make_send("grpc-admin-default-topic", "default-normal", None),
     );
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
 
@@ -5469,7 +5473,7 @@ fn grpc_topic_message_type_limits_accepted_types() {
         make_send("grpc-auto-default-topic", "auto-default-fifo", Some("g1")),
     );
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::MessagePropertyConflictWithType as i32
     );
     let response = send(
@@ -5478,7 +5482,7 @@ fn grpc_topic_message_type_limits_accepted_types() {
         make_send("grpc-auto-default-topic", "auto-default-normal", None),
     );
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
 
@@ -5503,7 +5507,7 @@ fn grpc_topic_message_type_limits_accepted_types() {
         make_send("grpc-typed-priority-topic", "typed-normal-on-priority", None),
     );
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::MessagePropertyConflictWithType as i32
     );
     let response = send(
@@ -5512,7 +5516,7 @@ fn grpc_topic_message_type_limits_accepted_types() {
         make_priority("grpc-typed-priority-topic", "typed-priority", 3),
     );
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
     let priority_message = receive_one(
@@ -5547,7 +5551,7 @@ fn grpc_topic_message_type_limits_accepted_types() {
         make_send("grpc-typed-lite-topic", "typed-normal-on-lite", None),
     );
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::MessagePropertyConflictWithType as i32
     );
     let response = send(
@@ -5556,7 +5560,7 @@ fn grpc_topic_message_type_limits_accepted_types() {
         make_lite("grpc-typed-lite-topic", "typed-lite", "lite-1"),
     );
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
     let lite_message = receive_one(
@@ -5645,7 +5649,7 @@ fn grpc_lite_consumer_filters_subscribed_lite_topics() {
             .expect("send lite")
             .into_inner();
         assert_eq!(
-            response.entries[0].status.as_ref().unwrap().code,
+            response.status.as_ref().unwrap().code,
             Code::Ok as i32
         );
     }
@@ -5749,7 +5753,7 @@ fn grpc_lite_consumer_filters_subscribed_lite_topics() {
         .expect("send lite c")
         .into_inner();
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
     let second_batch = collect_messages(&runtime, &mut client, receive());
@@ -5842,7 +5846,7 @@ fn grpc_lite_lmq_isolated_by_bind_topic() {
             .expect("send lite")
             .into_inner();
         assert_eq!(
-            response.entries[0].status.as_ref().unwrap().code,
+            response.status.as_ref().unwrap().code,
             Code::Ok as i32
         );
     }
@@ -5988,7 +5992,7 @@ fn grpc_lite_lmq_isolated_by_bind_topic() {
         .expect("send lite x")
         .into_inner();
     assert_eq!(
-        response.entries[0].status.as_ref().unwrap().code,
+        response.status.as_ref().unwrap().code,
         Code::Ok as i32
     );
     let message_x = receive_one(&runtime, &mut client, "grpc-lite-iso-topic-b");
@@ -6076,7 +6080,7 @@ fn grpc_lite_offset_option_resets_lite_offset() {
             .expect("send lite")
             .into_inner();
         assert_eq!(
-            response.entries[0].status.as_ref().unwrap().code,
+            response.status.as_ref().unwrap().code,
             Code::Ok as i32
         );
     }
