@@ -623,6 +623,82 @@ fn remoting_pop_ack_and_change_invisible() {
     assert_eq!(offset_messages.len(), 1);
     assert_eq!(offset_messages[0].body.as_ref(), b"offset-1");
 
+    // Remoting SEND_BATCH_MESSAGE with __LITE_TOPIC: every message must also be
+    // multi-dispatched to its LiteTopic LMQ queue.
+    runtime
+        .block_on(invoke(&addr, {
+            let mut cmd = RemotingCommand::request(request_code::LITE_SUBSCRIPTION_CTL, 60);
+            cmd.body = serde_json::to_vec(&serde_json::json!({
+                "subscriptionSet": [{
+                    "action": "COMPLETE_ADD",
+                    "clientId": "lite-batch-client",
+                    "group": "lite-batch-group",
+                    "topic": lite_bind_topic,
+                    "liteTopicSet": ["lite-batch-a"],
+                }]
+            }))
+            .unwrap()
+            .into();
+            cmd
+        }))
+        .expect("lite batch subscribe");
+    let mut batch_body = Vec::new();
+    for (index, body) in ["batch-0", "batch-1"].iter().enumerate() {
+        let properties = format!("__LITE_TOPIC\u{1}lite-batch-a\u{2}UNIQ_KEY\u{1}batch-lite-{index}\u{2}");
+        let props = properties.as_bytes();
+        let total = 22 + body.len() + props.len();
+        batch_body.extend_from_slice(&(total as i32).to_be_bytes());
+        batch_body.extend_from_slice(&0i32.to_be_bytes());
+        batch_body.extend_from_slice(&0i32.to_be_bytes());
+        batch_body.extend_from_slice(&0i32.to_be_bytes());
+        batch_body.extend_from_slice(&(body.len() as i32).to_be_bytes());
+        batch_body.extend_from_slice(body.as_bytes());
+        batch_body.extend_from_slice(&(props.len() as i16).to_be_bytes());
+        batch_body.extend_from_slice(props);
+    }
+    let mut batch = RemotingCommand::request(request_code::SEND_BATCH_MESSAGE, 61);
+    batch.put_ext("a", "lite-batch-producer");
+    batch.put_ext("b", lite_bind_topic);
+    batch.put_ext("c", "TBW102");
+    batch.put_ext("d", "4");
+    batch.put_ext("e", "0");
+    batch.put_ext("f", "0");
+    batch.put_ext("g", mq_common::now_ms().to_string());
+    batch.put_ext("h", "0");
+    batch.put_ext("i", "");
+    batch.put_ext("j", "0");
+    batch.put_ext("k", "false");
+    batch.put_ext("l", "0");
+    batch.put_ext("m", "true");
+    batch.body = bytes::Bytes::from(batch_body);
+    let batch_response = runtime
+        .block_on(invoke(&addr, batch))
+        .expect("batch send lite");
+    assert_eq!(
+        batch_response.code,
+        response_code::SUCCESS,
+        "{:?}",
+        batch_response.remark
+    );
+    let mut batch_pop = RemotingCommand::request(request_code::POP_LITE_MESSAGE, 62);
+    batch_pop.put_ext("consumerGroup", "lite-batch-group");
+    batch_pop.put_ext("topic", lite_bind_topic);
+    batch_pop.put_ext("maxMsgNum", "2");
+    batch_pop.put_ext("invisibleTime", "60000");
+    batch_pop.put_ext("pollTime", "0");
+    batch_pop.put_ext("attemptId", "");
+    let batch_popped = runtime
+        .block_on(invoke(&addr, batch_pop))
+        .expect("pop lite batch");
+    let batch_messages = decode_messages(&batch_popped.body);
+    assert_eq!(batch_messages.len(), 2);
+    let batch_bodies: Vec<String> = batch_messages
+        .iter()
+        .map(|message| String::from_utf8_lossy(&message.body).to_string())
+        .collect();
+    assert!(batch_bodies.contains(&"batch-0".to_string()));
+    assert!(batch_bodies.contains(&"batch-1".to_string()));
+
     // 200074/200076: broker-wide lite info and topic -> groups reverse lookup.
     // 200074/200076：broker 级 lite 信息与 topic→groups 反查。
     let broker_info = runtime

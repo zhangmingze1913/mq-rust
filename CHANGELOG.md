@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.19.16 — 2026-12-17 (tag `v2.19.16`)
+
+> 验证：470 tests、矩阵 5.2.2 8/8 / 5.0.5 8/8；Perf5 10000 条 send 4466 TPS /
+> recv 2060 TPS。
+
+- Remoting SEND_BATCH_MESSAGE 对批次内带 __LITE_TOPIC 的消息逐条多分发到
+  %LMQ%$<bind>$<lite>；pop_e2e 增加批量 LITE 断言。
+
 ## 2.19.15 — 2026-12-17 (tag `v2.19.15`)
 
 > 验证：470 tests、矩阵 5.2.2 8/8 / 5.0.5 8/8；Perf5 10000 条 send 4967 TPS /

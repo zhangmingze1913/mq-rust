@@ -2593,6 +2593,32 @@ fn remoting_message_type(properties: &str) -> &'static str {
     }
 }
 
+/// Build the 5.5.1 LiteTopic LMQ multi-dispatch shadow for a Remoting message.
+fn build_lite_shadow(msg: &StoredMessage) -> Option<StoredMessage> {
+    let lite = mq_protocol::message::property_value(&msg.properties, "__LITE_TOPIC")?;
+    if lite.is_empty() {
+        return None;
+    }
+    let bind_topic = msg.topic.clone();
+    let mut shadow = msg.clone();
+    shadow.topic = mq_lite::encode_lite_lmq_topic(&bind_topic, &lite);
+    shadow.queue_id = 0;
+    shadow.queue_offset = 0;
+    shadow.physical_offset = 0;
+    if !shadow
+        .properties
+        .ends_with(mq_protocol::message::PROPERTY_SEPARATOR)
+    {
+        shadow
+            .properties
+            .push(mq_protocol::message::PROPERTY_SEPARATOR);
+    }
+    shadow
+        .properties
+        .push_str(&format!("__LMQ_BIND_TOPIC\u{1}{bind_topic}\u{2}"));
+    Some(shadow)
+}
+
 fn topic_message_type_conflict(config: &BrokerConfig, msg: &StoredMessage) -> bool {
     if msg.topic.starts_with("%RETRY%")
         || msg.topic.starts_with("%DLQ%")
@@ -3355,28 +3381,7 @@ async fn handle_command(
                         .ok_or_else(|| MqError::Store("DLedger applied message not found".into()))?
                 } else {
                     let bind_topic = msg.topic.clone();
-                    let lite_shadow = mq_protocol::message::property_value(
-                        &msg.properties,
-                        "__LITE_TOPIC",
-                    )
-                    .filter(|lite| !lite.is_empty())
-                    .map(|lite| {
-                        let mut shadow = msg.clone();
-                        shadow.topic = mq_lite::encode_lite_lmq_topic(&bind_topic, &lite);
-                        shadow.queue_id = 0;
-                        shadow.queue_offset = 0;
-                        shadow.physical_offset = 0;
-                        if !shadow
-                            .properties
-                            .ends_with(mq_protocol::message::PROPERTY_SEPARATOR)
-                        {
-                            shadow.properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
-                        }
-                        shadow.properties.push_str(&format!(
-                            "__LMQ_BIND_TOPIC\u{1}{bind_topic}\u{2}"
-                        ));
-                        shadow
-                    });
+                    let lite_shadow = build_lite_shadow(&msg);
                     let saved = config.store.append(msg)?;
                     if let Some(shadow) = lite_shadow {
                         if let Err(err) = config.store.append(shadow) {
@@ -3527,7 +3532,18 @@ async fn handle_command(
                         })?
                 } else {
                     {
+                        let bind_topic = msg.topic.clone();
+                        let lite_shadow = build_lite_shadow(&msg);
                         let saved = config.store.append(msg)?;
+                        if let Some(shadow) = lite_shadow {
+                            if let Err(err) = config.store.append(shadow) {
+                                tracing::warn!(
+                                    topic = %bind_topic,
+                                    %err,
+                                    "remoting batch lite LMQ multi-dispatch failed"
+                                );
+                            }
+                        }
                         config.delivery_notify.notify_waiters();
                         crate::store::MessageMeta::from(saved)
                     }

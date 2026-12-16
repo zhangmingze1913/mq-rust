@@ -100,6 +100,9 @@
     `(group, bindTopic)` 订阅并在 PARTIAL_ADD 应用 `offsetOption`
     （POLICY MIN/MAX、OFFSET、TAIL_N；TIMESTAMP 忽略），重置时清理 POP 租约；
     POP_LITE 优先按 store 的 `(group, bindTopic)` 订阅选择 LMQ 队列。
+    **2.19.16 增强**：Remoting SEND_BATCH_MESSAGE 对批次内每条带
+    `__LITE_TOPIC` 的消息同样多分发到 `%LMQ%$<bindTopic>$<liteTopic>`；
+    pop_e2e 增加批量 LITE 多分发断言。
 11. **Heartbeat / Settings 严格化（2.19.10）**：Telemetry 按 client_id 保存 Settings；
     Heartbeat 必须已收到 Settings，否则返回 `UNRECOGNIZED_CLIENT_TYPE`；类型以
     Settings.client_type 为准（不再使用 Heartbeat 请求字段）；消费者类型校验 group
@@ -120,7 +123,7 @@
   （5.0.5 无 lite API，该场景 skipped）；
 - `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
 - Perf5（Java 5.2.2，TLS，1KB）：3000 条 `send` 1973 / `recv` 1510 TPS；
-  10000 条 `send` 4967 / `recv` 2144 TPS，全部 `unique=expected`、
+  10000 条 `send` 4466 / `recv` 2060 TPS，全部 `unique=expected`、
   `empty_rounds=0`；
 - workspace tests 470 passed。
 
@@ -130,9 +133,8 @@
   自动创建的主题继续保持宽松；
 - PRIORITY/LITE 类型与字段已支持；PRIORITY 按 5.5.1 broker queueId 映射；gRPC
   lite 消费者已使用 `%LMQ%$<bindTopic>$<liteTopic>` 多分发与每 lite topic 独立组偏移；
-  剩余差异：Remoting 批量发送尚未做 LiteTopic LMQ 多分发；全局 lite 信息接口/事件
-  仍使用 group-only 旧注册表与兼容回退（POP_LITE 在带 bind topic 时读取 store 的
-  group+bind 订阅）；
+  剩余差异：全局 lite 信息接口/事件仍使用 group-only 旧注册表与兼容回退
+  （POP_LITE 在带 bind topic 时读取 store 的 group+bind 订阅）；
 - 部分校验错误在 5.5.1 通过顶层 gRPC 异常返回，mq-rs 使用响应内 status/entry status；
   官方客户端均可识别；
 - broker 仅记录/回传 GZIP 标记，不做解压/重压缩（与 5.5.1 proxy 一致）；
