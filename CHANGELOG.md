@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.19.5 — 2026-12-16 (tag `v2.19.5`)
+
+> 验证：464 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；
+> 多语言客户端 Go/Node/Python/C# 30/30；Perf5 10000 条 send 4962 TPS /
+> recv 2038 TPS。
+
+- body_digest 从 CRC32 改为 5.5.1 的 MD5（大写 32 hex，零填充）。
+- delivery_timestamp 对齐：普通消息不回传伪造时间；延迟消息按
+  TIMER_DELIVER_MS/TIMER_DELAY_SEC 计算到期时间；保留属性隔离。
+- 新增 grpc_delay_message_reports_type_and_due_time 测试。
+
 ## 2.19.4 — 2026-12-16 (tag `v2.19.4`)
 
 > 验证：463 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；

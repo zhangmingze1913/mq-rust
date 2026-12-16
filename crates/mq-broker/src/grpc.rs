@@ -12,6 +12,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use md5::Digest as _;
 use mq_protocol::message::StoredMessage;
 use tonic::{Request, Response, Status};
 
@@ -637,6 +638,7 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
     let mut trace_context = None;
     let mut is_transaction = false;
     let mut is_delay = false;
+    let mut delivery_timestamp_ms = None;
     for (key, value) in pairs {
         match key.as_str() {
             "TAGS" => tag = Some(value),
@@ -644,9 +646,25 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
             "MESSAGE_GROUP" | "__SHARDINGKEY" => message_group = Some(value),
             "TRACE_CONTEXT" => trace_context = Some(value),
             "TRAN_MSG" => is_transaction = value.eq_ignore_ascii_case("true"),
-            "TIMER_DELIVER_MS" | "TIMER_DELAY_MS" | "TIMER_DELAY_SEC" | "DELAY_LEVEL" => {
+            "TIMER_DELIVER_MS" => {
                 is_delay = true;
+                delivery_timestamp_ms = value.parse::<i64>().ok();
             }
+            "TIMER_DELAY_MS" => {
+                is_delay = true;
+                delivery_timestamp_ms = value
+                    .parse::<i64>()
+                    .ok()
+                    .map(|delay| mq_common::now_ms() + delay);
+            }
+            "TIMER_DELAY_SEC" => {
+                is_delay = true;
+                delivery_timestamp_ms = value
+                    .parse::<i64>()
+                    .ok()
+                    .map(|seconds| mq_common::now_ms() + seconds.saturating_mul(1_000));
+            }
+            "DELAY_LEVEL" => is_delay = true,
             "UNIQ_KEY" => {}
             _ => {
                 user_properties.insert(key, value);
@@ -663,12 +681,16 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
         messaging::MessageType::Normal
     };
     let receipt_handle = encode_receipt(group, &msg.topic, msg.queue_id, msg.queue_offset);
-    let mut crc = crc32fast::Hasher::new();
-    crc.update(&msg.body);
+    let mut hasher = md5::Md5::new();
+    hasher.update(&msg.body);
     let body_digest = messaging::Digest {
-        r#type: messaging::DigestType::Crc32 as i32,
-        // Java's Long.toHexString(...).toUpperCase(): uppercase, no padding.
-        checksum: format!("{:X}", crc.finalize()),
+        r#type: messaging::DigestType::Md5 as i32,
+        // 5.5.1 BinaryUtil.generateMd5: uppercase hex, zero padded.
+        checksum: hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect(),
     };
     messaging::Message {
         topic: Some(messaging::Resource {
@@ -691,7 +713,7 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
             born_host: String::new(),
             store_timestamp: Some(millis_to_timestamp(msg.store_timestamp)),
             store_host: String::new(),
-            delivery_timestamp: Some(millis_to_timestamp(mq_common::now_ms())),
+            delivery_timestamp: delivery_timestamp_ms.map(millis_to_timestamp),
             receipt_handle: Some(receipt_handle),
             queue_id: msg.queue_id,
             queue_offset: Some(msg.queue_offset),

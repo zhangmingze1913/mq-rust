@@ -9,6 +9,7 @@ rocksdb = ["mq-store/rocksdb", "mq-timer/rocksdb"]
 
 [dependencies]
 sha2 = "0.10"
+md-5 = "0.10"
 base64 = "0.22"
 mq-common = { path = "../mq-common" }
 mq-protocol = { path = "../mq-protocol" }

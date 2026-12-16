@@ -3780,6 +3780,10 @@ fn grpc_message_group_round_trips() {
     assert_eq!(properties.message_group.as_deref(), Some("group-1"));
     assert_eq!(properties.message_type, MessageType::Fifo as i32);
     assert_eq!(properties.trace_context.as_deref(), Some("trace-group-1"));
+    assert!(properties.delivery_timestamp.is_none());
+    let digest = properties.body_digest.as_ref().expect("body digest");
+    assert_eq!(digest.r#type, mq_broker::grpc::messaging::DigestType::Md5 as i32);
+    assert_eq!(digest.checksum, "46BA90C568A3D48142FE703C9AFF2230");
     assert!(
         !delivered.user_properties.contains_key("MESSAGE_GROUP")
             && !delivered.user_properties.contains_key("__SHARDINGKEY")
@@ -4981,6 +4985,112 @@ fn grpc_max_attempts_moves_message_to_dlq() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(found.is_some(), "over-attempted message must be in DLQ");
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+
+#[test]
+fn grpc_delay_message_reports_type_and_due_time() {
+    let dir = temp_dir("grpc-delay-roundtrip");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) =
+        spawn_broker_retry(&dir, &[("MQ_GRPC_LONG_POLL_MS", "200")]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let due_ms = mq_common::now_ms() + 1_000;
+    let sent = runtime
+        .block_on(client.send_message(SendMessageRequest {
+            messages: vec![Message {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "grpc-delay-roundtrip-topic".into(),
+                }),
+                body: b"delay-body".to_vec(),
+                system_properties: Some(SystemProperties {
+                    message_id: "grpc-delay-roundtrip-1".into(),
+                    delivery_timestamp: Some(prost_types::Timestamp {
+                        seconds: due_ms / 1_000,
+                        nanos: ((due_ms % 1_000) * 1_000_000) as i32,
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        }))
+        .expect("send")
+        .into_inner();
+    assert_eq!(
+        sent.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+    assert!(!sent.entries[0].recall_handle.is_empty());
+
+    let receive = || ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-delay-roundtrip-group".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-delay-roundtrip-topic".into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 1,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
+        auto_renew: false,
+    };
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let delivered = loop {
+        let mut stream = runtime
+            .block_on(client.receive_message(receive()))
+            .expect("receive")
+            .into_inner();
+        let mut found = None;
+        while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+            if let Some(Content::Message(message)) = frame.content {
+                found = Some(message);
+            }
+        }
+        if let Some(message) = found {
+            break message;
+        }
+        assert!(Instant::now() < deadline, "delayed message was not delivered");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let properties = delivered.system_properties.as_ref().unwrap();
+    assert_eq!(properties.message_type, MessageType::Delay as i32);
+    let delivery = properties
+        .delivery_timestamp
+        .as_ref()
+        .expect("delay delivery timestamp");
+    let delivery_ms = delivery.seconds * 1_000 + i64::from(delivery.nanos) / 1_000_000;
+    assert_eq!(delivery_ms, due_ms);
+    assert!(
+        !delivered.user_properties.contains_key("TIMER_DELIVER_MS")
+            && !delivered.user_properties.contains_key("DELAY_LEVEL"),
+        "delay metadata must stay system-side"
+    );
 
     let _ = child.kill();
     let _ = child.wait();

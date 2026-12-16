@@ -54,7 +54,10 @@
 6. **消息属性与类型（2.19.4）**：gRPC 发送写入 5.5.1 官方属性键
    `__SHARDINGKEY`、`TRAN_MSG=true`、`TIMER_DELIVER_MS`、`TRACE_CONTEXT`；
    消费转换按 `TopicMessageType.parseFromMessageProperty` 推断并回传
-   `message_type` 与 `trace_context`，同时不把保留键混入 user_properties。
+   `message_type` 与 `trace_context`，同时不把保留键混入 user_properties；
+   - **digest 与时间（2.19.5）**：`body_digest` 改为 5.5.1 的 MD5（大写 32 hex，
+     对齐 `BinaryUtil.generateMd5`）；`delivery_timestamp` 仅在存在 TIMER_* 属性
+     时回传，并按 `TIMER_DELIVER_MS` / `TIMER_DELAY_SEC` 计算延迟到期时间。
 7. **Telemetry Settings（2.19.2）**：协议与 5.5.1 `GrpcClientSettingsManager` 对齐，
    克隆客户端 Settings 后覆盖：
    - Producer：`publishing.max_body_size=4MB`、`validate_message_type=true`；
@@ -67,16 +70,17 @@
 
 ## 3. 测试
 
-- `grpc_messaging` 共 34 tests：新增
+- `grpc_messaging` 共 35 tests：新增
   `grpc_validation_codes_match_rocketmq_5_5_1`、
   `grpc_send_validation_codes_match_5_5_1`、`grpc_receive_polling_errors_and_auto_renew_match_5_5_1`、
-  `grpc_max_attempts_moves_message_to_dlq` 与 GZIP body_encoding 断言；
+  `grpc_max_attempts_moves_message_to_dlq`、`grpc_delay_message_reports_type_and_due_time`
+  与 GZIP body_encoding 断言；
 - `java-matrix5` 5.2.2 / 5.0.5 矩阵均 **7/7**；
 - `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
 - Perf5（Java 5.2.2，TLS，1KB）：3000 条 `send` 1973 / `recv` 1510 TPS；
-  10000 条 `send` 4911 / `recv` 2260 TPS，全部 `unique=expected`、
+  10000 条 `send` 4962 / `recv` 2038 TPS，全部 `unique=expected`、
   `empty_rounds=0`；
-- workspace tests 463 passed。
+- workspace tests 464 passed。
 
 ## 4. 尚未对齐/说明
 
@@ -86,6 +90,5 @@
 - Lite topic、priority 等较新 SystemProperties 字段与完整 lite 订阅未实现；
 - 部分校验错误在 5.5.1 通过顶层 gRPC 异常返回，mq-rs 使用响应内 status/entry status；
   官方客户端均可识别；
-- body_digest 目前使用 CRC32（5.5.1 使用 MD5），官方客户端均支持；
 - broker 仅记录/回传 GZIP 标记，不做解压/重压缩；
 - heartbeat 在 5.5.1 需要已有客户端 Settings，mq-rs 更宽松地接受。
