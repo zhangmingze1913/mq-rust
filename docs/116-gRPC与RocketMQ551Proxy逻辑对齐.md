@@ -118,8 +118,8 @@
 12. **SendMessage 错误顶层 Status（2.19.20/2.19.22）**：gRPC SendMessage 先对整批
     消息做校验（topic、body、message_id、属性、类型冲突等），任一失败立即返回顶层
     Status 且 entries 为空（对齐 5.5.1 `SendMessageActivity`）；空请求与混合 topic
-    仍返回顶层 `MESSAGE_CORRUPTED`。写入阶段（broker 错误）仍保留 entry status 与
-    顶层 status，官方 5.x 客户端同时检查两层（Java `SendReceiptImpl`）。
+    仍返回顶层 `MESSAGE_CORRUPTED`；broker 写入阶段错误也返回顶层 Status 且 entries
+    为空（2.19.23），成功发送才返回 entries。
 
 ## 3. 测试
 
@@ -152,10 +152,9 @@
   （5.5.1 一致）；`MQ_DEFAULT_TOPIC_MESSAGE_TYPE` 可回退 MIXED；
 - PRIORITY/LITE 类型与字段已支持；PRIORITY 按 5.5.1 broker queueId 映射；gRPC
   lite 消费者已使用 `%LMQ%$<bindTopic>$<liteTopic>` 多分发与每 lite topic 独立组偏移；
-  剩余差异：旧 group-only lite 注册表仅保留无 bind topic 的兼容回退与事件通知，
-  信息接口与 POP_LITE 主路径均读取 store 的 group+bind 订阅；
-- 5.5.1 校验失败以响应顶层 Status 返回且 entries 为空，mq-rs 校验失败已对齐
-  （entries 为空）；仅 broker 写入阶段错误额外保留逐消息 entry status；
+- 旧 group-only lite 注册表仅用于配额/事件账本；POP_LITE/ACK_LITE 必须提供 bind
+  topic（缺失时返回 SYSTEM_ERROR）；信息接口与消费主路径均读取 store；
+- SendMessage 校验失败与写入失败均返回顶层 Status、entries 为空（5.5.1 一致）；
 - broker 仅记录/回传 GZIP 标记，不做解压/重压缩（与 5.5.1 proxy 一致）；
 - Heartbeat 已要求 Telemetry Settings；producer 的 topic 注册仅用于连接列表展示，
   mq-rs 未持久化 producer topic 集合。

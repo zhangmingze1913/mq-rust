@@ -1377,27 +1377,21 @@ impl MessagingService for MessagingSvc {
                         recall_handle: String::new(),
                     });
                 }
-                Err(err) => entries.push(messaging::SendResultEntry {
-                    status: Some(grpc_status(
-                        messaging::Code::InternalServerError,
-                        err.to_string(),
-                    )),
-                    message_id: msg_id,
-                    ..Default::default()
-                }),
+                Err(err) => {
+                    // 5.5.1 reports a broker send failure as the response-level
+                    // Status only (no entries).
+                    return Ok(Response::new(messaging::SendMessageResponse {
+                        status: Some(grpc_status(
+                            messaging::Code::InternalServerError,
+                            err.to_string(),
+                        )),
+                        entries: Vec::new(),
+                    }));
+                }
             }
         }
-        // 5.5.1 proxy reports validation/send exceptions as the response-level
-        // Status. Keep per-entry statuses too (all 5.x clients inspect both),
-        // but surface the first error at the top level.
-        let status = entries
-            .iter()
-            .filter_map(|entry| entry.status.as_ref())
-            .find(|status| status.code != messaging::Code::Ok as i32)
-            .cloned()
-            .unwrap_or_else(status_ok);
         Ok(Response::new(messaging::SendMessageResponse {
-            status: Some(status),
+            status: Some(status_ok()),
             entries,
         }))
     }

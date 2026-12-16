@@ -4591,6 +4591,27 @@ fn grpc_send_validation_codes_match_5_5_1() {
         "5.5.1 returns no entries for a validation failure"
     );
 
+    // Queue index out of range fails at broker append: top-level error, no entries.
+    let resp = send(
+        &runtime,
+        &mut client,
+        request(
+            b"body",
+            SystemProperties {
+                message_id: "v-bad-queue".into(),
+                queue_id: 99,
+                ..Default::default()
+            },
+            HashMap::new(),
+            "grpc-send-validation-topic",
+        ),
+    );
+    assert_eq!(
+        resp.status.as_ref().unwrap().code,
+        Code::InternalServerError as i32
+    );
+    assert!(resp.entries.is_empty());
+
     // Empty message id -> ILLEGAL_MESSAGE_ID.
     let resp = send(
         &runtime,

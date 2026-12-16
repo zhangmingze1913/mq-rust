@@ -2243,11 +2243,13 @@ fn handle_ack_lite_message(
         );
     };
     let bind_topic = pop_ext(ext, "topic");
-    let topic = if bind_topic.is_empty() {
-        mq_lite::encode_lmq_topic(&lite_topic)
-    } else {
-        mq_lite::encode_lite_lmq_topic(&bind_topic, &lite_topic)
-    };
+    if bind_topic.is_empty() {
+        return Ok(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("topic is required"),
+        );
+    }
+    let topic = mq_lite::encode_lite_lmq_topic(&bind_topic, &lite_topic);
     let attempt = pop_ext(ext, "attemptId");
     let key = crate::pop::LeaseKey::new(&group, &topic, extra.queue_id, extra.msg_offset);
     let acked = pop_leases().ack_with_attempt(&key, &attempt, std::time::Instant::now());
@@ -2276,24 +2278,22 @@ async fn handle_pop_lite_message(
     let attempt = pop_ext(ext, "attemptId");
     let poll = pop_ext_i64(ext, "pollTime", 0);
     let bind_topic = pop_ext(ext, "topic");
+    if bind_topic.is_empty() {
+        return Ok(
+            RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                .with_remark("topic is required"),
+        );
+    }
     let now = std::time::Instant::now();
     let pop_time = mq_common::now_ms();
     revive_pop_leases(&config.store, now);
-    let lite_topics = if bind_topic.is_empty() {
-        lite_subscriptions().subscriptions(&group)
-    } else {
-        config.store.lite_subscriptions(&group, &bind_topic)
-    };
+    let lite_topics = config.store.lite_subscriptions(&group, &bind_topic);
     // Collect candidates from every subscribed lite queue, then merge by store
     // timestamp so one busy lite topic cannot starve the others.
     // 从全部订阅 lite 队列收集候选，再按存储时间合并，避免单个繁忙 lite topic 饿死其他。
     let mut candidates: Vec<mq_protocol::message::StoredMessage> = Vec::new();
     for lite in &lite_topics {
-        let topic = if bind_topic.is_empty() {
-            mq_lite::encode_lmq_topic(lite)
-        } else {
-            mq_lite::encode_lite_lmq_topic(&bind_topic, lite)
-        };
+        let topic = mq_lite::encode_lite_lmq_topic(&bind_topic, lite);
         let offset = config.store.query_offset(&group, &topic, 0);
         if let Ok((messages, _, _)) = config.store.read(&topic, 0, offset, max * 2) {
             candidates.extend(messages);

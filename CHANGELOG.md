@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.23 — 2026-12-17 (tag `v2.19.23`)
+
+- SendMessage 写入失败返回顶层 Status、entries 为空（对齐 5.5.1）；成功才返回 entries。
+- POP_LITE/ACK_LITE 强制 bind topic；POP_LITE 不再回退 group-only lite 注册表。
+
 ## 2.19.22 — 2026-12-17 (tag `v2.19.22`)
 
 - SendMessage 校验失败对齐 5.5.1：整批预校验，任一失败返回顶层 Status 且 entries 为空；
