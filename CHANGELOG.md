@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.19.25 — 2026-12-17 (tag `v2.19.25`)
+
+- gRPC SyncLiteSubscription 校验 topic/group 与 PARTIAL_ADD lite topic（5.5.1
+  ClientActivity）；非法返回 ILLEGAL_TOPIC / ILLEGAL_CONSUMER_GROUP /
+  ILLEGAL_LITE_TOPIC。
+
 ## 2.19.24 — 2026-12-17 (tag `v2.19.24`)
 
 - QueryAssignment 对齐 5.5.1：非 FIFO/Lite 组返回单 queueId=-1 POP assignment；

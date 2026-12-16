@@ -104,6 +104,10 @@
     `(group, bindTopic)` 订阅并在 PARTIAL_ADD 应用 `offsetOption`
     （POLICY MIN/MAX、OFFSET、TAIL_N；TIMESTAMP 忽略），重置时清理 POP 租约；
     POP_LITE 优先按 store 的 `(group, bindTopic)` 订阅选择 LMQ 队列。
+    **2.19.25 增强**：gRPC SyncLiteSubscription 按 5.5.1 ClientActivity 校验
+    topic/group（ILLEGAL_TOPIC / ILLEGAL_CONSUMER_GROUP）；PARTIAL_ADD 的每个
+    lite topic 校验空白、>64 字节与字符集（ILLEGAL_LITE_TOPIC，与 SendMessage 共用
+    校验函数）。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

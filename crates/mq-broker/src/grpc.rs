@@ -457,6 +457,15 @@ fn grpc_send_message_type_name(system: &messaging::SystemProperties, now: i64) -
     }
 }
 
+fn grpc_valid_lite_topic(lite_topic: &str) -> bool {
+    !lite_topic.is_empty()
+        && !lite_topic.trim().is_empty()
+        && lite_topic.len() <= 64
+        && lite_topic
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+}
+
 fn grpc_validate_send_message(
     user: &std::collections::HashMap<String, String>,
     system: &messaging::SystemProperties,
@@ -554,13 +563,7 @@ fn grpc_validate_send_message(
         }
     }
     if let Some(lite_topic) = &system.lite_topic {
-        if !lite_topic.is_empty()
-            && (lite_topic.trim().is_empty()
-                || lite_topic.len() > 64
-                || !lite_topic
-                    .chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
-        {
+        if !lite_topic.is_empty() && !grpc_valid_lite_topic(lite_topic) {
             return Some((
                 messaging::Code::IllegalLiteTopic,
                 "lite topic is illegal (blank, >64 bytes or invalid characters)".into(),
@@ -2166,12 +2169,14 @@ impl MessagingService for MessagingSvc {
         let request = request.into_inner();
         let group = request.group.map(|group| group.name).unwrap_or_default();
         let bind_topic = request.topic.map(|topic| topic.name).unwrap_or_default();
-        if group.is_empty() || bind_topic.is_empty() {
+        if let Some(error) = grpc_validate_topic(&bind_topic) {
             return Ok(Response::new(messaging::SyncLiteSubscriptionResponse {
-                status: Some(grpc_status(
-                    messaging::Code::BadRequest,
-                    "group and topic are required",
-                )),
+                status: Some(grpc_status(messaging::Code::IllegalTopic, error)),
+            }));
+        }
+        if let Some(error) = grpc_validate_group(&group) {
+            return Ok(Response::new(messaging::SyncLiteSubscriptionResponse {
+                status: Some(grpc_status(messaging::Code::IllegalConsumerGroup, error)),
             }));
         }
         let action = match request.action {
@@ -2186,6 +2191,18 @@ impl MessagingService for MessagingSvc {
             }
             _ => "PARTIAL_ADD",
         };
+        if action == "PARTIAL_ADD" {
+            for lite in &request.lite_topic_set {
+                if !grpc_valid_lite_topic(lite) {
+                    return Ok(Response::new(messaging::SyncLiteSubscriptionResponse {
+                        status: Some(grpc_status(
+                            messaging::Code::IllegalLiteTopic,
+                            "lite topic is illegal (blank, >64 bytes or invalid characters)",
+                        )),
+                    }));
+                }
+            }
+        }
         let lite_topic_set = request.lite_topic_set.clone();
         let offset_option = request.offset_option;
         let bound =

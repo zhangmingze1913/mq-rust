@@ -2730,7 +2730,29 @@ fn grpc_recall_delay_message_and_sync_lite_subscription() {
         .into_inner();
     assert_eq!(
         bad_sync.status.as_ref().unwrap().code,
-        Code::BadRequest as i32
+        Code::IllegalTopic as i32
+    );
+
+    let bad_lite = runtime
+        .block_on(client.sync_lite_subscription(SyncLiteSubscriptionRequest {
+            action: mq_broker::grpc::messaging::LiteSubscriptionAction::PartialAdd as i32,
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "bind-topic".into(),
+            }),
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "lite-group".into(),
+            }),
+            lite_topic_set: vec!["bad topic!".into()],
+            version: None,
+            offset_option: None,
+        }))
+        .expect("sync with invalid lite topic")
+        .into_inner();
+    assert_eq!(
+        bad_lite.status.as_ref().unwrap().code,
+        Code::IllegalLiteTopic as i32
     );
 
     let _ = child.kill();
