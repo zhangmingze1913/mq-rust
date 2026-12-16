@@ -41,7 +41,11 @@
      `ILLEGAL_POLLING_TIME`（>=5.0.3）或 `BAD_REQUEST`；
    - `auto_renew=true` 使用 60s 默认不可见时间并跳过最小不可见时间校验；
    - 跨 topic 全队列 POP；filter 表达式、topic/group 校验；
-   - `invisible_duration` [10s, 12h] → `ILLEGAL_INVISIBLE_TIME`。
+   - `invisible_duration` [10s, 12h] → `ILLEGAL_INVISIBLE_TIME`；
+   - **maxAttempts 自动 DLQ（2.19.3）**：消费端 Settings 的 maxAttempts
+     （默认 17，`MQ_GRPC_MAX_ATTEMPTS` 可覆盖）生效；重投达到上限的消息复制到
+     `%DLQ%<group>`，原 offset 标记为已处理并推进位点（对齐
+     `PopMessageResultFilterImpl` 的 TO_DLQ）。
 4. **ACK / 修改不可见时间 / Recall / DLQ**：
    - topic/group 校验；无效 receipt handle → `INVALID_RECEIPT_HANDLE`；
    - ChangeInvisibleDuration 上限 12h；Recall/DLQ 校验 topic/group。
@@ -59,24 +63,22 @@
 
 ## 3. 测试
 
-- `grpc_messaging` 共 33 tests：新增
+- `grpc_messaging` 共 34 tests：新增
   `grpc_validation_codes_match_rocketmq_5_5_1`、
-  `grpc_send_validation_codes_match_5_5_1`、`grpc_receive_polling_errors_and_auto_renew_match_5_5_1`
-  与 GZIP body_encoding 断言；
+  `grpc_send_validation_codes_match_5_5_1`、`grpc_receive_polling_errors_and_auto_renew_match_5_5_1`、
+  `grpc_max_attempts_moves_message_to_dlq` 与 GZIP body_encoding 断言；
 - `java-matrix5` 5.2.2 / 5.0.5 矩阵均 **7/7**；
 - `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
 - Perf5（Java 5.2.2，TLS，1KB）：3000 条 `send` 1973 / `recv` 1510 TPS；
-  10000 条 `send` 5005 / `recv` 2058 TPS，全部 `unique=expected`、
+  10000 条 `send` 4653 / `recv` 2161 TPS，全部 `unique=expected`、
   `empty_rounds=0`；
-- workspace tests 462 passed。
+- workspace tests 463 passed。
 
 ## 4. 尚未对齐/说明
 
 - TopicMessageType 未按主题建模：mq-rs 所有主题可混合接收
   NORMAL/FIFO/DELAY/TRANSACTION（等价 MIXED），并据此设置
   `validate_message_type=true` 与 accept_message_types；
-- gRPC ReceiveMessage 尚未按 maxAttempts 自动转 DLQ（服务器已下发 17；
-  显式 ForwardMessageToDLQ 可用）；
 - Lite topic、priority 等较新 SystemProperties 字段与完整 lite 订阅未实现；
 - 部分校验错误在 5.5.1 通过顶层 gRPC 异常返回，mq-rs 使用响应内 status/entry status；
   官方客户端均可识别；

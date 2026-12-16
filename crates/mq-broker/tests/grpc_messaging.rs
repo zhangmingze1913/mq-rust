@@ -4826,3 +4826,158 @@ fn grpc_receive_polling_errors_and_auto_renew_match_5_5_1() {
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+
+#[test]
+fn grpc_max_attempts_moves_message_to_dlq() {
+    let dir = temp_dir("grpc-max-attempts");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, remoting, grpc) = spawn_broker_retry(
+        &dir,
+        &[
+            ("MQ_GRPC_LONG_POLL_MS", "200"),
+            ("MQ_GRPC_MAX_ATTEMPTS", "2"),
+        ],
+    );
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let topic = "grpc-max-attempts-topic";
+    let group = "grpc-max-attempts-group";
+    let sent = runtime
+        .block_on(client.send_message(SendMessageRequest {
+            messages: vec![Message {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: topic.into(),
+                }),
+                body: b"dlq-by-attempts".to_vec(),
+                system_properties: Some(SystemProperties {
+                    message_id: "grpc-max-attempts-1".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        }))
+        .expect("send")
+        .into_inner();
+    assert_eq!(
+        sent.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    let receive = || ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: group.into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: topic.into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 1,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
+        auto_renew: false,
+    };
+    let recv_once = |runtime: &tokio::runtime::Runtime,
+                     client: &mut MessagingServiceClient<tonic::transport::Channel>,
+                     request: ReceiveMessageRequest| {
+        let mut stream = runtime
+            .block_on(client.receive_message(request))
+            .expect("receive")
+            .into_inner();
+        let mut messages = Vec::new();
+        while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+            if let Some(Content::Message(message)) = frame.content {
+                messages.push(message);
+            }
+        }
+        messages
+    };
+    let make_visible = |runtime: &tokio::runtime::Runtime,
+                        client: &mut MessagingServiceClient<tonic::transport::Channel>,
+                        message: &Message| {
+        let system = message.system_properties.as_ref().unwrap();
+        let response = runtime
+            .block_on(client.change_invisible_duration(ChangeInvisibleDurationRequest {
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: group.into(),
+                }),
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: topic.into(),
+                }),
+                receipt_handle: system.receipt_handle.clone().unwrap_or_default(),
+                invisible_duration: Some(prost_types::Duration {
+                    seconds: 0,
+                    nanos: 0,
+                }),
+                message_id: system.message_id.clone(),
+                lite_topic: None,
+            }))
+            .expect("change invisible")
+            .into_inner();
+        assert_eq!(
+            response.status.as_ref().unwrap().code,
+            Code::Ok as i32
+        );
+    };
+
+    // maxAttempts=2: two deliveries, then the third scan moves it to DLQ.
+    let first = recv_once(&runtime, &mut client, receive());
+    assert_eq!(first.len(), 1, "first delivery");
+    make_visible(&runtime, &mut client, &first[0]);
+    let second = recv_once(&runtime, &mut client, receive());
+    assert_eq!(second.len(), 1, "second delivery");
+    make_visible(&runtime, &mut client, &second[0]);
+    let third = recv_once(&runtime, &mut client, receive());
+    assert!(
+        third.is_empty(),
+        "message exceeding maxAttempts must not be delivered again"
+    );
+
+    // The copy must exist in %DLQ%<group>.
+    let consumer = Consumer::new("dlq-inspect", vec![])
+        .with_broker(format!("127.0.0.1:{remoting}"));
+    let dlq_topic = format!("%DLQ%{group}");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut found = None;
+    while Instant::now() < deadline {
+        let result = runtime
+            .block_on(consumer.pull(&dlq_topic, 0, 0, 32))
+            .expect("pull dlq");
+        if let Some(message) = result
+            .messages
+            .into_iter()
+            .find(|message| &message.body[..] == b"dlq-by-attempts")
+        {
+            found = Some(message);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(found.is_some(), "over-attempted message must be in DLQ");
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}

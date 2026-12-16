@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.19.3 — 2026-12-16 (tag `v2.19.3`)
+
+> 验证：463 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；
+> 多语言客户端 Go/Node/Python/C# 30/30、Rust 10/10；Perf5 10000 条
+> send 4653 TPS / recv 2161 TPS。
+
+- gRPC ReceiveMessage 生效消费端 Settings 的 maxAttempts（默认 17，
+  MQ_GRPC_MAX_ATTEMPTS 可覆盖）：达到重投上限的消息复制到 %DLQ%<group>
+  （REAL_TOPIC/REAL_QUEUE_ID/REAL_QUEUE_OFFSET），原队列标记已处理并推进位点。
+- 抽取共享 ack/commit 推进逻辑（advance_commit / mark_acked_and_advance），ACK 与
+  自动 DLQ 路径一致。
+- 新增 grpc_max_attempts_moves_message_to_dlq 测试（两次投递后转 DLQ 并验证 DLQ 内容）。
+
 ## 2.19.2 — 2026-12-16 (tag `v2.19.2`)
 
 > 验证：462 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；

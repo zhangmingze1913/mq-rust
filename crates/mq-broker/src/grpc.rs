@@ -237,6 +237,15 @@ fn grpc_long_poll_ms() -> u64 {
         .unwrap_or(15_000)
 }
 
+/// 5.5.1 consumer POP maxAttempts: subscription group retryMaxTimes (16) + 1.
+fn grpc_consumer_max_attempts() -> i32 {
+    std::env::var("MQ_GRPC_MAX_ATTEMPTS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .filter(|limit| *limit > 0)
+        .unwrap_or(17)
+}
+
 fn proto_duration_ms(duration: &prost_types::Duration) -> u64 {
     let ms = duration.seconds.max(0) * 1_000 + i64::from(duration.nanos.max(0)) / 1_000_000;
     ms.max(0) as u64
@@ -770,7 +779,12 @@ fn server_settings(client: &messaging::Settings, fifo_groups: &[String]) -> mess
             },
         ));
         // 5.5.1: maxAttempts = subscription group retryMaxTimes (16) + 1.
-        settings.backoff_policy = Some(retry_policy(17, 5_000, 7_200_000, 2.0));
+        settings.backoff_policy = Some(retry_policy(
+            grpc_consumer_max_attempts(),
+            5_000,
+            7_200_000,
+            2.0,
+        ));
     }
     settings
 }
@@ -871,6 +885,113 @@ impl MessagingSvc {
                 "access key is not allowed to {action} topic {topic}"
             )))
         }
+    }
+}
+
+impl MessagingSvc {
+    /// Move an over-attempted message to its group's DLQ topic and report
+    /// whether the copy succeeded.
+    fn write_dead_letter(
+        &self,
+        group: &str,
+        topic: &str,
+        queue_id: i32,
+        offset: i64,
+        mut message: StoredMessage,
+    ) -> bool {
+        message.properties.push_str(&format!(
+            "REAL_TOPIC\u{1}{topic}\u{2}REAL_QUEUE_ID\u{1}{queue_id}\u{2}REAL_QUEUE_OFFSET\u{1}{offset}\u{2}"
+        ));
+        message.topic = format!("%DLQ%{group}");
+        message.queue_id = 0;
+        message.queue_offset = 0;
+        message.physical_offset = 0;
+        match self.store.append(message) {
+            Ok(saved) => {
+                tracing::info!(
+                    group,
+                    topic,
+                    queue_id,
+                    offset,
+                    dlq_offset = saved.queue_offset,
+                    "message moved to dead letter queue"
+                );
+                true
+            }
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    group,
+                    topic,
+                    queue_id,
+                    offset,
+                    "move message to dead letter queue failed"
+                );
+                false
+            }
+        }
+    }
+
+    /// Advance the contiguous commit while skipping acked offsets.
+    fn advance_commit(&self, group: &str, topic: &str, queue_id: i32) {
+        let committed = self.store.query_offset(group, topic, queue_id);
+        let pending = {
+            let invisible = self.invisible.lock().unwrap();
+            invisible
+                .iter()
+                .filter(|item| {
+                    item.group.as_str() == group
+                        && item.topic.as_str() == topic
+                        && item.queue_id == queue_id
+                        && item.offset >= committed
+                })
+                .map(|item| item.offset)
+                .min()
+        };
+        let mut target = committed;
+        {
+            let acked = self.acked.lock().unwrap();
+            while acked.contains(&(group.to_string(), topic.to_string(), queue_id, target)) {
+                target = target.saturating_add(1);
+            }
+        }
+        if let Some(pending) = pending {
+            target = target.min(pending);
+        }
+        if target > committed {
+            self.store.update_offset(group, topic, queue_id, target);
+            let mut acked = self.acked.lock().unwrap();
+            acked.retain(|(g, t, q, o)| {
+                !(g.as_str() == group
+                    && t.as_str() == topic
+                    && *q == queue_id
+                    && *o < target)
+            });
+        }
+    }
+
+    fn mark_acked_and_advance(&self, group: &str, topic: &str, queue_id: i32, offset: i64) {
+        {
+            // Atomic w.r.t. receive (which locks attempts, invisible, acked in
+            // that order): a message cannot be between "not invisible" and "not
+            // in acked" and be handed out twice.
+            let mut invisible = self.invisible.lock().unwrap();
+            let mut acked = self.acked.lock().unwrap();
+            invisible.retain(|item| {
+                !(item.group.as_str() == group
+                    && item.topic.as_str() == topic
+                    && item.queue_id == queue_id
+                    && item.offset == offset)
+            });
+            acked.insert((group.to_string(), topic.to_string(), queue_id, offset));
+        }
+        self.advance_commit(group, topic, queue_id);
+        self.delivery_attempts.lock().unwrap().remove(&(
+            group.to_string(),
+            topic.to_string(),
+            queue_id,
+            offset,
+        ));
     }
 }
 
@@ -1204,6 +1325,8 @@ impl MessagingService for MessagingSvc {
         let deadline = std::time::Instant::now() + wait;
         let mut delivered = Vec::new();
         let mut leases: Vec<Option<InvisibleEntry>> = Vec::new();
+        let mut dlq_pending: Vec<(i32, StoredMessage)> = Vec::new();
+        let max_attempts = grpc_consumer_max_attempts();
         // RocketMQ 5.5.1 proxy ReceiveMessage uses POP with
         // ReceiveMessageQueueSelector(brokerName): it pops across all queues of
         // the topic on the broker, not only the request's messageQueue.id.
@@ -1211,9 +1334,11 @@ impl MessagingService for MessagingSvc {
         loop {
             let now = std::time::Instant::now();
             {
+                // Lock order: attempts -> invisible -> acked (also used by ack).
+                let attempts = self.delivery_attempts.lock().unwrap();
                 let mut invisible = self.invisible.lock().unwrap();
                 invisible.retain(|entry| entry.visible_at > now);
-                let acked = self.acked.lock().unwrap();
+                let mut acked = self.acked.lock().unwrap();
                 for queue_id in 0..queue_count {
                     if delivered.len() >= batch {
                         break;
@@ -1239,12 +1364,13 @@ impl MessagingService for MessagingSvc {
                         if !matches_grpc_filter(filter.as_ref(), &message.properties) {
                             continue;
                         }
-                        if acked.contains(&(
+                        let key = (
                             group.clone(),
                             topic.clone(),
                             queue_id,
                             message.queue_offset,
-                        )) {
+                        );
+                        if acked.contains(&key) {
                             continue;
                         }
                         if blocked.contains(&message.queue_offset) {
@@ -1254,6 +1380,12 @@ impl MessagingService for MessagingSvc {
                                 // still in flight.
                                 break;
                             }
+                            continue;
+                        }
+                        if attempts.get(&key).copied().unwrap_or(0) >= max_attempts {
+                            // 5.5.1 PopMessageResultFilterImpl: TO_DLQ.
+                            acked.insert(key);
+                            dlq_pending.push((queue_id, message));
                             continue;
                         }
                         let lease = InvisibleEntry {
@@ -1267,6 +1399,25 @@ impl MessagingService for MessagingSvc {
                         leases.push(Some(lease));
                         delivered.push(message);
                     }
+                }
+            }
+            for (queue_id, message) in dlq_pending.drain(..) {
+                let offset = message.queue_offset;
+                if self.write_dead_letter(&group, &topic, queue_id, offset, message) {
+                    self.delivery_attempts.lock().unwrap().remove(&(
+                        group.clone(),
+                        topic.clone(),
+                        queue_id,
+                        offset,
+                    ));
+                    self.advance_commit(&group, &topic, queue_id);
+                } else {
+                    self.acked.lock().unwrap().remove(&(
+                        group.clone(),
+                        topic.clone(),
+                        queue_id,
+                        offset,
+                    ));
                 }
             }
             if !delivered.is_empty() || std::time::Instant::now() >= deadline {
@@ -1394,68 +1545,7 @@ impl MessagingService for MessagingSvc {
                                 .retain(|item| !stale.contains(&item.offset));
                         }
                     }
-                    // 5.x SimpleConsumer sends acks without waiting for their
-                    // futures, so acks can arrive out of order. Track acked
-                    // offsets separately and keep the committed position
-                    // contiguous; without this, an acked offset above an
-                    // unacked head would be re-delivered and count as a new
-                    // message.
-                    {
-                        // Atomic w.r.t. receive (which locks invisible then
-                        // acked): a message cannot be between "not invisible"
-                        // and "not in acked" and be handed out twice.
-                        let mut invisible = self.invisible.lock().unwrap();
-                        let mut acked = self.acked.lock().unwrap();
-                        invisible.retain(|item| {
-                            !(item.group == group
-                                && item.topic == topic
-                                && item.queue_id == queue_id
-                                && item.offset == offset)
-                        });
-                        acked.insert((group.clone(), topic.clone(), queue_id, offset));
-                    }
-                    let committed = self.store.query_offset(&group, &topic, queue_id);
-                    let pending = {
-                        let invisible = self.invisible.lock().unwrap();
-                        invisible
-                            .iter()
-                            .filter(|item| {
-                                item.group == group
-                                    && item.topic == topic
-                                    && item.queue_id == queue_id
-                                    && item.offset >= committed
-                            })
-                            .map(|item| item.offset)
-                            .min()
-                    };
-                    let mut target = committed;
-                    {
-                        let acked = self.acked.lock().unwrap();
-                        while acked.contains(&(
-                            group.clone(),
-                            topic.clone(),
-                            queue_id,
-                            target,
-                        )) {
-                            target = target.saturating_add(1);
-                        }
-                    }
-                    if let Some(pending) = pending {
-                        target = target.min(pending);
-                    }
-                    if target > committed {
-                        self.store.update_offset(&group, &topic, queue_id, target);
-                        let mut acked = self.acked.lock().unwrap();
-                        acked.retain(|(g, t, q, o)| {
-                            !(g == &group && t == &topic && *q == queue_id && *o < target)
-                        });
-                    }
-                    self.delivery_attempts.lock().unwrap().remove(&(
-                        group.clone(),
-                        topic.clone(),
-                        queue_id,
-                        offset,
-                    ));
+                    self.mark_acked_and_advance(&group, &topic, queue_id, offset);
                     entries.push(messaging::AckMessageResultEntry {
                         message_id: entry.message_id,
                         receipt_handle: entry.receipt_handle,
