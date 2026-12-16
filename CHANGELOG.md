@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.24 — 2026-12-17 (tag `v2.19.24`)
+
+- QueryAssignment 对齐 5.5.1：非 FIFO/Lite 组返回单 queueId=-1 POP assignment；
+  FIFO 非 Lite 组返回全部队列。
+
 ## 2.19.23 — 2026-12-17 (tag `v2.19.23`)
 
 - SendMessage 写入失败返回顶层 Status、entries 为空（对齐 5.5.1）；成功才返回 entries。

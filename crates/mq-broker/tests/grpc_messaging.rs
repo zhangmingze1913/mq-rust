@@ -484,7 +484,8 @@ fn grpc_receive_and_ack_advance_the_consumer_offset() {
 fn grpc_route_assignment_and_heartbeat() {
     let dir = temp_dir("grpc-route");
     std::fs::create_dir_all(&dir).unwrap();
-    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let (mut child, _remoting, grpc) =
+        spawn_broker_retry(&dir, &[("MQ_GRPC_FIFO_GROUPS", "grpc-fifo-assign-group")]);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -537,13 +538,35 @@ fn grpc_route_assignment_and_heartbeat() {
         .expect("query_assignment")
         .into_inner();
     assert_eq!(assignment.status.as_ref().unwrap().code, Code::Ok as i32);
-    assert_eq!(assignment.assignments.len(), 4);
+    assert_eq!(assignment.assignments.len(), 1);
     let ids: Vec<i32> = assignment
         .assignments
         .iter()
         .filter_map(|assignment| assignment.message_queue.as_ref().map(|queue| queue.id))
         .collect();
-    assert_eq!(ids, vec![0, 1, 2, 3]);
+    assert_eq!(ids, vec![-1], "non-FIFO assignment is POP mode (queue -1)");
+
+    let fifo_assignment = runtime
+        .block_on(client.query_assignment(QueryAssignmentRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-route-topic".into(),
+            }),
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-fifo-assign-group".into(),
+            }),
+            endpoints: None,
+        }))
+        .expect("query FIFO assignment")
+        .into_inner();
+    assert_eq!(fifo_assignment.status.as_ref().unwrap().code, Code::Ok as i32);
+    let fifo_ids: Vec<i32> = fifo_assignment
+        .assignments
+        .iter()
+        .filter_map(|assignment| assignment.message_queue.as_ref().map(|queue| queue.id))
+        .collect();
+    assert_eq!(fifo_ids, vec![0, 1, 2, 3], "FIFO returns every queue");
 
     register_settings(
         &runtime,

@@ -120,6 +120,10 @@
     Status 且 entries 为空（对齐 5.5.1 `SendMessageActivity`）；空请求与混合 topic
     仍返回顶层 `MESSAGE_CORRUPTED`；broker 写入阶段错误也返回顶层 Status 且 entries
     为空（2.19.23），成功发送才返回 entries。
+13. **QueryAssignment 模式（2.19.24）**：对齐 5.5.1 `RouteActivity.queryAssignment`；
+    非 FIFO（以及 Lite group）每个 broker 返回 1 个 queueId=-1 的 POP 模式 assignment；
+    FIFO 非 Lite 组返回全部队列（0..queues-1）。Lite 判断来自客户端类型或该组在
+    store 的 Lite 订阅。
 
 ## 3. 测试
 

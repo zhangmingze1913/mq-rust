@@ -1029,6 +1029,23 @@ impl MessagingSvc {
 }
 
 impl MessagingSvc {
+    fn client_type_for(&self, client_id: &str) -> i32 {
+        self.client_types
+            .lock()
+            .unwrap()
+            .get(client_id)
+            .copied()
+            .or_else(|| {
+                self.clients
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|entry| entry.client_id == client_id)
+                    .map(|entry| entry.client_type)
+            })
+            .unwrap_or(0)
+    }
+
     /// 5.5.1 LiteSubscriptionRegistryImpl.resetOffset for gRPC SyncLiteSubscription.
     fn reset_lite_offset(&self, group: &str, lmq_topic: &str, target: i64) {
         self.store.update_offset(group, lmq_topic, 0, target);
@@ -1529,21 +1546,7 @@ impl MessagingService for MessagingSvc {
                 vec![None],
             )));
         }
-        let client_type = self
-            .client_types
-            .lock()
-            .unwrap()
-            .get(&client_id)
-            .copied()
-            .or_else(|| {
-                self.clients
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .find(|entry| entry.client_id == client_id)
-                    .map(|entry| entry.client_type)
-            })
-            .unwrap_or(0);
+        let client_type = self.client_type_for(&client_id);
         let lite_consumer = client_type == messaging::ClientType::LitePushConsumer as i32
             || client_type == messaging::ClientType::LiteSimpleConsumer as i32;
         // 5.5.1 Lite consumers POP from each subscribed %LMQ%<lite> queue with
@@ -2284,6 +2287,12 @@ impl MessagingService for MessagingSvc {
         request: Request<messaging::QueryAssignmentRequest>,
     ) -> Result<Response<messaging::QueryAssignmentResponse>, Status> {
         tracing::debug!("grpc QueryAssignment");
+        let client_id = request
+            .metadata()
+            .get("x-mq-client-id")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
         let request = request.into_inner();
         let topic = request.topic.map(|topic| topic.name).unwrap_or_default();
         let group = request.group.map(|group| group.name).unwrap_or_default();
@@ -2308,13 +2317,29 @@ impl MessagingService for MessagingSvc {
                 assignments: Vec::new(),
             }));
         }
-        let assignments = self
-            .queues_of(&topic)
-            .into_iter()
-            .map(|message_queue| messaging::Assignment {
-                message_queue: Some(message_queue),
-            })
-            .collect();
+        // 5.5.1 RouteActivity.queryAssignment: FIFO groups (non-lite) receive
+        // every queue; other consumers receive one POP-mode assignment with
+        // queue id -1 per broker.
+        let client_type = self.client_type_for(&client_id);
+        let is_lite = client_type == messaging::ClientType::LitePushConsumer as i32
+            || client_type == messaging::ClientType::LiteSimpleConsumer as i32
+            || !self.store.lite_subscriptions(&group, &topic).is_empty();
+        let is_fifo = is_fifo_group(&self.fifo_groups, &group);
+        let mut queues = self.queues_of(&topic);
+        let assignments = if is_fifo && !is_lite {
+            queues
+                .into_iter()
+                .map(|message_queue| messaging::Assignment {
+                    message_queue: Some(message_queue),
+                })
+                .collect()
+        } else {
+            let mut queue = queues.remove(0);
+            queue.id = -1;
+            vec![messaging::Assignment {
+                message_queue: Some(queue),
+            }]
+        };
         Ok(Response::new(messaging::QueryAssignmentResponse {
             status: Some(status_ok()),
             assignments,
