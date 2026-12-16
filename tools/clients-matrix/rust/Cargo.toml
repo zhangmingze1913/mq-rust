@@ -1,0 +1,12 @@
+[package]
+name = "mqrust-clients-rust"
+version = "1.0.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+rocketmq = "5.0.0"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+# rocketmq 5.0.0 calls OffsetDateTime::now_local; enable the feature it lacks.
+time = { version = "0.3", features = ["local-offset"] }

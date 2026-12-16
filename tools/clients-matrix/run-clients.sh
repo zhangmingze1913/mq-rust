@@ -22,6 +22,11 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
     -keyout "$CERT_DIR/key.pem" -out "$CERT_DIR/cert.pem" \
     -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1,DNS:localhost" >/dev/null 2>&1
 
+TLS_ARGS=()
+if [ "${PLAINTEXT:-0}" != "1" ]; then
+    TLS_ARGS=(--grpc-tls-cert "$CERT_DIR/cert.pem" --grpc-tls-key "$CERT_DIR/key.pem")
+fi
+
 cargo build -q -p mq-broker --bin mq-broker || exit 1
 
 "$ROOT/target/debug/mq-broker" \
@@ -33,8 +38,7 @@ cargo build -q -p mq-broker --bin mq-broker || exit 1
     --admin-listen "127.0.0.1:$((PORT + 2))" \
     --grpc-listen "127.0.0.1:${GRPC_PORT}" \
     --grpc-advertise "127.0.0.1:${GRPC_PORT}" \
-    --grpc-tls-cert "$CERT_DIR/cert.pem" \
-    --grpc-tls-key "$CERT_DIR/key.pem" \
+    "${TLS_ARGS[@]}" \
     --audit-path "$DIR/audit.log" \
     --inbox-path "$DIR/inbox.log" >/tmp/clients-matrix-broker.log 2>&1 &
 BROKER_PID=$!
@@ -89,6 +93,15 @@ run_client() {
                 ROCKETMQ_ENDPOINT="127.0.0.1:${GRPC_PORT}" \
                 TOPIC="clients-csharp-topic" GROUP="clients-csharp-group" \
                 COUNT="$COUNT" dotnet /tmp/mqrust-clients-csharp/mqrust-clients-csharp.dll
+            )
+            ;;
+        rust)
+            (
+                cd "$ROOT/tools/clients-matrix/rust" || exit 1
+                cargo build -q --release || exit 1
+                ROCKETMQ_ENDPOINT="127.0.0.1:${GRPC_PORT}" \
+                TOPIC="clients-rust-topic" GROUP="clients-rust-group" \
+                COUNT="$COUNT" ./target/release/mqrust-clients-rust
             )
             ;;
         *)

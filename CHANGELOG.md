@@ -7,7 +7,8 @@
   （50/50、100/100，docs/114）；Node.js `rocketmq-client-nodejs` 1.1.0 通过
   （50/50，TLS + `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`）；Python
   `rocketmq-python-client` 5.1.2 通过（50/50，tls_enable）；C#
-  `RocketMQ.Client` 5.2.1（.NET 8）通过（50/50）。
+  `RocketMQ.Client` 5.2.1（.NET 8）通过（50/50）；Rust `rocketmq` 5.0.0
+  通过（20/20，明文 gRPC；需 time local-offset feature）。
 
 
 
