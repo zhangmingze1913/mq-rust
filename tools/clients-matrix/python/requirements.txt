@@ -1,0 +1,6 @@
+grpcio>=1.5.0
+grpcio-tools>=1.5.0
+protobuf>=6.33.5
+opentelemetry-api>=1.33.0
+opentelemetry-sdk>=1.33.0
+opentelemetry-exporter-otlp>=1.33.0

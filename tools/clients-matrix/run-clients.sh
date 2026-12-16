@@ -68,6 +68,19 @@ run_client() {
                 COUNT="$COUNT" NODE_SSL=true node main.cjs
             )
             ;;
+        python)
+            (
+                cd "$ROOT/tools/clients-matrix/python" || exit 1
+                if ! python3 -c "import rocketmq" >/dev/null 2>&1; then
+                    echo "rocketmq python client not installed; see docs/114"
+                    exit 1
+                fi
+                GRPC_DEFAULT_SSL_ROOTS_FILE_PATH="$CERT_DIR/cert.pem" \
+                ROCKETMQ_ENDPOINT="127.0.0.1:${GRPC_PORT}" \
+                TOPIC="clients-python-topic" GROUP="clients-python-group" \
+                COUNT="$COUNT" python3 main.py
+            )
+            ;;
         *)
             echo "unknown client: $1"
             return 2
