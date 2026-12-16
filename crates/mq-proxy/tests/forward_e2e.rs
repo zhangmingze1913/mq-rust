@@ -64,6 +64,9 @@ fn now_timestamp() -> prost_types::Timestamp {
 }
 
 fn test_message(topic: &str) -> Message {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let id = SEQ.fetch_add(1, Ordering::Relaxed);
     Message {
         topic: Some(Resource {
             resource_namespace: "".into(),
@@ -73,7 +76,7 @@ fn test_message(topic: &str) -> Message {
         system_properties: Some(SystemProperties {
             tag: Some("tagA".into()),
             keys: Vec::new(),
-            message_id: String::new(),
+            message_id: format!("proxy-msg-{id}"),
             body_digest: None,
             body_encoding: 0,
             message_type: 0,

@@ -169,6 +169,9 @@ pub struct MessagingSvc {
     invisible: Arc<std::sync::Mutex<Vec<InvisibleEntry>>>,
     /// gRPC clients observed through Heartbeat.
     clients: ClientRegistry,
+    /// Last request_timeout (ms) sent by each client through Telemetry Settings.
+    client_request_timeouts:
+        Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
     /// Present when `MQ_GRPC_ACL_FILE` is configured.
     auth: Option<Arc<crate::grpc_auth::GrpcAuth>>,
     /// Wakes parked long-poll receives when a message is appended.
@@ -234,14 +237,84 @@ fn grpc_long_poll_ms() -> u64 {
         .unwrap_or(15_000)
 }
 
+fn proto_duration_ms(duration: &prost_types::Duration) -> u64 {
+    let ms = duration.seconds.max(0) * 1_000 + i64::from(duration.nanos.max(0)) / 1_000_000;
+    ms.max(0) as u64
+}
+
 fn duration_ms(value: &Option<prost_types::Duration>, default: u64) -> u64 {
-    match value {
-        Some(duration) => {
-            let ms = duration.seconds.max(0) * 1_000 + i64::from(duration.nanos.max(0)) / 1_000_000;
-            ms.max(0) as u64
-        }
-        None => default,
+    value
+        .as_ref()
+        .map(proto_duration_ms)
+        .unwrap_or(default)
+}
+
+fn polling_error_code(client_version: Option<&str>) -> messaging::Code {
+    // 5.5.1: ILLEGAL_POLLING_TIME for clients >= 5.0.3, BAD_REQUEST otherwise.
+    match client_version {
+        Some(version) if "5.0.3" <= version => messaging::Code::IllegalPollingTime,
+        _ => messaging::Code::BadRequest,
     }
+}
+
+fn grpc_reserved_property(key: &str) -> bool {
+    matches!(
+        key,
+        "TRACE_ON"
+            | "MSG_REGION"
+            | "KEYS"
+            | "TAGS"
+            | "WAIT"
+            | "DELAY"
+            | "RETRY_TOPIC"
+            | "ORIGIN_GROUP"
+            | "REAL_TOPIC"
+            | "REAL_QID"
+            | "TRAN_MSG"
+            | "PGROUP"
+            | "MIN_OFFSET"
+            | "MAX_OFFSET"
+            | "BUYER_ID"
+            | "ORIGIN_MESSAGE_ID"
+            | "TRANSFER_FLAG"
+            | "CORRECTION_FLAG"
+            | "MQ2_FLAG"
+            | "RECONSUME_TIME"
+            | "UNIQ_KEY"
+            | "MAX_RECONSUME_TIMES"
+            | "CONSUME_START_TIMESTAMP"
+            | "POP_CK"
+            | "POP_CK_OFFSET"
+            | "FIRST_POP_TIME"
+            | "TRAN_PREPARED_QUEUE_OFFSET"
+            | "DUP_INFO"
+            | "EXTEND_UNIQ_INFO"
+            | "INSTANCE_ID"
+            | "CORRELATION_ID"
+            | "REPLY_TO_CLIENT"
+            | "MESSAGE_TTL"
+            | "REPLY_MESSAGE_ARRIVE_TIME"
+            | "PUSH_REPLY_TIME"
+            | "CLUSTER"
+            | "MESSAGE_TYPE"
+            | "INNER_MULTI_QUEUE_OFFSET"
+            | "TIMER_DELAY_MS"
+            | "TIMER_DELAY_SEC"
+            | "TIMER_DELIVER_MS"
+            | "TIMER_ENQUEUE_MS"
+            | "TIMER_DEQUEUE_MS"
+            | "TIMER_ROLL_TIMES"
+            | "TIMER_OUT_MS"
+            | "TIMER_DEL_UNIQKEY"
+            | "TIMER_DELAY_LEVEL"
+            | "__BORNHOST"
+            | "BORN_TIMESTAMP"
+            | "DLQ_ORIGIN_TOPIC"
+            | "DLQ_ORIGIN_MESSAGE_ID"
+            | "__CRC32#"
+            | "PRIORITY"
+            | "LITE_TOPIC"
+    )
 }
 
 /// Match 5.x receive filter expressions against a stored message.
@@ -335,15 +408,44 @@ fn grpc_has_control(text: &str) -> bool {
 }
 
 fn grpc_validate_send_message(
+    user: &std::collections::HashMap<String, String>,
     system: &messaging::SystemProperties,
     body_len: usize,
     now: i64,
 ) -> Option<(messaging::Code, String)> {
+    if body_len == 0 {
+        return Some((
+            messaging::Code::MessageBodyEmpty,
+            "message body cannot be empty".into(),
+        ));
+    }
     if body_len > 4 * 1024 * 1024 {
         return Some((
             messaging::Code::MessageBodyTooLarge,
             "message body cannot exceed the max 4194304".into(),
         ));
+    }
+    if user.len() > 128 {
+        return Some((
+            messaging::Code::MessagePropertiesTooLarge,
+            "too many user properties, max is 128".into(),
+        ));
+    }
+    let mut property_size = 0usize;
+    for (key, value) in user {
+        if grpc_reserved_property(key) {
+            return Some((
+                messaging::Code::IllegalMessagePropertyKey,
+                format!("property is used by system: {key}"),
+            ));
+        }
+        if grpc_has_control(key) || grpc_has_control(value) {
+            return Some((
+                messaging::Code::IllegalMessagePropertyKey,
+                "the key/value of property cannot contain control character".into(),
+            ));
+        }
+        property_size += key.len() + value.len();
     }
     if let Some(tag) = &system.tag {
         if tag.trim().is_empty() || tag.contains('|') || grpc_has_control(tag) {
@@ -352,12 +454,42 @@ fn grpc_validate_send_message(
                 "tag cannot be blank/contain '|'/control character".into(),
             ));
         }
+        property_size += tag.len();
     }
     for key in &system.keys {
         if !key.is_empty() && (key.trim().is_empty() || grpc_has_control(key)) {
             return Some((
                 messaging::Code::IllegalMessageKey,
                 "key cannot be blank/contain control character".into(),
+            ));
+        }
+        property_size += key.len();
+    }
+    if property_size > 16 * 1024 {
+        return Some((
+            messaging::Code::MessagePropertiesTooLarge,
+            "the total size of user property is too large, max is 16384".into(),
+        ));
+    }
+    if system.message_id.trim().is_empty() {
+        return Some((
+            messaging::Code::IllegalMessageId,
+            "message id cannot be empty".into(),
+        ));
+    }
+    let is_transaction = system.message_type == messaging::MessageType::Transaction as i32;
+    if is_transaction && system.delivery_timestamp.is_some() {
+        return Some((
+            messaging::Code::BadRequest,
+            "transaction message cannot set delivery timestamp".into(),
+        ));
+    }
+    if let Some(recovery) = &system.orphaned_transaction_recovery_duration {
+        let seconds = recovery.seconds + i64::from(recovery.nanos) / 1_000_000_000;
+        if seconds > 3_600 {
+            return Some((
+                messaging::Code::BadRequest,
+                "the max transaction recovery time of message is too large, max is 3600".into(),
             ));
         }
     }
@@ -408,10 +540,7 @@ fn grpc_validate_filter(filter: Option<&messaging::FilterExpression>) -> Option<
 
 /// 5.5.1 receive: invisible time must be within [10s, 12h].
 fn grpc_validate_receive_invisible(duration: &Option<prost_types::Duration>) -> Option<String> {
-    let Some(duration) = duration else {
-        return None;
-    };
-    let ms = duration.seconds.max(0) * 1_000 + i64::from(duration.nanos.max(0)) / 1_000_000;
+    let ms = duration.as_ref().map(proto_duration_ms).unwrap_or(0);
     if !(10_000..=43_200_000).contains(&ms) {
         return Some("the invisibleTime is illegal (min 10000ms, max 43200000ms)".into());
     }
@@ -522,7 +651,11 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
             keys,
             message_id: msg.msg_id,
             body_digest: Some(body_digest),
-            body_encoding: messaging::Encoding::Identity as i32,
+            body_encoding: if msg.sys_flag & 0x1 != 0 {
+                messaging::Encoding::Gzip as i32
+            } else {
+                messaging::Encoding::Identity as i32
+            },
             message_type: messaging::MessageType::Normal as i32,
             born_timestamp: Some(millis_to_timestamp(msg.born_timestamp)),
             born_host: String::new(),
@@ -754,6 +887,38 @@ impl MessagingService for MessagingSvc {
             }
         }
         let messages = request.into_inner().messages;
+        if messages.is_empty() {
+            return Ok(Response::new(messaging::SendMessageResponse {
+                status: Some(grpc_status(
+                    messaging::Code::MessageCorrupted,
+                    "no message to send",
+                )),
+                entries: Vec::new(),
+            }));
+        }
+        let first_topic = messages[0]
+            .topic
+            .as_ref()
+            .map(|topic| topic.name.as_str())
+            .unwrap_or_default();
+        if !first_topic.is_empty()
+            && messages[1..].iter().any(|message| {
+                message
+                    .topic
+                    .as_ref()
+                    .map(|topic| topic.name.as_str())
+                    .unwrap_or_default()
+                    != first_topic
+            })
+        {
+            return Ok(Response::new(messaging::SendMessageResponse {
+                status: Some(grpc_status(
+                    messaging::Code::MessageCorrupted,
+                    "topic in message is not same",
+                )),
+                entries: Vec::new(),
+            }));
+        }
         let mut entries = Vec::with_capacity(messages.len());
         for message in messages {
             let topic = message
@@ -781,7 +946,7 @@ impl MessagingService for MessagingSvc {
             }
             let now = mq_common::now_ms();
             if let Some((code, error)) =
-                grpc_validate_send_message(&system, message.body.len(), now)
+                grpc_validate_send_message(&message.user_properties, &system, message.body.len(), now)
             {
                 entries.push(messaging::SendResultEntry {
                     status: Some(grpc_status(code, error)),
@@ -801,7 +966,11 @@ impl MessagingService for MessagingSvc {
                 queue_id: system.queue_id.max(0),
                 queue_offset: 0,
                 physical_offset: 0,
-                sys_flag: 0,
+                sys_flag: if system.body_encoding == messaging::Encoding::Gzip as i32 {
+                    0x1
+                } else {
+                    0
+                },
                 flag: 0,
                 born_timestamp: timestamp_ms(&system.born_timestamp, now),
                 born_host: [127, 0, 0, 1],
@@ -889,6 +1058,17 @@ impl MessagingService for MessagingSvc {
                 self.authorize_group(&request, topic, group, "READ")?;
             }
         }
+        let client_id = request
+            .metadata()
+            .get("x-mq-client-id")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        let client_version = request
+            .metadata()
+            .get("x-mq-client-version")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
         let deadline_budget = client_deadline_budget(request.metadata());
         let request = request.into_inner();
         let filter = request.filter_expression.clone();
@@ -918,6 +1098,57 @@ impl MessagingService for MessagingSvc {
                 vec![None],
             )));
         }
+        // 5.5.1 ReceiveMessageActivity computes pollingTime before validating
+        // topic/group: long_polling_timeout if present, otherwise
+        // timeRemaining - requestTimeout/2, clamped to [5s, 20s].
+        let request_timeout_ms = self
+            .client_request_timeouts
+            .lock()
+            .unwrap()
+            .get(&client_id)
+            .copied()
+            .unwrap_or(3_000);
+        let min_poll = 5_000u64;
+        let max_poll = 20_000u64;
+        let remaining_ms = deadline_budget.map(|budget| budget.as_millis() as u64);
+        let mut polling_ms = match &request.long_polling_timeout {
+            Some(duration) => proto_duration_ms(duration),
+            None => remaining_ms
+                .map(|remaining| remaining.saturating_sub(request_timeout_ms / 2))
+                .unwrap_or_else(grpc_long_poll_ms),
+        }
+        .clamp(min_poll, max_poll);
+        if let Some(remaining) = remaining_ms {
+            if polling_ms > remaining {
+                if remaining >= min_poll {
+                    polling_ms = remaining;
+                } else {
+                    let frame = status_frame(
+                        polling_error_code(client_version.as_deref()),
+                        "The deadline time remaining is not enough for polling, please check network condition",
+                    );
+                    return Ok(Response::new(ReceiveStream::new(
+                        Arc::clone(&self.invisible),
+                        vec![Ok(frame)],
+                        vec![None],
+                    )));
+                }
+            }
+        }
+        let wait = if let Some(ms) = std::env::var("MQ_GRPC_LONG_POLL_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+        {
+            let hold = std::time::Duration::from_millis(ms);
+            match deadline_budget {
+                Some(budget) => hold
+                    .min(budget.saturating_sub(std::time::Duration::from_millis(200)))
+                    .max(std::time::Duration::from_millis(50)),
+                None => hold,
+            }
+        } else {
+            std::time::Duration::from_millis(polling_ms)
+        };
         if let Some(error) = grpc_validate_topic(&topic) {
             let frame = status_frame(messaging::Code::IllegalTopic, error);
             return Ok(Response::new(ReceiveStream::new(
@@ -934,6 +1165,19 @@ impl MessagingService for MessagingSvc {
                 vec![None],
             )));
         }
+        let invisible_for = if request.auto_renew {
+            60_000
+        } else {
+            if let Some(error) = grpc_validate_receive_invisible(&request.invisible_duration) {
+                let frame = status_frame(messaging::Code::IllegalInvisibleTime, error);
+                return Ok(Response::new(ReceiveStream::new(
+                    Arc::clone(&self.invisible),
+                    vec![Ok(frame)],
+                    vec![None],
+                )));
+            }
+            duration_ms(&request.invisible_duration, 0)
+        };
         if let Some(error) = grpc_validate_filter(filter.as_ref()) {
             let frame = status_frame(messaging::Code::IllegalFilterExpression, error);
             return Ok(Response::new(ReceiveStream::new(
@@ -942,47 +1186,8 @@ impl MessagingService for MessagingSvc {
                 vec![None],
             )));
         }
-        if let Some(error) = grpc_validate_receive_invisible(&request.invisible_duration) {
-            let frame = status_frame(messaging::Code::IllegalInvisibleTime, error);
-            return Ok(Response::new(ReceiveStream::new(
-                Arc::clone(&self.invisible),
-                vec![Ok(frame)],
-                vec![None],
-            )));
-        }
         let batch = request.batch_size.clamp(1, 32) as usize;
         let fifo_consumer = is_fifo_group(&self.fifo_groups, &group);
-        let invisible_for = duration_ms(&request.invisible_duration, 60_000);
-        // 5.5.1 ReceiveMessageActivity: pollingTime = client deadline -
-        // requestTimeout/2, clamped to [5s, 20s]; an explicit
-        // MQ_GRPC_LONG_POLL_MS (used by tests) overrides the window.
-        let wait = if let Some(ms) = std::env::var("MQ_GRPC_LONG_POLL_MS")
-            .ok()
-            .and_then(|value| value.parse::<u64>().ok())
-        {
-            let hold = std::time::Duration::from_millis(ms);
-            match deadline_budget {
-                Some(budget) => hold
-                    .min(budget.saturating_sub(std::time::Duration::from_millis(200)))
-                    .max(std::time::Duration::from_millis(50)),
-                None => hold,
-            }
-        } else {
-            let min_poll = std::time::Duration::from_millis(5_000);
-            let max_poll = std::time::Duration::from_millis(20_000);
-            match deadline_budget {
-                Some(budget) => {
-                    let desired = budget
-                        .saturating_sub(std::time::Duration::from_millis(1_500))
-                        .clamp(min_poll, max_poll);
-                    desired
-                        .min(budget.saturating_sub(std::time::Duration::from_millis(200)))
-                        .max(std::time::Duration::from_millis(50))
-                }
-                None => std::time::Duration::from_millis(grpc_long_poll_ms())
-                    .clamp(min_poll, max_poll),
-            }
-        };
         let deadline = std::time::Instant::now() + wait;
         let mut delivered = Vec::new();
         let mut leases: Vec<Option<InvisibleEntry>> = Vec::new();
@@ -1265,7 +1470,34 @@ impl MessagingService for MessagingSvc {
         request: Request<messaging::ForwardMessageToDeadLetterQueueRequest>,
     ) -> Result<Response<messaging::ForwardMessageToDeadLetterQueueResponse>, Status> {
         let request = request.into_inner();
-        let Some((handle_group, handle_topic, queue_id, offset)) =
+        let request_group = request
+            .group
+            .as_ref()
+            .map(|group| group.name.as_str())
+            .unwrap_or_default();
+        let request_topic = request
+            .topic
+            .as_ref()
+            .map(|topic| topic.name.as_str())
+            .unwrap_or_default();
+        if let Some(error) = grpc_validate_group(request_group) {
+            return Ok(Response::new(
+                messaging::ForwardMessageToDeadLetterQueueResponse {
+                    status: Some(grpc_status(
+                        messaging::Code::IllegalConsumerGroup,
+                        error,
+                    )),
+                },
+            ));
+        }
+        if let Some(error) = grpc_validate_topic(request_topic) {
+            return Ok(Response::new(
+                messaging::ForwardMessageToDeadLetterQueueResponse {
+                    status: Some(grpc_status(messaging::Code::IllegalTopic, error)),
+                },
+            ));
+        }
+        let Some((_handle_group, _handle_topic, queue_id, offset)) =
             decode_receipt(&request.receipt_handle)
         else {
             return Ok(Response::new(
@@ -1277,16 +1509,8 @@ impl MessagingService for MessagingSvc {
                 },
             ));
         };
-        let group = request
-            .group
-            .map(|group| group.name)
-            .filter(|name| !name.is_empty())
-            .unwrap_or(handle_group);
-        let topic = request
-            .topic
-            .map(|topic| topic.name)
-            .filter(|name| !name.is_empty())
-            .unwrap_or(handle_topic);
+        let group = request_group.to_string();
+        let topic = request_topic.to_string();
         let (messages, _, _) = self
             .store
             .read(&topic, queue_id, offset, 1)
@@ -1522,6 +1746,17 @@ impl MessagingService for MessagingSvc {
         request: Request<messaging::RecallMessageRequest>,
     ) -> Result<Response<messaging::RecallMessageResponse>, Status> {
         let request = request.into_inner();
+        let topic = request
+            .topic
+            .as_ref()
+            .map(|topic| topic.name.as_str())
+            .unwrap_or_default();
+        if let Some(error) = grpc_validate_topic(topic) {
+            return Ok(Response::new(messaging::RecallMessageResponse {
+                status: Some(grpc_status(messaging::Code::IllegalTopic, error)),
+                message_id: String::new(),
+            }));
+        }
         if request.recall_handle.is_empty() {
             return Ok(Response::new(messaging::RecallMessageResponse {
                 status: Some(grpc_status(
@@ -1837,9 +2072,16 @@ impl MessagingService for MessagingSvc {
         tracing::debug!("grpc Telemetry");
         // Acknowledge every client command and keep the session open: the 5.x
         // SDK treats a closed telemetry stream as a broken session.
+        let client_id = request
+            .metadata()
+            .get("x-mq-client-id")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
         let mut inbound = request.into_inner();
         let (tx, rx) = tokio::sync::mpsc::channel(16);
         let fifo_groups = Arc::clone(&self.fifo_groups);
+        let client_request_timeouts = Arc::clone(&self.client_request_timeouts);
         tokio::spawn(async move {
             while let Ok(Some(command)) = inbound.message().await {
                 let reply = match command.command {
@@ -1855,6 +2097,14 @@ impl MessagingService for MessagingSvc {
                                 command: None,
                             }
                         } else {
+                            if !client_id.is_empty() {
+                                if let Some(duration) = &settings.request_timeout {
+                                    client_request_timeouts
+                                        .lock()
+                                        .unwrap()
+                                        .insert(client_id.clone(), proto_duration_ms(duration));
+                                }
+                            }
                             // The 5.x client's ClientSessionImpl resolves its
                             // settingsInitFuture only when the broker sends a
                             // Settings command back; a bare Status is ignored and
@@ -2925,6 +3175,7 @@ pub async fn serve(
         advertise,
         invisible: Arc::new(std::sync::Mutex::new(Vec::new())),
         clients,
+        client_request_timeouts: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         auth: auth.clone(),
         delivery_notify,
         fifo_groups,

@@ -1,63 +1,72 @@
 # gRPC 数据面与 RocketMQ 5.5.1 Proxy 逻辑对齐
 
-> 日期：2026-12-16；对照 `rocketmq-all-5.5.1/proxy/.../grpc/v2`。
+> 日期：2026-12-16；对照 `rocketmq-all-5.5.1/proxy/.../grpc/v2` 与
+> `rocketmq-proto-2.1.2.jar` 的 `apache.rocketmq.v2.Code`。
 
 ## 1. 源码对照点
 
 阅读了 5.5.1 Proxy 的以下逻辑：
-- `consumer/ReceiveMessageActivity`：pollingTime 取 client deadline/配置、invisible time 最小
-  10s、filter 表达式校验；
-- `producer/SendMessageActivity`：topic 校验、body 非空/≤4MB、tag/key/group/delay 校验；
-- `consumer/AckMessageActivity` / `ChangeInvisibleDurationActivity`：topic/group 校验、
-  invisible time 校验；
+- `consumer/ReceiveMessageActivity`：pollingTime 公式、deadline 不足错误码、
+  autoRenew、invisible time、filter 表达式、跨队列 POP；
+- `producer/SendMessageActivity`：topic 校验、body 非空/≤4MB、user property
+  数量/保留键/总大小、message_id、事务与延迟冲突、事务恢复时长、tag/key/group；
+- `consumer/AckMessageActivity` / `ChangeInvisibleDurationActivity` / 生产者的
+  `RecallMessageActivity`、`ForwardMessageToDLQActivity`；
 - `common/GrpcValidator`、`config/ProxyConfig` 默认值（minInvisible 10s、
-  maxInvisible 12h、maxMessageGroup 64B、maxDelay 1d、maxMessageSize 4MB）。
+  maxInvisible 12h、maxMessageGroup 64B、maxDelay 1d、maxMessageSize 4MB、
+  userPropertyMaxNum 128、maxUserPropertySize 16KiB、
+  maxTransactionRecoverySecond 3600、enableMessageBodyEmptyCheck true）。
 
-## 2. 已对齐实现（本轮）
+## 2. 已对齐实现（2.19.1 更新）
 
-1. `messaging_min.proto` 的 `Code` 枚举扩展为官方 rocketmq-apis 的完整取值
-   （40001–40017、40100–40300、40400–40403、40800、41300/41301、42800–43101、
-   50000–50502、60000）。
+1. `messaging_min.proto` 的 `Code` 枚举覆盖 rocketmq-proto 2.1.2 的取值，包括
+   `ILLEGAL_POLLING_TIME=40018`、`ILLEGAL_OFFSET=40019`、`ILLEGAL_LITE_TOPIC=40020`、
+   `OFFSET_NOT_FOUND=40404`、`MESSAGE_BODY_EMPTY=41302` 与 lite topic 配额码。
 2. **发送路径**：
+   - 空请求/混合 topic → `MESSAGE_CORRUPTED`；
    - topic：非空、长度 ≤127、仅 `%|a-zA-Z0-9_-`、禁止系统 topic → `ILLEGAL_TOPIC`；
-   - tag：非空白、禁止 `|`、禁止控制字符 → `ILLEGAL_MESSAGE_TAG`；
-   - keys：禁止空白/控制字符 → `ILLEGAL_MESSAGE_KEY`；
-   - message group：非空白、<64 字节、无控制字符 → `ILLEGAL_MESSAGE_GROUP`；
-   - delay：超过 1 天 → `ILLEGAL_DELIVERY_TIME`；
-   - body：>4MB → `MESSAGE_BODY_TOO_LARGE`。
+   - body 为空 → `MESSAGE_BODY_EMPTY`；>4MB → `MESSAGE_BODY_TOO_LARGE`；
+   - user properties：数量 >128 或 key/value/tag/keys 累计 >16KiB →
+     `MESSAGE_PROPERTIES_TOO_LARGE`；系统保留键或控制字符 →
+     `ILLEGAL_MESSAGE_PROPERTY_KEY`；
+   - message_id 为空 → `ILLEGAL_MESSAGE_ID`；
+   - 事务消息带 delivery timestamp → `BAD_REQUEST`；事务恢复时长 >1h →
+     `BAD_REQUEST`；
+   - tag/key/message group/delay 校验保持对齐；
+   - `body_encoding=GZIP` 写入 MessageSysFlag(0x1) 并在消费端回传。
 3. **接收路径**：
-   - 校验 topic/group 格式与系统资源 → `ILLEGAL_TOPIC` / `ILLEGAL_CONSUMER_GROUP`；
-   - `invisible_duration` 必须在 [10s, 12h] → `ILLEGAL_INVISIBLE_TIME`；
-   - tag 过滤器表达式校验 → `ILLEGAL_FILTER_EXPRESSION`；
-   - **跨队列 POP**：与 5.5.1 `ReceiveMessageQueueSelector(brokerName)` 一致，
-     ReceiveMessage 扫描 topic 的全部本地队列（不再局限请求 messageQueue.id），
-     避免多队列下空队列长轮询饿死客户端；
-   - **pollingTime**：无 `MQ_GRPC_LONG_POLL_MS` 时按 5.5.1 公式
-     `deadline - requestTimeout/2` 并夹在 [5s, 20s]；测试用环境变量覆盖保持快速。
-4. **ACK / 修改不可见时间**：
+   - pollingTime 按 5.5.1：优先 `long_polling_timeout`，否则
+     `timeRemaining - requestTimeout/2`（requestTimeout 来自 Telemetry Settings），
+     夹在 [5s, 20s]；不足最小轮询时间时按客户端版本返回
+     `ILLEGAL_POLLING_TIME`（>=5.0.3）或 `BAD_REQUEST`；
+   - `auto_renew=true` 使用 60s 默认不可见时间并跳过最小不可见时间校验；
+   - 跨 topic 全队列 POP；filter 表达式、topic/group 校验；
+   - `invisible_duration` [10s, 12h] → `ILLEGAL_INVISIBLE_TIME`。
+4. **ACK / 修改不可见时间 / Recall / DLQ**：
    - topic/group 校验；无效 receipt handle → `INVALID_RECEIPT_HANDLE`；
-   - ChangeInvisibleDuration 上限 12h。
-5. **QueryRoute / QueryAssignment**：topic/group 格式与系统资源校验。
+   - ChangeInvisibleDuration 上限 12h；Recall/DLQ 校验 topic/group。
+5. **QueryRoute / QueryAssignment / QueryOffset / UpdateOffset**：
+   topic/group 格式与系统资源校验；负 offset 拒绝。
 
 ## 3. 测试
 
-- 新增 `grpc_messaging::grpc_validation_codes_match_rocketmq_5_5_1`：
-  TBW102→ILLEGAL_TOPIC、`a|b` tag→ILLEGAL_MESSAGE_TAG、2 天延迟→ILLEGAL_DELIVERY_TIME、
-  1s invisible→ILLEGAL_INVISIBLE_TIME、CID_RMQ_SYS_*→ILLEGAL_CONSUMER_GROUP、
-  非法 receipt handle→INVALID_RECEIPT_HANDLE；
-- `grpc_messaging` 共 30 个测试通过；
-- 因 5.5.1 receive 最小不可见时间为 10s，`java-matrix5` 的 SimpleConsumer
-  invisible 从 3s 调整为 15s，重跑 5.2.2 矩阵仍 **7/7**；
-- `run-clients.sh go node python csharp` 复测（各 30 条）仍全部通过；Rust 10/10；
-- Java Matrix5 在跨队列 POP 后重跑 5.2.2 矩阵仍 **7/7**（push/FIFO 因 5–20s
-  长轮询有 22s 级耗时但通过）；
-- workspace tests 458 passed。
+- `grpc_messaging` 共 33 tests：新增
+  `grpc_validation_codes_match_rocketmq_5_5_1`、
+  `grpc_send_validation_codes_match_5_5_1`、`grpc_receive_polling_errors_and_auto_renew_match_5_5_1`
+  与 GZIP body_encoding 断言；
+- `java-matrix5` 5.2.2 / 5.0.5 矩阵均 **7/7**；
+- `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
+- Perf5（Java 5.2.2，TLS，1KB）：`send count=3000` 1973 TPS、`recv` 1510 TPS，
+  3000/3000，empty_rounds=0；
+- workspace tests 462 passed。
 
 ## 4. 尚未对齐/说明
 
-- 5.5.1 在 deadline 不足最小轮询时间时返回 BAD_REQUEST/ILLEGAL_POLLING_TIME；本实现
-  回退到 `deadline - 200ms`（避免 gRPC deadline 竞态），未返回该错误码；
-- 请求级显式 `long_polling_timeout` 字段不在 5.x 客户端 proto 中，未建模；
-- 5.5.1 的 `MESSAGE_BODY_EMPTY`（空 body 检查默认开启）未在客户端 proto 中提供，
-  本实现暂不拒绝空 body；
-- 5.5.1 对 message property 总大小、事务恢复时长等限制未全部纳入。
+- 5.5.1 按客户端 Telemetry Settings 的订阅 fifo/backoff/maxAttempts 决定消费行为；
+  mq-rs 仍以 broker 配置/环境变量决定 FIFO group，request_timeout 已纳入；
+- Lite topic、priority、trace_context 等较新 SystemProperties 字段与完整 lite
+  订阅未实现；
+- 部分校验错误在 5.5.1 通过顶层 gRPC 异常返回，mq-rs 使用响应内 status/entry status；
+  官方客户端均可识别；
+- broker 仅记录/回传 GZIP 标记，不做解压/重压缩；
+- heartbeat 在 5.5.1 需要已有客户端 Settings，mq-rs 更宽松地接受。

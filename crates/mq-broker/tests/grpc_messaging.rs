@@ -298,6 +298,8 @@ fn grpc_receive_and_ack_advance_the_consumer_offset() {
     }
 
     let receive = ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: "grpc-group".into(),
@@ -312,7 +314,10 @@ fn grpc_receive_and_ack_advance_the_consumer_offset() {
         }),
         filter_expression: None,
         batch_size: 2,
-        invisible_duration: None,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
         auto_renew: false,
     };
     let mut stream = runtime
@@ -366,6 +371,8 @@ fn grpc_receive_and_ack_advance_the_consumer_offset() {
 
     // Ack advanced the offset to 2: the next receive has nothing to deliver.
     let again = ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: "grpc-group".into(),
@@ -380,7 +387,10 @@ fn grpc_receive_and_ack_advance_the_consumer_offset() {
         }),
         filter_expression: None,
         batch_size: 8,
-        invisible_duration: None,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
         auto_renew: false,
     };
     let mut stream = runtime
@@ -532,6 +542,8 @@ fn grpc_invisible_duration_controls_redelivery() {
     }
 
     let receive = |batch: i32| ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: "inv-group".into(),
@@ -1199,6 +1211,8 @@ fn grpc_admin_accumulation_and_subscriptions() {
         )))
         .expect("connect messaging");
     let receive = ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: "acc-group".into(),
@@ -1213,7 +1227,10 @@ fn grpc_admin_accumulation_and_subscriptions() {
         }),
         filter_expression: None,
         batch_size: 1,
-        invisible_duration: None,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
         auto_renew: false,
     };
     let mut stream = runtime
@@ -1775,6 +1792,8 @@ fn grpc_forward_to_dead_letter_queue() {
     );
 
     let receive = |batch: i32| ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: "dlq-group".into(),
@@ -1789,7 +1808,10 @@ fn grpc_forward_to_dead_letter_queue() {
         }),
         filter_expression: None,
         batch_size: batch,
-        invisible_duration: None,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
         auto_renew: false,
     };
     let mut stream = runtime
@@ -2003,11 +2025,16 @@ fn grpc_offsets_query_and_update() {
 
     let mut stream = runtime
         .block_on(client.receive_message(ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
             group: Some(group()),
             message_queue: Some(queue()),
             filter_expression: None,
             batch_size: 8,
-            invisible_duration: None,
+            invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
             auto_renew: false,
         }))
         .expect("receive from updated offset")
@@ -2457,7 +2484,10 @@ fn grpc_recall_delay_message_and_sync_lite_subscription() {
 
     let invalid = runtime
         .block_on(client.recall_message(RecallMessageRequest {
-            topic: None,
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "recall-topic".into(),
+            }),
             recall_handle: String::new(),
         }))
         .expect("recall empty")
@@ -2482,7 +2512,10 @@ fn grpc_recall_delay_message_and_sync_lite_subscription() {
 
     let again = runtime
         .block_on(client.recall_message(RecallMessageRequest {
-            topic: None,
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "recall-topic".into(),
+            }),
             recall_handle: "recall-msg-1".into(),
         }))
         .expect("recall again")
@@ -2902,6 +2935,8 @@ fn grpc_admin_and_group_authorization() {
     assert_eq!(deleted.status.as_ref().unwrap().code, Code::Ok as i32);
 
     let receive = |group: &str| ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: group.into(),
@@ -2916,7 +2951,10 @@ fn grpc_admin_and_group_authorization() {
         }),
         filter_expression: None,
         batch_size: 8,
-        invisible_duration: None,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
         auto_renew: false,
     };
 
@@ -3110,6 +3148,8 @@ fn grpc_receive_always_ends_with_status() {
         .expect("connect grpc");
 
     let receive = ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: "grpc-status-group".into(),
@@ -3124,7 +3164,10 @@ fn grpc_receive_always_ends_with_status() {
         }),
         filter_expression: None,
         batch_size: 8,
-        invisible_duration: None,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
         auto_renew: false,
     };
     let mut stream = runtime
@@ -3177,6 +3220,8 @@ fn grpc_receive_long_polls_until_a_message_arrives() {
         .expect("connect sender");
 
     let receive = ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: "grpc-long-poll-group".into(),
@@ -3191,7 +3236,10 @@ fn grpc_receive_long_polls_until_a_message_arrives() {
         }),
         filter_expression: None,
         batch_size: 8,
-        invisible_duration: None,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
         auto_renew: false,
     };
     let started = std::time::Instant::now();
@@ -3279,6 +3327,8 @@ fn grpc_receive_long_poll_times_out_on_empty_queue() {
         .expect("connect grpc");
 
     let receive = ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: "grpc-long-empty-group".into(),
@@ -3293,7 +3343,10 @@ fn grpc_receive_long_poll_times_out_on_empty_queue() {
         }),
         filter_expression: None,
         batch_size: 8,
-        invisible_duration: None,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
         auto_renew: false,
     };
     let started = std::time::Instant::now();
@@ -3375,6 +3428,8 @@ fn grpc_delivery_attempt_grows_after_invisible_duration_change() {
     );
 
     let receive = || ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: "attempt-group".into(),
@@ -3532,6 +3587,8 @@ fn grpc_forward_message_to_dlq_stores_it_in_dlq_topic() {
     );
 
     let receive = |read_topic: &str, read_group: &str| ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: read_group.into(),
@@ -3675,6 +3732,8 @@ fn grpc_message_group_round_trips() {
     );
 
     let receive = ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: "grpc-group-consumer".into(),
@@ -3761,6 +3820,8 @@ fn grpc_fifo_consumer_does_not_skip_an_invisible_head() {
     }
 
     let receive = |group: &str| ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: group.into(),
@@ -3895,6 +3956,8 @@ fn grpc_ack_keeps_the_commit_contiguous() {
     }
 
     let receive = ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: "grpc-skip-group".into(),
@@ -3983,6 +4046,8 @@ fn grpc_ack_keeps_the_commit_contiguous() {
     assert_eq!(changed.status.as_ref().unwrap().code, Code::Ok as i32);
 
     let again = ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: "grpc-skip-group".into(),
@@ -3997,7 +4062,10 @@ fn grpc_ack_keeps_the_commit_contiguous() {
         }),
         filter_expression: None,
         batch_size: 8,
-        invisible_duration: None,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
         auto_renew: false,
     };
     let mut stream = runtime
@@ -4050,6 +4118,7 @@ fn grpc_validation_codes_match_rocketmq_5_5_1() {
                 system_properties: Some(SystemProperties {
                     tag: tag.map(str::to_string),
                     delivery_timestamp: delivery,
+                    message_id: "grpc-validation-id".into(),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -4106,6 +4175,8 @@ fn grpc_validation_codes_match_rocketmq_5_5_1() {
     );
 
     let receive = |group: &str, invisible_secs: i64| ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: group.into(),
@@ -4237,6 +4308,8 @@ fn grpc_async_acks_deliver_every_message() {
     }
 
     let receive = || ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
         group: Some(Resource {
             resource_namespace: String::new(),
             name: group.into(),
@@ -4318,6 +4391,426 @@ fn grpc_async_acks_deliver_every_message() {
         TOTAL,
         "async ack deliveries must cover every message, per_queue={per_queue:?}"
     );
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+
+#[test]
+fn grpc_send_validation_codes_match_5_5_1() {
+    use std::collections::HashMap;
+
+    let dir = temp_dir("grpc-send-validation");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let request = |body: &[u8],
+                   system: SystemProperties,
+                   user: HashMap<String, String>,
+                   topic: &str| SendMessageRequest {
+        messages: vec![Message {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: topic.into(),
+            }),
+            user_properties: user,
+            body: body.to_vec(),
+            system_properties: Some(system),
+        }],
+    };
+    let send = |runtime: &tokio::runtime::Runtime,
+                client: &mut MessagingServiceClient<tonic::transport::Channel>,
+                req: SendMessageRequest| {
+        runtime
+            .block_on(client.send_message(req))
+            .expect("send")
+            .into_inner()
+    };
+
+    // Empty body -> MESSAGE_BODY_EMPTY.
+    let resp = send(
+        &runtime,
+        &mut client,
+        request(
+            b"",
+            SystemProperties {
+                message_id: "v-empty-body".into(),
+                ..Default::default()
+            },
+            HashMap::new(),
+            "grpc-send-validation-topic",
+        ),
+    );
+    assert_eq!(
+        resp.entries[0].status.as_ref().unwrap().code,
+        Code::MessageBodyEmpty as i32
+    );
+
+    // Empty message id -> ILLEGAL_MESSAGE_ID.
+    let resp = send(
+        &runtime,
+        &mut client,
+        request(
+            b"body",
+            SystemProperties::default(),
+            HashMap::new(),
+            "grpc-send-validation-topic",
+        ),
+    );
+    assert_eq!(
+        resp.entries[0].status.as_ref().unwrap().code,
+        Code::IllegalMessageId as i32
+    );
+
+    // Reserved user property -> ILLEGAL_MESSAGE_PROPERTY_KEY.
+    let mut user = HashMap::new();
+    user.insert("KEYS".to_string(), "x".to_string());
+    let resp = send(
+        &runtime,
+        &mut client,
+        request(
+            b"body",
+            SystemProperties {
+                message_id: "v-reserved".into(),
+                ..Default::default()
+            },
+            user,
+            "grpc-send-validation-topic",
+        ),
+    );
+    assert_eq!(
+        resp.entries[0].status.as_ref().unwrap().code,
+        Code::IllegalMessagePropertyKey as i32
+    );
+
+    // More than 128 user properties -> MESSAGE_PROPERTIES_TOO_LARGE.
+    let user: HashMap<String, String> = (0..129)
+        .map(|index| (format!("p{index}"), "v".to_string()))
+        .collect();
+    let resp = send(
+        &runtime,
+        &mut client,
+        request(
+            b"body",
+            SystemProperties {
+                message_id: "v-many-props".into(),
+                ..Default::default()
+            },
+            user,
+            "grpc-send-validation-topic",
+        ),
+    );
+    assert_eq!(
+        resp.entries[0].status.as_ref().unwrap().code,
+        Code::MessagePropertiesTooLarge as i32
+    );
+
+    // Transaction + delivery timestamp -> BAD_REQUEST.
+    let resp = send(
+        &runtime,
+        &mut client,
+        request(
+            b"body",
+            SystemProperties {
+                message_id: "v-tx-delay".into(),
+                message_type: MessageType::Transaction as i32,
+                delivery_timestamp: Some(prost_types::Timestamp {
+                    seconds: mq_common::now_ms() / 1_000 + 10,
+                    nanos: 0,
+                }),
+                ..Default::default()
+            },
+            HashMap::new(),
+            "grpc-send-validation-topic",
+        ),
+    );
+    assert_eq!(
+        resp.entries[0].status.as_ref().unwrap().code,
+        Code::BadRequest as i32
+    );
+
+    // Transaction recovery beyond 1h -> BAD_REQUEST.
+    let resp = send(
+        &runtime,
+        &mut client,
+        request(
+            b"body",
+            SystemProperties {
+                message_id: "v-tx-recovery".into(),
+                message_type: MessageType::Transaction as i32,
+                orphaned_transaction_recovery_duration: Some(prost_types::Duration {
+                    seconds: 7_200,
+                    nanos: 0,
+                }),
+                ..Default::default()
+            },
+            HashMap::new(),
+            "grpc-send-validation-topic",
+        ),
+    );
+    assert_eq!(
+        resp.entries[0].status.as_ref().unwrap().code,
+        Code::BadRequest as i32
+    );
+
+    // Empty request -> MESSAGE_CORRUPTED.
+    let resp = runtime
+        .block_on(client.send_message(SendMessageRequest {
+            messages: Vec::new(),
+        }))
+        .expect("send empty")
+        .into_inner();
+    assert_eq!(
+        resp.status.as_ref().unwrap().code,
+        Code::MessageCorrupted as i32
+    );
+
+    // Mixed topics -> MESSAGE_CORRUPTED.
+    let message = |topic: &str, id: &str| Message {
+        topic: Some(Resource {
+            resource_namespace: String::new(),
+            name: topic.into(),
+        }),
+        body: b"body".to_vec(),
+        system_properties: Some(SystemProperties {
+            message_id: id.into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let resp = runtime
+        .block_on(client.send_message(SendMessageRequest {
+            messages: vec![
+                message("grpc-send-validation-topic", "v-mixed-a"),
+                message("grpc-send-validation-topic-2", "v-mixed-b"),
+            ],
+        }))
+        .expect("send mixed")
+        .into_inner();
+    assert_eq!(
+        resp.status.as_ref().unwrap().code,
+        Code::MessageCorrupted as i32
+    );
+
+    // A fully valid message still succeeds.
+    let resp = send(
+        &runtime,
+        &mut client,
+        request(
+            b"body",
+            SystemProperties {
+                message_id: "v-valid".into(),
+                tag: Some("ok".into()),
+                keys: vec!["v-valid-key".into()],
+                ..Default::default()
+            },
+            HashMap::from([("custom".to_string(), "value".to_string())]),
+            "grpc-send-validation-topic",
+        ),
+    );
+    assert_eq!(
+        resp.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    // GZIP body encoding is flagged for consumers (MessageSysFlag bit 0x1).
+    let resp = send(
+        &runtime,
+        &mut client,
+        request(
+            b"gzip-body",
+            SystemProperties {
+                message_id: "v-gzip".into(),
+                body_encoding: mq_broker::grpc::messaging::Encoding::Gzip as i32,
+                ..Default::default()
+            },
+            HashMap::new(),
+            "grpc-encoding-topic",
+        ),
+    );
+    assert_eq!(
+        resp.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+    let mut stream = runtime
+        .block_on(client.receive_message(ReceiveMessageRequest {
+            long_polling_timeout: None,
+            attempt_id: String::new(),
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-encoding-group".into(),
+            }),
+            message_queue: Some(MessageQueue {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "grpc-encoding-topic".into(),
+                }),
+                id: 0,
+                ..Default::default()
+            }),
+            filter_expression: None,
+            batch_size: 1,
+            invisible_duration: Some(prost_types::Duration {
+                seconds: 60,
+                nanos: 0,
+            }),
+            auto_renew: false,
+        }))
+        .expect("receive gzip")
+        .into_inner();
+    let mut saw_gzip = false;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            let system = message.system_properties.as_ref().unwrap();
+            assert_eq!(
+                system.body_encoding,
+                mq_broker::grpc::messaging::Encoding::Gzip as i32
+            );
+            assert_eq!(message.body, b"gzip-body");
+            saw_gzip = true;
+        }
+    }
+    assert!(saw_gzip, "expected the GZIP message");
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_receive_polling_errors_and_auto_renew_match_5_5_1() {
+    let dir = temp_dir("grpc-polling-errors");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) =
+        spawn_broker_retry(&dir, &[("MQ_GRPC_LONG_POLL_MS", "200")]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let receive = |auto_renew: bool, invisible_secs: i64| ReceiveMessageRequest {
+        long_polling_timeout: None,
+        attempt_id: String::new(),
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-poll-group".into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-poll-topic".into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 1,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: invisible_secs,
+            nanos: 0,
+        }),
+        auto_renew,
+    };
+
+    // v5.2.2 with a 100ms deadline -> ILLEGAL_POLLING_TIME.
+    let mut req = tonic::Request::new(receive(false, 60));
+    req.metadata_mut()
+        .insert("grpc-timeout", "100m".parse().unwrap());
+    req.metadata_mut()
+        .insert("x-mq-client-version", "5.2.2".parse().unwrap());
+    let mut stream = runtime
+        .block_on(client.receive_message(req))
+        .expect("receive short deadline")
+        .into_inner();
+    let mut saw_polling = false;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Status(status)) = frame.content {
+            assert_eq!(status.code, Code::IllegalPollingTime as i32);
+            saw_polling = true;
+        }
+    }
+    assert!(saw_polling, "expected ILLEGAL_POLLING_TIME");
+
+    // Pre-5.0.3 (or missing header) -> BAD_REQUEST.
+    let mut req = tonic::Request::new(receive(false, 60));
+    req.metadata_mut()
+        .insert("grpc-timeout", "100m".parse().unwrap());
+    let mut stream = runtime
+        .block_on(client.receive_message(req))
+        .expect("receive old client")
+        .into_inner();
+    let mut saw_bad = false;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Status(status)) = frame.content {
+            assert_eq!(status.code, Code::BadRequest as i32);
+            saw_bad = true;
+        }
+    }
+    assert!(saw_bad, "expected BAD_REQUEST for old client version");
+
+    // auto_renew accepts a short invisible_duration and uses the 60s default.
+    let send = SendMessageRequest {
+        messages: vec![Message {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-poll-topic".into(),
+            }),
+            body: b"auto-renew-body".to_vec(),
+            system_properties: Some(SystemProperties {
+                message_id: "auto-renew-1".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }],
+    };
+    let sent = runtime
+        .block_on(client.send_message(send))
+        .expect("send")
+        .into_inner();
+    assert_eq!(
+        sent.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+    let mut stream = runtime
+        .block_on(client.receive_message(receive(true, 1)))
+        .expect("receive auto renew")
+        .into_inner();
+    let mut delivered = 0;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(_)) = frame.content {
+            delivered += 1;
+        }
+    }
+    assert_eq!(delivered, 1, "auto_renew receive must deliver the message");
+    let mut stream = runtime
+        .block_on(client.receive_message(receive(true, 1)))
+        .expect("receive auto renew again")
+        .into_inner();
+    let mut repeated = 0;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(_)) = frame.content {
+            repeated += 1;
+        }
+    }
+    assert_eq!(repeated, 0, "auto_renew uses the 60s default invisible time");
 
     let _ = child.kill();
     let _ = child.wait();

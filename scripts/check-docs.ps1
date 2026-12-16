@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/check-docs.ps1 -SkipDist   # no dist/ yet (fresh clone / no Windows toolchain)
 param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
-    [int]$ExpectedTests = 460,
+    [int]$ExpectedTests = 462,
     [switch]$SkipDist
 )
 
@@ -44,9 +44,9 @@ foreach ($pair in @(@("README", $readme), @("20", $doc20))) {
 }
 
 if (-not $SkipDist) {
-    $zip = Join-Path $Root "dist\mq-rust-2.19.0-win64.zip"
+    $zip = Join-Path $Root "dist\mq-rust-2.19.1-win64.zip"
     if (-not (Test-Path $zip)) {
-        $errors.Add("distribution zip missing (dist/mq-rust-2.19.0-win64.zip); build it or pass -SkipDist")
+        $errors.Add("distribution zip missing (dist/mq-rust-2.19.1-win64.zip); build it or pass -SkipDist")
     } else {
         $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
         $doc21 = Read-Doc "21-*.md"

@@ -238,12 +238,28 @@ impl Admin for Proxy {
         request: Request<AdminSendMessageRequest>,
     ) -> Result<Response<AdminSendMessageResponse>, Status> {
         let request = request.into_inner();
+        let message_id = request
+            .system_properties
+            .as_ref()
+            .map(|system| system.message_id.clone())
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| {
+                format!(
+                    "admin-{}-{}",
+                    std::process::id(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|duration| duration.as_nanos())
+                        .unwrap_or(0)
+                )
+            });
         let message = pb::Message {
             topic: request.topic,
             user_properties: request.user_properties,
             system_properties: Some(pb::SystemProperties {
                 tag: request.tag,
                 keys: request.key.into_iter().collect(),
+                message_id,
                 message_type: MessageType::Normal as i32,
                 ..Default::default()
             }),

@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.19.1 — 2026-12-16 (tag `v2.19.1`)
+
+> 验证：462 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；
+> 多语言客户端 Go/Node/Python/C# 30/30、Rust 10/10；Perf5 3000 条
+> send 1973 TPS / recv 1510 TPS。
+
+- gRPC SendMessage 补齐 5.5.1 校验：空请求/混合 topic → MESSAGE_CORRUPTED；
+  空 body → MESSAGE_BODY_EMPTY；user property 数量 >128 或总大小 >16KiB →
+  MESSAGE_PROPERTIES_TOO_LARGE；保留键/控制字符 → ILLEGAL_MESSAGE_PROPERTY_KEY；
+  message_id 为空 → ILLEGAL_MESSAGE_ID；事务+delay、事务恢复 >1h → BAD_REQUEST；
+  GZIP body_encoding 写入/回传 sysFlag。
+- gRPC ReceiveMessage：pollingTime 优先 long_polling_timeout，否则按
+  requestTimeout（来自 Telemetry Settings）计算；deadline 不足按客户端版本返回
+  ILLEGAL_POLLING_TIME/BAD_REQUEST；auto_renew 使用 60s 默认不可见时间并跳过最小
+  不可见时间校验；新增请求字段 7/8。
+- Code 枚举补齐 rocketmq-proto 2.1.2 的新取值；Recall/ForwardToDLQ 补齐
+  topic/group 校验。
+- docs/116 更新对齐清单与剩余差异（docs/119 为发布说明）。
+
 ## 2.19.0 — 2026-12-16 (tag `v2.19.0`)
 
 > 验证：460 tests、clippy/docs gate；矩阵 4.9.8 38/38、5.5.1 Remoting 38/38、
