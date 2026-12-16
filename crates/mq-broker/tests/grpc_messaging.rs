@@ -117,6 +117,36 @@ fn create_topic_with_attributes(remoting: u16, topic: &str, attributes: &str) {
     }
 }
 
+
+fn register_settings(
+    runtime: &tokio::runtime::Runtime,
+    client: &mut MessagingServiceClient<tonic::transport::Channel>,
+    client_id: &str,
+    client_type: i32,
+) {
+    let settings = Settings {
+        client_type: Some(client_type),
+        ..Default::default()
+    };
+    let command = TelemetryCommand {
+        status: None,
+        command: Some(mq_broker::grpc::messaging::telemetry_command::Command::Settings(settings)),
+    };
+    let mut request = tonic::Request::new(tokio_stream::iter(vec![command]));
+    request
+        .metadata_mut()
+        .insert("x-mq-client-id", client_id.parse().expect("metadata value"));
+    let response = runtime
+        .block_on(client.telemetry(request))
+        .expect("telemetry");
+    let mut stream = response.into_inner();
+    let reply = runtime
+        .block_on(stream.message())
+        .expect("telemetry stream")
+        .expect("telemetry reply");
+    assert_eq!(reply.status.as_ref().unwrap().code, Code::Ok as i32);
+}
+
 fn spawn_broker_retry(dir: &std::path::Path, extra_env: &[(&str, &str)]) -> (Child, u16, u16) {
     for _ in 0..5 {
         let remoting = free_port();
@@ -512,28 +542,39 @@ fn grpc_route_assignment_and_heartbeat() {
         .collect();
     assert_eq!(ids, vec![0, 1, 2, 3]);
 
+    register_settings(
+        &runtime,
+        &mut client,
+        "assign-client",
+        ClientType::PushConsumer as i32,
+    );
+    let mut heartbeat = tonic::Request::new(HeartbeatRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-assign-group".into(),
+        }),
+        client_type: ClientType::PushConsumer as i32,
+    });
+    heartbeat
+        .metadata_mut()
+        .insert("x-mq-client-id", "assign-client".parse().unwrap());
     let heartbeat = runtime
-        .block_on(client.heartbeat(HeartbeatRequest {
-            group: Some(Resource {
-                resource_namespace: String::new(),
-                name: "grpc-assign-group".into(),
-            }),
-            client_type: ClientType::PushConsumer as i32,
-        }))
+        .block_on(client.heartbeat(heartbeat))
         .expect("heartbeat")
         .into_inner();
     assert_eq!(heartbeat.status.as_ref().unwrap().code, Code::Ok as i32);
 
-    let missing_type = runtime
+    // 5.5.1 requires Telemetry Settings before Heartbeat.
+    let missing_settings = runtime
         .block_on(client.heartbeat(HeartbeatRequest {
             group: None,
             client_type: ClientType::Unspecified as i32,
         }))
-        .expect("heartbeat without type")
+        .expect("heartbeat without settings")
         .into_inner();
     assert_eq!(
-        missing_type.status.as_ref().unwrap().code,
-        Code::BadRequest as i32
+        missing_settings.status.as_ref().unwrap().code,
+        Code::UnrecognizedClientType as i32
     );
 
     let _ = child.kill();
@@ -1584,6 +1625,12 @@ fn grpc_admin_client_connection_tracking() {
         .block_on(AdminClient::connect(address))
         .expect("connect admin");
 
+    register_settings(
+        &runtime,
+        &mut client,
+        "client-track-1",
+        ClientType::PushConsumer as i32,
+    );
     let mut heartbeat = tonic::Request::new(HeartbeatRequest {
         group: Some(Resource {
             resource_namespace: String::new(),
@@ -1694,6 +1741,12 @@ fn grpc_admin_client_ttl_and_running_tables() {
         request
     };
 
+    register_settings(
+        &runtime,
+        &mut client,
+        "ttl-client",
+        ClientType::PushConsumer as i32,
+    );
     runtime
         .block_on(client.heartbeat(heartbeat("ttl-client", "ttl-group")))
         .expect("heartbeat");
@@ -1762,6 +1815,12 @@ fn grpc_admin_client_ttl_and_running_tables() {
     let read = stream.read(&mut buf).unwrap();
     assert!(read > 0, "heartbeat response expected");
 
+    register_settings(
+        &runtime,
+        &mut client,
+        "tbl-client",
+        ClientType::PushConsumer as i32,
+    );
     runtime
         .block_on(client.heartbeat(heartbeat("tbl-client", "tbl-group")))
         .expect("heartbeat tbl");
@@ -2297,6 +2356,12 @@ fn grpc_admin_subscription_and_time_span() {
         .expect("send two");
 
     seed_remoting_subscription(remoting, "span-group", "span-topic", "tagA");
+    register_settings(
+        &runtime,
+        &mut client,
+        "span-client",
+        ClientType::PushConsumer as i32,
+    );
     let mut heartbeat = tonic::Request::new(HeartbeatRequest {
         group: Some(Resource {
             resource_namespace: String::new(),
@@ -5466,6 +5531,12 @@ fn grpc_lite_consumer_filters_subscribed_lite_topics() {
         name: "grpc-lite-consumer-topic".into(),
     };
 
+    register_settings(
+        &runtime,
+        &mut client,
+        "lite-client",
+        ClientType::LiteSimpleConsumer as i32,
+    );
     let heartbeat = runtime
         .block_on(client.heartbeat(with_client_id(HeartbeatRequest {
             group: Some(group()),

@@ -83,6 +83,11 @@
     `lite_subscription_quota=2000` 与 `max_lite_topic_size=64`；SyncLiteSubscription
     写入组订阅；Lite 消费者 ReceiveMessage 仅投递已订阅 lite topic（支持 `*`），
     未订阅 lite 消息跳过并推进组位点。
+11. **Heartbeat / Settings 严格化（2.19.10）**：Telemetry 按 client_id 保存 Settings；
+    Heartbeat 必须已收到 Settings，否则返回 `UNRECOGNIZED_CLIENT_TYPE`；类型以
+    Settings.client_type 为准（不再使用 Heartbeat 请求字段）；消费者类型校验 group
+    （`ILLEGAL_CONSUMER_GROUP`）；PULL_CONSUMER 与未知类型返回
+    `UNRECOGNIZED_CLIENT_TYPE`。
 
 ## 3. 测试
 
@@ -96,7 +101,7 @@
   （5.0.5 无 lite API，该场景 skipped）；
 - `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
 - Perf5（Java 5.2.2，TLS，1KB）：3000 条 `send` 1973 / `recv` 1510 TPS；
-  10000 条 `send` 4705 / `recv` 2040 TPS，全部 `unique=expected`、
+  10000 条 `send` 4897 / `recv` 1984 TPS，全部 `unique=expected`、
   `empty_rounds=0`；
 - workspace tests 468 passed。
 
@@ -109,5 +114,6 @@
   topic 组偏移，尚未实现独立 LMQ 队列与每 lite topic 偏移/LMQ 路由；
 - 部分校验错误在 5.5.1 通过顶层 gRPC 异常返回，mq-rs 使用响应内 status/entry status；
   官方客户端均可识别；
-- broker 仅记录/回传 GZIP 标记，不做解压/重压缩；
-- heartbeat 在 5.5.1 需要已有客户端 Settings，mq-rs 更宽松地接受。
+- broker 仅记录/回传 GZIP 标记，不做解压/重压缩（与 5.5.1 proxy 一致）；
+- Heartbeat 已要求 Telemetry Settings；producer 的 topic 注册仅用于连接列表展示，
+  mq-rs 未持久化 producer topic 集合。

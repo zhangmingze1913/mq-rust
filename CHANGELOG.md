@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.19.10 — 2026-12-16 (tag `v2.19.10`)
+
+> 验证：468 tests、clippy/docs gate；gRPC 矩阵 5.2.2 8/8、5.0.5 8/8；
+> 多语言客户端 Go/Node/Python/C# 30/30；Perf5 10000 条 send 4897 TPS /
+> recv 1984 TPS。
+
+- Heartbeat 严格化：Telemetry 保存 Settings；Heartbeat 必须已有 Settings，
+  以 Settings.client_type 为准，消费者校验 group，PULL/未知类型返回
+  UNRECOGNIZED_CLIENT_TYPE。
+- 测试按 5.5.1 流程先发送 Telemetry Settings；缺少 Settings 的 Heartbeat 断言。
+- 文档修正 GZIP 标记与 5.5.1 proxy 行为一致。
+
 ## 2.19.9 — 2026-12-16 (tag `v2.19.9`)
 
 > 验证：468 tests、clippy/docs gate；gRPC 矩阵 5.2.2 8/8（含官方 LiteSimpleConsumer）、

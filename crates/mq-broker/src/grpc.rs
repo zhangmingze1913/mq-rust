@@ -175,6 +175,8 @@ pub struct MessagingSvc {
         Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
     /// ClientType observed through Telemetry Settings / Heartbeat (5.5.1 ctx).
     client_types: Arc<std::sync::Mutex<std::collections::HashMap<String, i32>>>,
+    /// Telemetry Settings per client id (5.5.1 GrpcClientSettingsManager).
+    client_settings: Arc<std::sync::Mutex<std::collections::HashMap<String, messaging::Settings>>>,
     /// Present when `MQ_GRPC_ACL_FILE` is configured.
     auth: Option<Arc<crate::grpc_auth::GrpcAuth>>,
     /// Wakes parked long-poll receives when a message is appended.
@@ -346,6 +348,18 @@ fn matches_grpc_filter(filter: Option<&messaging::FilterExpression>, properties:
         .split("||")
         .map(str::trim)
         .any(|candidate| candidate == tag)
+}
+
+fn client_type_name(value: i32) -> &'static str {
+    match value {
+        x if x == messaging::ClientType::Producer as i32 => "PRODUCER",
+        x if x == messaging::ClientType::PushConsumer as i32 => "PUSH_CONSUMER",
+        x if x == messaging::ClientType::SimpleConsumer as i32 => "SIMPLE_CONSUMER",
+        x if x == messaging::ClientType::PullConsumer as i32 => "PULL_CONSUMER",
+        x if x == messaging::ClientType::LitePushConsumer as i32 => "LITE_PUSH_CONSUMER",
+        x if x == messaging::ClientType::LiteSimpleConsumer as i32 => "LITE_SIMPLE_CONSUMER",
+        _ => "CLIENT_TYPE_UNSPECIFIED",
+    }
 }
 
 fn grpc_status(code: messaging::Code, message: impl Into<String>) -> messaging::Status {
@@ -2247,23 +2261,54 @@ impl MessagingService for MessagingSvc {
             .map(|addr| addr.ip().to_string())
             .unwrap_or_default();
         let request = request.into_inner();
-        if request.client_type == messaging::ClientType::Unspecified as i32 {
+        let settings = self
+            .client_settings
+            .lock()
+            .unwrap()
+            .get(&client_id)
+            .cloned();
+        let Some(settings) = settings else {
             return Ok(Response::new(messaging::HeartbeatResponse {
                 status: Some(grpc_status(
-                    messaging::Code::BadRequest,
-                    "client_type is required",
+                    messaging::Code::UnrecognizedClientType,
+                    "cannot find client settings for this client",
                 )),
             }));
-        }
+        };
+        // 5.5.1 ClientActivity.heartbeat switches on the Telemetry Settings
+        // clientType rather than the request field.
+        let client_type = settings.client_type.unwrap_or(0);
         let group = request
             .group
             .as_ref()
             .map(|group| group.name.clone())
             .unwrap_or_default();
+        let is_consumer = client_type == messaging::ClientType::PushConsumer as i32
+            || client_type == messaging::ClientType::SimpleConsumer as i32
+            || client_type == messaging::ClientType::LitePushConsumer as i32
+            || client_type == messaging::ClientType::LiteSimpleConsumer as i32;
+        if !is_consumer && client_type != messaging::ClientType::Producer as i32 {
+            return Ok(Response::new(messaging::HeartbeatResponse {
+                status: Some(grpc_status(
+                    messaging::Code::UnrecognizedClientType,
+                    client_type_name(client_type),
+                )),
+            }));
+        }
+        if is_consumer {
+            if let Some(error) = grpc_validate_group(&group) {
+                return Ok(Response::new(messaging::HeartbeatResponse {
+                    status: Some(grpc_status(
+                        messaging::Code::IllegalConsumerGroup,
+                        error,
+                    )),
+                }));
+            }
+        }
         self.client_types
             .lock()
             .unwrap()
-            .insert(client_id.clone(), request.client_type);
+            .insert(client_id.clone(), client_type);
         prune_clients(&self.clients);
         {
             let mut clients = self.clients.lock().unwrap();
@@ -2272,14 +2317,14 @@ impl MessagingService for MessagingSvc {
                 .find(|entry| entry.client_id == client_id)
             {
                 entry.group = group;
-                entry.client_type = request.client_type;
+                entry.client_type = client_type;
                 entry.egress_ip = egress_ip;
                 entry.last_seen_ms = mq_common::now_ms();
             } else {
                 clients.push(ClientEntry {
                     client_id,
                     group,
-                    client_type: request.client_type,
+                    client_type,
                     egress_ip,
                     last_seen_ms: mq_common::now_ms(),
                 });
@@ -2397,6 +2442,7 @@ impl MessagingService for MessagingSvc {
         let fifo_groups = Arc::clone(&self.fifo_groups);
         let client_request_timeouts = Arc::clone(&self.client_request_timeouts);
         let client_types = Arc::clone(&self.client_types);
+        let client_settings = Arc::clone(&self.client_settings);
         tokio::spawn(async move {
             while let Ok(Some(command)) = inbound.message().await {
                 let reply = match command.command {
@@ -2424,6 +2470,10 @@ impl MessagingService for MessagingSvc {
                                         .lock()
                                         .unwrap()
                                         .insert(client_id.clone(), client_type);
+                                    client_settings
+                                        .lock()
+                                        .unwrap()
+                                        .insert(client_id.clone(), settings.clone());
                                 }
                             }
                             // The 5.x client's ClientSessionImpl resolves its
@@ -3498,6 +3548,7 @@ pub async fn serve(
         clients,
         client_request_timeouts: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         client_types: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        client_settings: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         auth: auth.clone(),
         delivery_notify,
         fifo_groups,
