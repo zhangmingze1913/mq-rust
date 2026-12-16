@@ -1,12 +1,25 @@
 # Changelog
 
-## 2.19.0-dev
+## 2.19.0 — 2026-12-16 (tag `v2.19.0`)
 
+> 验证：460 tests、clippy/docs gate；矩阵 4.9.8 38/38、5.5.1 Remoting 38/38、
+> 5.2.2 gRPC 7/7、5.5.1 gRPC 5.0.5 7/7；多语言客户端 Go/Node/Python/C# 30/30、
+> Rust 10/10；gRPC 全链路 3000 条 5/5 全量、10000 条全量。
+
+- 修复并发发送时 **ConsumeQueue 写入乱序丢失尾部消息**：queue_offset 分配与 CQ
+  追加放入同一队列写锁，批量写入逐条在锁内追加；同时覆盖 Remoting 并发批量写
+  同一队列（docs/117）。
+- gRPC 增加 acked-but-uncommitted 集合与原子 ack 更新，Java SimpleConsumer 异步
+  ack 不再重复计数或永久丢消息；`grpc_async_acks_deliver_every_message` 覆盖。
+- gRPC 全链路基准（Java 5.2.2，TLS，1KB）：3000 条 send 1.69–2.15k TPS / recv
+  1.32–1.57k TPS；10000 条 send 4578 TPS / recv 1967 TPS。
+- Remoting 标准套件：async 20,251/20,392/21,413（中位 20,392），sync
+  9,272/8,993/9,965（中位 9,272），failed=0。
 - gRPC ReceiveMessage 改为跨 topic 全队列 POP 并按 5.5.1 公式计算 5–20s
   pollingTime（客户端矩阵复测仍全绿）。
 - gRPC 数据面对齐 RocketMQ 5.5.1 Proxy 校验：Code 枚举补齐官方值、topic/group/
   tag/key/group/delay/body 校验、invisible time [10s,12h]、filter 表达式、
-  INVALID_RECEIPT_HANDLE（docs/116；grpc_messaging 30 tests，458 tests）。
+  INVALID_RECEIPT_HANDLE（docs/116；grpc_messaging 31 tests，460 tests）。
 - 与官方 RocketMQ 5.5.1（bin-release，WSL 7GB 下 1–2g broker 堆）同机同客户端
   对比：官方 async 50k/8 线程大量 failed、sync 中位 9,289；mq-rs async 24,027、
   sync 中位 9,935–10,560 且 failed=0（docs/115）。

@@ -66,6 +66,53 @@ fn sample(topic: &str, queue_id: i32) -> StoredMessage {
 }
 
 #[test]
+fn concurrent_appends_keep_cq_in_offset_order() {
+    use std::sync::{Arc, Barrier};
+
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-cq-concurrent-{}-{}",
+        std::process::id(),
+        mq_common::now_ms()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Arc::new(BrokerStore::open(&dir, 1).unwrap());
+    let threads = 8usize;
+    let per_thread = 300usize;
+    let barrier = Arc::new(Barrier::new(threads));
+    let mut handles = Vec::new();
+    for thread in 0..threads {
+        let store = Arc::clone(&store);
+        let barrier = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            barrier.wait();
+            for i in 0..per_thread {
+                let mut msg = sample("cq-concurrent", 0);
+                msg.msg_id = format!("CQCONC-{thread}-{i}");
+                msg.body = Bytes::from(format!("body-{thread}-{i}"));
+                store.append(msg).unwrap();
+            }
+        }));
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    let total = (threads * per_thread) as i64;
+    assert_eq!(store.max_offset("cq-concurrent", 0), total);
+    let (messages, _, _) = store.read("cq-concurrent", 0, 0, total as usize).unwrap();
+    assert_eq!(messages.len(), total as usize, "CQ must keep every append");
+    for (index, message) in messages.iter().enumerate() {
+        assert_eq!(message.queue_offset, index as i64);
+    }
+    let cq_map = store.cq.read().unwrap();
+    let cq = cq_map
+        .get(&("cq-concurrent".to_string(), 0))
+        .unwrap()
+        .lock()
+        .unwrap();
+    assert_eq!(cq.len(), total as u64, "CQ length must match the queue");
+}
+
+#[test]
 fn broadcast_consumer_model_is_tracked_per_group() {
     let store = BrokerStore::new(1);
     assert!(!store.is_broadcast_consumer("g1"));

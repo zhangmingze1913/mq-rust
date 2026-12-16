@@ -56,6 +56,8 @@ struct ClientEntry {
 }
 
 type ClientRegistry = Arc<std::sync::Mutex<Vec<ClientEntry>>>;
+type AckedKey = (String, String, i32, i64);
+type AckedOffsets = Arc<std::sync::Mutex<std::collections::HashSet<AckedKey>>>;
 
 /// Clients that stop heartbeating are dropped after this many milliseconds.
 fn client_ttl_ms() -> i64 {
@@ -175,6 +177,8 @@ pub struct MessagingSvc {
     fifo_groups: Arc<Vec<String>>,
     /// Delivered-but-unacked attempt counter per (group, topic, queue, offset).
     delivery_attempts: DeliveryAttempts,
+    /// Offsets acked but not yet covered by the contiguous queue commit.
+    acked: AckedOffsets,
 }
 
 /// True when `group` is configured as FIFO (CLI/config list wins, env fallback).
@@ -991,6 +995,7 @@ impl MessagingService for MessagingSvc {
             {
                 let mut invisible = self.invisible.lock().unwrap();
                 invisible.retain(|entry| entry.visible_at > now);
+                let acked = self.acked.lock().unwrap();
                 for queue_id in 0..queue_count {
                     if delivered.len() >= batch {
                         break;
@@ -1014,6 +1019,14 @@ impl MessagingService for MessagingSvc {
                             break;
                         }
                         if !matches_grpc_filter(filter.as_ref(), &message.properties) {
+                            continue;
+                        }
+                        if acked.contains(&(
+                            group.clone(),
+                            topic.clone(),
+                            queue_id,
+                            message.queue_offset,
+                        )) {
                             continue;
                         }
                         if blocked.contains(&message.queue_offset) {
@@ -1163,41 +1176,62 @@ impl MessagingService for MessagingSvc {
                                 .retain(|item| !stale.contains(&item.offset));
                         }
                     }
-                    // Commit the queue position before clearing the invisible
-                    // entry: a receive that interleaves between the two steps
-                    // would otherwise hand the same offset out twice. The commit
-                    // must stay contiguous, too: if an earlier delivered offset is
-                    // still unacked, advancing past it would drop that message.
+                    // 5.x SimpleConsumer sends acks without waiting for their
+                    // futures, so acks can arrive out of order. Track acked
+                    // offsets separately and keep the committed position
+                    // contiguous; without this, an acked offset above an
+                    // unacked head would be re-delivered and count as a new
+                    // message.
+                    {
+                        // Atomic w.r.t. receive (which locks invisible then
+                        // acked): a message cannot be between "not invisible"
+                        // and "not in acked" and be handed out twice.
+                        let mut invisible = self.invisible.lock().unwrap();
+                        let mut acked = self.acked.lock().unwrap();
+                        invisible.retain(|item| {
+                            !(item.group == group
+                                && item.topic == topic
+                                && item.queue_id == queue_id
+                                && item.offset == offset)
+                        });
+                        acked.insert((group.clone(), topic.clone(), queue_id, offset));
+                    }
                     let committed = self.store.query_offset(&group, &topic, queue_id);
-                    if offset >= committed {
-                        let pending = self
-                            .invisible
-                            .lock()
-                            .unwrap()
+                    let pending = {
+                        let invisible = self.invisible.lock().unwrap();
+                        invisible
                             .iter()
                             .filter(|item| {
                                 item.group == group
                                     && item.topic == topic
                                     && item.queue_id == queue_id
-                                    && item.offset != offset
                                     && item.offset >= committed
                             })
                             .map(|item| item.offset)
-                            .min();
-                        let mut target = offset.saturating_add(1);
-                        if let Some(pending) = pending {
-                            target = target.min(pending);
-                        }
-                        if target > committed {
-                            self.store.update_offset(&group, &topic, queue_id, target);
+                            .min()
+                    };
+                    let mut target = committed;
+                    {
+                        let acked = self.acked.lock().unwrap();
+                        while acked.contains(&(
+                            group.clone(),
+                            topic.clone(),
+                            queue_id,
+                            target,
+                        )) {
+                            target = target.saturating_add(1);
                         }
                     }
-                    self.invisible.lock().unwrap().retain(|item| {
-                        !(item.group == group
-                            && item.topic == topic
-                            && item.queue_id == queue_id
-                            && item.offset == offset)
-                    });
+                    if let Some(pending) = pending {
+                        target = target.min(pending);
+                    }
+                    if target > committed {
+                        self.store.update_offset(&group, &topic, queue_id, target);
+                        let mut acked = self.acked.lock().unwrap();
+                        acked.retain(|(g, t, q, o)| {
+                            !(g == &group && t == &topic && *q == queue_id && *o < target)
+                        });
+                    }
                     self.delivery_attempts.lock().unwrap().remove(&(
                         group.clone(),
                         topic.clone(),
@@ -2895,6 +2929,7 @@ pub async fn serve(
         delivery_notify,
         fifo_groups,
         delivery_attempts: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        acked: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
     };
     let Some(tls) = tls else {
         let interceptor = crate::grpc_auth::interceptor(auth);

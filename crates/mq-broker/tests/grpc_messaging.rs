@@ -650,22 +650,45 @@ fn grpc_invisible_duration_controls_redelivery() {
         }
     }
     assert_eq!(
-        after_ack, 1,
-        "unacked offset 0 must not be skipped by the ack of offset 1"
+        after_ack, 0,
+        "acked offset 1 must not be redelivered while offset 0 is invisible"
     );
 
-    // Ack both messages: the queue finally drains.
-    let entries: Vec<AckMessageEntry> = first
-        .iter()
-        .map(|message| {
-            let system = message.system_properties.as_ref().unwrap();
-            AckMessageEntry {
-                message_id: system.message_id.clone(),
-                receipt_handle: system.receipt_handle.clone().unwrap_or_default(),
-                lite_topic: None,
-            }
-        })
-        .collect();
+    // Make the unacked head visible, prove it is still there, then ack it.
+    let first_system = first[0].system_properties.as_ref().unwrap();
+    let change_first = ChangeInvisibleDurationRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "inv-group".into(),
+        }),
+        topic: Some(Resource {
+            resource_namespace: String::new(),
+            name: topic.into(),
+        }),
+        receipt_handle: first_system.receipt_handle.clone().unwrap_or_default(),
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 0,
+            nanos: 0,
+        }),
+        message_id: first_system.message_id.clone(),
+        lite_topic: None,
+    };
+    let changed = runtime
+        .block_on(client.change_invisible_duration(change_first))
+        .expect("make head visible")
+        .into_inner();
+    assert_eq!(changed.status.as_ref().unwrap().code, Code::Ok as i32);
+    let mut stream = runtime
+        .block_on(client.receive_message(receive(2)))
+        .expect("receive head")
+        .into_inner();
+    let mut head = Vec::new();
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Message(message)) = frame.content {
+            head.push(message.body);
+        }
+    }
+    assert_eq!(head, vec![b"inv-0".to_vec()], "unacked offset 0 must survive");
     runtime
         .block_on(client.ack_message(AckMessageRequest {
             group: Some(Resource {
@@ -676,9 +699,13 @@ fn grpc_invisible_duration_controls_redelivery() {
                 resource_namespace: String::new(),
                 name: topic.into(),
             }),
-            entries,
+            entries: vec![AckMessageEntry {
+                message_id: first_system.message_id.clone(),
+                receipt_handle: first_system.receipt_handle.clone().unwrap_or_default(),
+                lite_topic: None,
+            }],
         }))
-        .expect("ack both")
+        .expect("ack head")
         .into_inner();
     let mut stream = runtime
         .block_on(client.receive_message(receive(2)))
@@ -4151,6 +4178,145 @@ fn grpc_validation_codes_match_rocketmq_5_5_1() {
     assert_eq!(
         response.entries[0].status.as_ref().unwrap().code,
         Code::InvalidReceiptHandle as i32
+    );
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+
+#[test]
+fn grpc_async_acks_deliver_every_message() {
+    use std::collections::HashSet;
+
+    let dir = temp_dir("grpc-async-acks");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[("MQ_GRPC_LONG_POLL_MS", "200")]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let topic = "grpc-async-topic";
+    let group = "grpc-async-group";
+    const TOTAL: usize = 3000;
+    for batch in 0..10 {
+        let messages = (0..300)
+            .map(|index| {
+                let seq = batch * 300 + index;
+                Message {
+                    topic: Some(Resource {
+                        resource_namespace: String::new(),
+                        name: topic.into(),
+                    }),
+                    body: b"async-ack-body".to_vec(),
+                    system_properties: Some(SystemProperties {
+                        message_id: format!("async-id-{seq}"),
+                        queue_id: seq % 4,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let response = runtime
+            .block_on(client.send_message(SendMessageRequest { messages }))
+            .expect("send")
+            .into_inner();
+        assert!(response
+            .entries
+            .iter()
+            .all(|entry| entry.status.as_ref().unwrap().code == Code::Ok as i32));
+    }
+
+    let receive = || ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: group.into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: topic.into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 32,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 60,
+            nanos: 0,
+        }),
+        auto_renew: false,
+    };
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut received: HashSet<(i32, i64)> = HashSet::new();
+    while received.len() < TOTAL && Instant::now() < deadline {
+        let mut stream = runtime
+            .block_on(client.receive_message(receive()))
+            .expect("receive")
+            .into_inner();
+        let mut batch = Vec::new();
+        while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+            if let Some(Content::Message(message)) = frame.content {
+                batch.push(message);
+            }
+        }
+        if batch.is_empty() {
+            runtime.block_on(async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            });
+            continue;
+        }
+        let entries: Vec<AckMessageEntry> = batch
+            .iter()
+            .map(|message| {
+                let system = message.system_properties.as_ref().unwrap();
+                AckMessageEntry {
+                    message_id: system.message_id.clone(),
+                    receipt_handle: system.receipt_handle.clone().unwrap_or_default(),
+                    lite_topic: None,
+                }
+            })
+            .collect();
+        for message in &batch {
+            let system = message.system_properties.as_ref().unwrap();
+            received.insert((system.queue_id, system.queue_offset.unwrap_or(-1)));
+        }
+        let mut ack_client = client.clone();
+        runtime.spawn(async move {
+            let _ = ack_client
+                .ack_message(AckMessageRequest {
+                    group: Some(Resource {
+                        resource_namespace: String::new(),
+                        name: group.into(),
+                    }),
+                    topic: Some(Resource {
+                        resource_namespace: String::new(),
+                        name: topic.into(),
+                    }),
+                    entries,
+                })
+                .await;
+        });
+    }
+
+    let per_queue: Vec<usize> = (0..4)
+        .map(|queue| received.iter().filter(|(q, _)| *q == queue).count())
+        .collect();
+    assert_eq!(
+        received.len(),
+        TOTAL,
+        "async ack deliveries must cover every message, per_queue={per_queue:?}"
     );
 
     let _ = child.kill();

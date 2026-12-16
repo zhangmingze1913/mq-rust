@@ -1,0 +1,60 @@
+# gRPC 并发 CQ 顺序、异步 ACK 与全链路压测
+
+> 日期：2026-12-16；关联 docs/114、docs/115、docs/116。
+
+## 1. 发现的问题
+
+用官方 Java 5.2.2 `SimpleConsumer`（async send + `receive(32, 15s)` + 异步 ack）
+在 3000 条/4 队列上做 gRPC 全链路时：
+- 每次只收到 2987–2999 条，缺少的 1–13 条**永远不会再返回**；
+- 空轮询每次约 10.5s，最终 120s 超时；
+- 失败具有随机性，单次运行无法复现。
+
+Broker 调试日志显示：缺失消息位于内存队列尾部，`invisible=[]`、`acked=[]`，
+但 `committed < max_offset`。进一步定位到 **ConsumeQueue 写入顺序**：
+
+- `register_message` 在队列写锁内按序分配 `queue_offset`，但 CQ 追加在释放队列锁
+  之后执行；
+- gRPC `sendAsync` 使多个 `SendMessage` 并发，CQ 追加可能乱序（如 offset 748 的
+  条目先于 747 到达）；
+- 旧逻辑 `if cq.len() <= msg.queue_offset` 在乱序时把后到条目追加到错误槽位，
+  并丢弃先分配的条目，CQ 比内存队列短；
+- gRPC ReceiveMessage 从 CQ 读取，于是尾部消息看起来不存在，长轮询永远拿不到。
+
+该竞态同样存在于 Remoting 并发批量写入同一队列的路径，只是生产者单线程时不易触发。
+
+## 2. 修复
+
+1. **CQ 顺序与 offset 分配同一临界区**：`register_message` 在持有队列写锁时完成
+   `queue_offset` 分配与 CQ 追加；`append_batch` 也改为逐条在锁内追加，避免并发
+   批次乱序（`store/append.rs`）。
+2. **gRPC 异步 ACK 一致性**：`MessagingSvc` 增加 acked-but-uncommitted 集合；
+   ack 时原子更新 invisible/acked，提交位点只按连续 acked 推进，SimpleConsumer
+   不等待 ack future 也不会丢消息或重复计数。
+3. **与 5.5.1 对齐**：ReceiveMessage 跨 topic 全队列 POP、5–20s pollingTime 公式、
+   官方错误码与校验（docs/116）。
+
+## 3. 验证
+
+- 新增测试：`grpc_messaging::grpc_async_acks_deliver_every_message`（3000 条、
+  4 队列、异步 ack，要求 3000/3000）；`store::tests::concurrent_appends_keep_cq_in_offset_order`
+  （8 线程并发追加 2400 条，要求 CQ 长度、偏移与内存队列一致）；`grpc_messaging`
+  共 31 tests；
+- Perf5（Java 5.2.2，TLS，1KB body，单机 WSL）：
+  - 3000 条 × 5 轮：**send 1694–2145 TPS，recv 1316–1573 TPS**，全部
+    `count=3000 unique=3000 empty_rounds=0`；
+  - 10000 条：**send 4578 TPS，recv 1967 TPS**，`10000/10000`；
+- Remoting 标准套件（v2.19.0 代码，Load 约 7%）：async
+  20,251/20,392/21,413（中位 **20,392**），sync 9,272/8,993/9,965
+  （中位 **9,272**），failed=0，sync p99 4.31–5.78ms；
+- 客户端矩阵（复测）：Go 30/30、Node 30/30、Python 30/30、C# 30/30；
+  Java Matrix5 7/7；Rust 10/10；
+- workspace **460 passed / 0 failed**。
+
+## 4. 说明
+
+- 本次同步修复了 Remoting 并发批量写同一队列的潜在 CQ 乱序问题；
+- 性能门槛（async 25k / sync 10k）受宿主静默状态影响，当前中位 20.4k/9.3k，
+  同机官方 5.5.1 对照见 docs/115；
+- `tools/java-matrix5/run-perf.sh` 支持 `QUEUES` 环境变量（默认 4），Perf5 输出
+  增加 unique/empty_rounds 统计。

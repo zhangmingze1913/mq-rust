@@ -3,7 +3,9 @@ package dev.mqrust;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -60,13 +62,15 @@ public final class Perf5 {
                 .setSubscriptionExpressions(Map.of(topic, new FilterExpression("*")))
                 .build();
         int received = 0;
+        Set<String> unique = new HashSet<>();
         int emptyRounds = 0;
         int emptyLimit = Integer.parseInt(System.getenv().getOrDefault("PERF5_EMPTY_LIMIT", "20"));
         long recvStart = System.nanoTime();
         long deadline = System.currentTimeMillis() + 120_000;
         while (received < count && System.currentTimeMillis() < deadline && emptyRounds < emptyLimit) {
-            List<MessageView> views = consumer.receive(32, Duration.ofSeconds(2));
+            List<MessageView> views = consumer.receive(32, Duration.ofSeconds(15));
             for (MessageView view : views) {
+                unique.add(view.getMessageId().toString());
                 consumer.ack(view);
             }
             received += views.size();
@@ -74,7 +78,8 @@ public final class Perf5 {
         }
         long recvMs = (System.nanoTime() - recvStart) / 1_000_000;
         consumer.close();
-        System.out.println("PERF5 recv count=" + received + " expected=" + count
+        System.out.println("PERF5 recv count=" + received + " unique=" + unique.size()
+                + " expected=" + count + " empty_rounds=" + emptyRounds
                 + " elapsed_ms=" + recvMs + " tps=" + (received * 1000L / Math.max(1, recvMs)));
         System.out.println("PERF5_DONE");
     }

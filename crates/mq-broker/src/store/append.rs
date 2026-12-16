@@ -88,7 +88,7 @@ impl BrokerStore {
                 Some(physical),
                 true,
                 len,
-                true,
+                false,
                 topic_lock,
                 false,
                 false,
@@ -200,9 +200,7 @@ impl BrokerStore {
         let index_file_us = index_file_started.elapsed().as_micros() as u64;
         record_index_breakdown(maps_us, index_log_us, index_file_us);
         let index_us = index_started.elapsed().as_micros() as u64;
-        let cq_started = Instant::now();
-        self.append_cq_batch(&out, encoded_lens.as_ref());
-        let cq_us = cq_started.elapsed().as_micros() as u64;
+        let cq_us = 0;
         record_apply_phases(persist_us, register_us, dedup_us, index_us, cq_us);
         Ok(out)
     }
@@ -354,14 +352,15 @@ impl BrokerStore {
         }
         queue.messages.push(msg.clone());
         queue.len += 1;
-        drop(queue);
-        drop(topic);
-        // CQ append takes the CQ map + per-queue CQ locks; keep it outside the
-        // queue write lock so appends to different queues stop serialising
-        // behind it.
+        // Keep queue_offset assignment and the CQ append in the same critical
+        // section: CQ is a dense append-only log, so concurrent senders must
+        // not be able to write entries in a different order than the offsets
+        // assigned under this lock.
         if !defer_cq {
             self.append_cq(&msg, encoded_len);
         }
+        drop(queue);
+        drop(topic);
         if record_dedup {
             let mut dedup = self.dedup[shard].lock().unwrap();
             match dedup.get_mut(msg.topic.as_str()) {
@@ -443,62 +442,6 @@ impl BrokerStore {
     /// Build the id→(topic, queue, offset) map on first use in lazy mode. The
     /// index log is one record per message, so the first lookup pays a scan and
     /// later lookups reuse the map.
-    pub(super) fn append_cq_batch(&self, msgs: &[StoredMessage], lens: Option<&Vec<usize>>) {
-        let mut groups: HashMap<(String, i32), Vec<(usize, CqEntry)>> = HashMap::new();
-        for (index, msg) in msgs.iter().enumerate() {
-            let len = lens
-                .and_then(|lens| lens.get(index).copied())
-                .unwrap_or_else(|| msg.encode().len());
-            let entry = CqEntry {
-                commitlog_offset: msg.physical_offset,
-                msg_size: len as i32,
-                tag_hash: tags_code(&msg.properties),
-            };
-            groups
-                .entry((msg.topic.clone(), msg.queue_id))
-                .or_default()
-                .push((index, entry));
-        }
-        let mut map = self.cq.write().unwrap();
-        for ((topic, queue_id), entries) in groups {
-            let Some(path) = self.cq_path(&topic, queue_id) else {
-                continue;
-            };
-            if let std::collections::hash_map::Entry::Vacant(entry) =
-                map.entry((topic.clone(), queue_id))
-            {
-                match ConsumeQueue::open_with_segment_naming(
-                    &path,
-                    self.cq_segment_entries.load(Ordering::Relaxed),
-                    self.cq_byte_offset_names,
-                ) {
-                    Ok(cq) => {
-                        entry.insert(Mutex::new(cq));
-                    }
-                    Err(err) => {
-                        tracing::warn!(error = %err, "open consume queue failed");
-                        continue;
-                    }
-                }
-            }
-            let Some(cq) = map.get(&(topic, queue_id)) else {
-                continue;
-            };
-            let mut cq = cq.lock().unwrap();
-            let pending: Vec<CqEntry> = entries
-                .into_iter()
-                .filter(|(index, _)| {
-                    let offset = msgs[*index].queue_offset;
-                    cq.len() as i64 <= offset
-                })
-                .map(|(_, entry)| entry)
-                .collect();
-            if let Err(err) = cq.append_batch(&pending) {
-                tracing::warn!(error = %err, "append consume queue batch failed");
-            }
-        }
-    }
-
     pub(super) fn append_cq(&self, msg: &StoredMessage, encoded_len: usize) {
         // One key allocation per append; the CQ path (and its topic-dir
         // escaping) is only needed when the handle is not cached yet.

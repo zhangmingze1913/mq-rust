@@ -11,6 +11,7 @@ fi
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 PORT=${1:-39601}
 COUNT=${2:-3000}
+QUEUES=${QUEUES:-4}
 GRPC_PORT=$((PORT + 3))
 DIR=$(mktemp -d)
 CERT_DIR=$(mktemp -d)
@@ -32,7 +33,7 @@ cargo build --release -q -p mq-broker --bin mq-broker || exit 1
     --listen "127.0.0.1:${PORT}" \
     --advertise-addr "127.0.0.1:${PORT}" \
     --store-root "$DIR" \
-    --queues 4 \
+    --queues "$QUEUES" \
     --metrics-listen "127.0.0.1:$((PORT + 1))" \
     --admin-listen "127.0.0.1:$((PORT + 2))" \
     --grpc-listen "127.0.0.1:${GRPC_PORT}" \
