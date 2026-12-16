@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.21 — 2026-12-17 (tag `v2.19.21`)
+
+- 性能复测（无业务改动）：Remoting async 中位 24,378（单次 25,100）/ sync 中位
+  10,947，failed=0；sync 10k 达标、async 单次达 25k。
+
 ## 2.19.20 — 2026-12-17 (tag `v2.19.20`)
 
 - gRPC SendMessage 校验/写入错误除 entries[].status 外，同时将首个错误提升为响应

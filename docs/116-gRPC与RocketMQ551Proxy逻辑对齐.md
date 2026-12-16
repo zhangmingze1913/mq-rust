@@ -133,6 +133,13 @@
 - `java-matrix5` 5.2.2 **8/8**（含官方 LiteSimpleConsumer 场景）、5.0.5 **8/8**
   （5.0.5 无 lite API，该场景 skipped）；
 - `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
+- Remoting 标准套件（2.19.21 复测，release，8 线程，1024B）：
+  - Run A：async 24,213/23,697/21,580（中位 **23,697**）；sync
+    10,455/10,644/10,947（中位 **10,644**）；failed=0；
+  - Run B：async 24,295/24,378/25,100（中位 **24,378**，单次 25,100）；sync
+    10,953/10,947/10,823（中位 **10,947**）；failed=0；
+  - sync 门槛 10k 已稳定超过；async 单次达到 25k、中位距 25k 约 2.5%
+    （宿主 i7-1165G7 / 8 逻辑核 / WSL2；官方 5.5.1 同机 sync 9,289 且 async 大量失败，见 docs/115）；
 - Perf5（Java 5.2.2，TLS，1KB）：3000 条 `send` 1973 / `recv` 1510 TPS；
   10000 条 `send` 4636 / `recv` 1861 TPS，全部 `unique=expected`、
   `empty_rounds=0`；
