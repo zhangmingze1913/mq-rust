@@ -1663,7 +1663,7 @@ fn handle_lite_subscription_ctl(
                     "clientId": client_id,
                     "group": group,
                     "topic": item.get("topic").and_then(|value| value.as_str()).unwrap_or_default(),
-                    "liteTopicSet": lite_subscriptions().subscriptions(group),
+                    "liteTopicSet": config.store.lite_group_topics(group),
                 }),
             );
         }
@@ -1724,9 +1724,10 @@ fn lite_clients() -> &'static std::sync::Mutex<std::collections::HashMap<String,
 
 /// GET_BROKER_LITE_INFO (200074): all lite groups and their subscriptions.
 /// GET_BROKER_LITE_INFO（200074）：全部 lite 组及其订阅。
-fn handle_get_broker_lite_info(opaque: i32) -> RemotingCommand {
-    let groups: Vec<serde_json::Value> = lite_subscriptions()
-        .all_subscriptions()
+fn handle_get_broker_lite_info(config: &BrokerConfig, opaque: i32) -> RemotingCommand {
+    let groups: Vec<serde_json::Value> = config
+        .store
+        .all_lite_subscriptions()
         .into_iter()
         .map(|(group, topics)| serde_json::json!({"group": group, "liteTopicSet": topics}))
         .collect();
@@ -1739,18 +1740,13 @@ fn handle_get_broker_lite_info(opaque: i32) -> RemotingCommand {
 
 /// GET_LITE_TOPIC_INFO (200076): groups subscribed to one lite topic.
 /// GET_LITE_TOPIC_INFO（200076）：订阅某个 lite topic 的组。
-fn handle_get_lite_topic_info(body: &[u8], opaque: i32) -> RemotingCommand {
+fn handle_get_lite_topic_info(config: &BrokerConfig, body: &[u8], opaque: i32) -> RemotingCommand {
     let request: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
     let topic = request
         .get("topic")
         .and_then(|value| value.as_str())
         .unwrap_or_default();
-    let groups: Vec<String> = lite_subscriptions()
-        .all_subscriptions()
-        .into_iter()
-        .filter(|(_, topics)| topics.iter().any(|lite| lite == topic))
-        .map(|(group, _)| group)
-        .collect();
+    let groups = config.store.lite_topic_groups(topic);
     let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
     resp.body = serde_json::to_vec(&serde_json::json!({
         "topic": topic,
@@ -1782,7 +1778,7 @@ fn handle_get_lite_client_info(body: &[u8], opaque: i32) -> RemotingCommand {
 
 /// GET_LITE_GROUP_INFO (200078): JSON `{group, liteTopicSet}` for one group.
 /// GET_LITE_GROUP_INFO（200078）：返回单组的 `{group, liteTopicSet}`。
-fn handle_get_lite_group_info(body: &[u8], opaque: i32) -> RemotingCommand {
+fn handle_get_lite_group_info(config: &BrokerConfig, body: &[u8], opaque: i32) -> RemotingCommand {
     let request: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
     let group = request
         .get("group")
@@ -1790,7 +1786,7 @@ fn handle_get_lite_group_info(body: &[u8], opaque: i32) -> RemotingCommand {
         .unwrap_or_default();
     let payload = serde_json::json!({
         "group": group,
-        "liteTopicSet": lite_subscriptions().subscriptions(group),
+        "liteTopicSet": config.store.lite_group_topics(group),
     });
     let mut resp = RemotingCommand::response(response_code::SUCCESS, opaque);
     resp.body = serde_json::to_vec(&payload).unwrap_or_default().into();
@@ -3675,14 +3671,16 @@ async fn handle_command(
             config, &cmd.body, opaque,
         )?)),
         request_code::GET_LITE_GROUP_INFO => {
-            Ok(Some(handle_get_lite_group_info(&cmd.body, opaque)))
+            Ok(Some(handle_get_lite_group_info(config, &cmd.body, opaque)))
         }
         request_code::GET_LITE_CLIENT_INFO => {
             Ok(Some(handle_get_lite_client_info(&cmd.body, opaque)))
         }
-        request_code::GET_BROKER_LITE_INFO => Ok(Some(handle_get_broker_lite_info(opaque))),
+        request_code::GET_BROKER_LITE_INFO => {
+            Ok(Some(handle_get_broker_lite_info(config, opaque)))
+        }
         request_code::GET_LITE_TOPIC_INFO => {
-            Ok(Some(handle_get_lite_topic_info(&cmd.body, opaque)))
+            Ok(Some(handle_get_lite_topic_info(config, &cmd.body, opaque)))
         }
         request_code::GET_ALL_MESSAGE_REQUEST_MODE => {
             Ok(Some(handle_get_message_request_mode(opaque)))

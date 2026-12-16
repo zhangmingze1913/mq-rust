@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.19 — 2026-12-17 (tag `v2.19.19`)
+
+- 全局 lite 信息接口改为聚合 store 的 (group, bindTopic) 订阅；
+  旧 group-only 注册表仅保留无 bind topic 兼容回退与事件通知。
+
 ## 2.19.18 — 2026-12-17 (tag `v2.19.18`)
 
 - 自动创建主题默认消息类型改为 NORMAL（对齐 5.5.1）；MQ_DEFAULT_TOPIC_MESSAGE_TYPE

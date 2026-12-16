@@ -78,6 +78,47 @@ impl BrokerStore {
             .unwrap_or_default()
     }
 
+    /// Union of lite topics across every bind topic for a group.
+    pub fn lite_group_topics(&self, group: &str) -> Vec<String> {
+        let subs = self.lite_subscriptions.read().unwrap();
+        let mut topics = std::collections::BTreeSet::new();
+        for ((existing_group, _), set) in subs.iter() {
+            if existing_group == group {
+                topics.extend(set.iter().cloned());
+            }
+        }
+        topics.into_iter().collect()
+    }
+
+    /// Groups subscribed to a lite topic (across bind topics).
+    pub fn lite_topic_groups(&self, lite_topic: &str) -> Vec<String> {
+        let subs = self.lite_subscriptions.read().unwrap();
+        let mut groups = std::collections::BTreeSet::new();
+        for ((group, _), set) in subs.iter() {
+            if set.contains(lite_topic) {
+                groups.insert(group.clone());
+            }
+        }
+        groups.into_iter().collect()
+    }
+
+    /// All groups with their union of subscribed lite topics.
+    pub fn all_lite_subscriptions(&self) -> Vec<(String, Vec<String>)> {
+        let subs = self.lite_subscriptions.read().unwrap();
+        let mut groups: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
+            std::collections::BTreeMap::new();
+        for ((group, _), set) in subs.iter() {
+            groups
+                .entry(group.clone())
+                .or_default()
+                .extend(set.iter().cloned());
+        }
+        groups
+            .into_iter()
+            .map(|(group, topics)| (group, topics.into_iter().collect()))
+            .collect()
+    }
+
     pub fn register_consumer_model(&self, group: &str, model: &str) {
         if !group.is_empty() && !model.is_empty() {
             self.consumer_models

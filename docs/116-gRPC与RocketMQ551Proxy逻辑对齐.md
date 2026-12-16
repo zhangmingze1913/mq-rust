@@ -104,6 +104,9 @@
     `(group, bindTopic)` 订阅并在 PARTIAL_ADD 应用 `offsetOption`
     （POLICY MIN/MAX、OFFSET、TAIL_N；TIMESTAMP 忽略），重置时清理 POP 租约；
     POP_LITE 优先按 store 的 `(group, bindTopic)` 订阅选择 LMQ 队列。
+    **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
+    GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
+    `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。
     **2.19.16 增强**：Remoting SEND_BATCH_MESSAGE 对批次内每条带
     `__LITE_TOPIC` 的消息同样多分发到 `%LMQ%$<bindTopic>$<liteTopic>`；
     pop_e2e 增加批量 LITE 多分发断言。
@@ -137,8 +140,8 @@
   （5.5.1 一致）；`MQ_DEFAULT_TOPIC_MESSAGE_TYPE` 可回退 MIXED；
 - PRIORITY/LITE 类型与字段已支持；PRIORITY 按 5.5.1 broker queueId 映射；gRPC
   lite 消费者已使用 `%LMQ%$<bindTopic>$<liteTopic>` 多分发与每 lite topic 独立组偏移；
-  剩余差异：全局 lite 信息接口/事件仍使用 group-only 旧注册表与兼容回退
-  （POP_LITE 在带 bind topic 时读取 store 的 group+bind 订阅）；
+  剩余差异：旧 group-only lite 注册表仅保留无 bind topic 的兼容回退与事件通知，
+  信息接口与 POP_LITE 主路径均读取 store 的 group+bind 订阅；
 - 部分校验错误在 5.5.1 通过顶层 gRPC 异常返回，mq-rs 使用响应内 status/entry status；
   官方客户端均可识别；
 - broker 仅记录/回传 GZIP 标记，不做解压/重压缩（与 5.5.1 proxy 一致）；
