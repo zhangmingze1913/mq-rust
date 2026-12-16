@@ -3883,7 +3883,7 @@ fn grpc_ack_keeps_the_commit_contiguous() {
         filter_expression: None,
         batch_size: 8,
         invisible_duration: Some(prost_types::Duration {
-            seconds: 1,
+            seconds: 60,
             nanos: 0,
         }),
         auto_renew: false,
@@ -3929,7 +3929,31 @@ fn grpc_ack_keeps_the_commit_contiguous() {
         .block_on(client.ack_message(ack))
         .expect("ack")
         .into_inner();
-    std::thread::sleep(Duration::from_millis(1200));
+    // 5.5.1 requires receive invisible time >= 10s, so make the unacked message
+    // visible immediately through ChangeInvisibleDuration(0) instead of sleeping.
+    let unacked = delivered[1].system_properties.as_ref().unwrap();
+    let change = ChangeInvisibleDurationRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-skip-group".into(),
+        }),
+        topic: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-skip-topic".into(),
+        }),
+        receipt_handle: unacked.receipt_handle.clone().unwrap_or_default(),
+        invisible_duration: Some(prost_types::Duration {
+            seconds: 0,
+            nanos: 0,
+        }),
+        message_id: unacked.message_id.clone(),
+        lite_topic: None,
+    };
+    let changed = runtime
+        .block_on(client.change_invisible_duration(change))
+        .expect("change invisible duration")
+        .into_inner();
+    assert_eq!(changed.status.as_ref().unwrap().code, Code::Ok as i32);
 
     let again = ReceiveMessageRequest {
         group: Some(Resource {
@@ -3965,6 +3989,169 @@ fn grpc_ack_keeps_the_commit_contiguous() {
         "unacked offset must be redelivered first: {redelivered:?}"
     );
     assert!(!redelivered.iter().any(|body| body == b"skip-0"));
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+
+#[test]
+fn grpc_validation_codes_match_rocketmq_5_5_1() {
+    let dir = temp_dir("grpc-validation-codes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let send = |topic: &str, tag: Option<&str>, delivery: Option<prost_types::Timestamp>| {
+        SendMessageRequest {
+            messages: vec![Message {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: topic.into(),
+                }),
+                body: b"validation-body".to_vec(),
+                system_properties: Some(SystemProperties {
+                    tag: tag.map(str::to_string),
+                    delivery_timestamp: delivery,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        }
+    };
+
+    // System topic -> ILLEGAL_TOPIC.
+    let response = runtime
+        .block_on(client.send_message(send("TBW102", None, None)))
+        .expect("send system topic")
+        .into_inner();
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::IllegalTopic as i32
+    );
+
+    // Tag with '|' -> ILLEGAL_MESSAGE_TAG.
+    let response = runtime
+        .block_on(client.send_message(send("grpc-valid-topic", Some("a|b"), None)))
+        .expect("send bad tag")
+        .into_inner();
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::IllegalMessageTag as i32
+    );
+
+    // Delay beyond one day -> ILLEGAL_DELIVERY_TIME.
+    let now_ms = mq_common::now_ms();
+    let response = runtime
+        .block_on(client.send_message(send(
+            "grpc-valid-topic",
+            None,
+            Some(prost_types::Timestamp {
+                seconds: now_ms / 1000 + 2 * 86_400,
+                nanos: 0,
+            }),
+        )))
+        .expect("send too-far delay")
+        .into_inner();
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::IllegalDeliveryTime as i32
+    );
+
+    // Visible valid send so the topic/queue exists for receive checks.
+    let response = runtime
+        .block_on(client.send_message(send("grpc-valid-topic", None, None)))
+        .expect("send valid")
+        .into_inner();
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    let receive = |group: &str, invisible_secs: i64| ReceiveMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: group.into(),
+        }),
+        message_queue: Some(MessageQueue {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-valid-topic".into(),
+            }),
+            id: 0,
+            ..Default::default()
+        }),
+        filter_expression: None,
+        batch_size: 1,
+        invisible_duration: Some(prost_types::Duration {
+            seconds: invisible_secs,
+            nanos: 0,
+        }),
+        auto_renew: false,
+    };
+
+    // Receive invisible time below the 5.5.1 minimum (10s).
+    let mut stream = runtime
+        .block_on(client.receive_message(receive("grpc-valid-group", 1)))
+        .expect("receive short invisible")
+        .into_inner();
+    let mut saw_invisible_code = false;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Status(status)) = frame.content {
+            assert_eq!(status.code, Code::IllegalInvisibleTime as i32);
+            saw_invisible_code = true;
+        }
+    }
+    assert!(saw_invisible_code, "expected ILLEGAL_INVISIBLE_TIME status");
+
+    // System consumer group -> ILLEGAL_CONSUMER_GROUP.
+    let mut stream = runtime
+        .block_on(client.receive_message(receive("CID_RMQ_SYS_test", 60)))
+        .expect("receive system group")
+        .into_inner();
+    let mut saw_group_code = false;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Status(status)) = frame.content {
+            assert_eq!(status.code, Code::IllegalConsumerGroup as i32);
+            saw_group_code = true;
+        }
+    }
+    assert!(saw_group_code, "expected ILLEGAL_CONSUMER_GROUP status");
+
+    // Invalid receipt handle -> INVALID_RECEIPT_HANDLE.
+    let ack = AckMessageRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-valid-group".into(),
+        }),
+        topic: Some(Resource {
+            resource_namespace: String::new(),
+            name: "grpc-valid-topic".into(),
+        }),
+        entries: vec![AckMessageEntry {
+            message_id: "missing".into(),
+            receipt_handle: "bogus".into(),
+            lite_topic: None,
+        }],
+    };
+    let response = runtime
+        .block_on(client.ack_message(ack))
+        .expect("ack invalid handle")
+        .into_inner();
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::InvalidReceiptHandle as i32
+    );
 
     let _ = child.kill();
     let _ = child.wait();

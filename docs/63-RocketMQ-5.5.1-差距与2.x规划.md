@@ -204,7 +204,7 @@
     `ForwardMessageToDeadLetterQueue`、`GetOffset`、`UpdateOffset`、`QueryOffset`、
     `RecallMessage`、`SyncLiteSubscription` 转发到上游；
   - 流式 `ReceiveMessage`、`PullMessage` 已转发；`Telemetry` 双向流已通过有界 mpsc 中继（客户端帧→上游、上游响应流→客户端）；
-  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **457 passed**。
+  - `cargo check/clippy` 通过，新增端点解析单测；工作区测试 **458 passed**。
 - POP 基础落地：`mq-protocol` 增加 5.x POP 请求码（POP_MESSAGE 200050、ACK_MESSAGE
   200051、CHANGE_MESSAGE_INVISIBLE_TIME 200053、NOTIFICATION 200054、POLLING_INFO
   200055、BATCH_ACK_MESSAGE 200151）；`mq-broker/src/pop.rs` 统一收据句柄编解码并供

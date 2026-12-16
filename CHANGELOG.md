@@ -2,6 +2,9 @@
 
 ## 2.19.0-dev
 
+- gRPC 数据面对齐 RocketMQ 5.5.1 Proxy 校验：Code 枚举补齐官方值、topic/group/
+  tag/key/group/delay/body 校验、invisible time [10s,12h]、filter 表达式、
+  INVALID_RECEIPT_HANDLE（docs/116；grpc_messaging 30 tests，458 tests）。
 - 与官方 RocketMQ 5.5.1（bin-release，WSL 7GB 下 1–2g broker 堆）同机同客户端
   对比：官方 async 50k/8 线程大量 failed、sync 中位 9,289；mq-rs async 24,027、
   sync 中位 9,935–10,560 且 failed=0（docs/115）。

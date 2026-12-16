@@ -64,7 +64,7 @@ public final class Matrix5 {
             List<MessageView> received = new ArrayList<>();
             long deadline = System.currentTimeMillis() + 15000;
             while (received.size() < 3 && System.currentTimeMillis() < deadline) {
-                received.addAll(consumer.receive(16, Duration.ofSeconds(3)));
+                received.addAll(consumer.receive(16, Duration.ofSeconds(15)));
             }
             for (MessageView view : received) {
                 consumer.ack(view);
@@ -145,7 +145,7 @@ public final class Matrix5 {
             List<String> tags = new ArrayList<>();
             long deadline = System.currentTimeMillis() + 15000;
             while (tags.isEmpty() && System.currentTimeMillis() < deadline) {
-                for (MessageView view : consumer.receive(16, Duration.ofSeconds(3))) {
+                for (MessageView view : consumer.receive(16, Duration.ofSeconds(15))) {
                     tags.add(view.getTag().orElse(""));
                     consumer.ack(view);
                 }
@@ -177,7 +177,7 @@ public final class Matrix5 {
             List<MessageView> views = new ArrayList<>();
             long deadline = System.currentTimeMillis() + 15000;
             while (views.isEmpty() && System.currentTimeMillis() < deadline) {
-                views.addAll(consumer.receive(4, Duration.ofSeconds(3)));
+                views.addAll(consumer.receive(4, Duration.ofSeconds(15)));
             }
             for (MessageView view : views) {
                 consumer.ack(view);
@@ -211,7 +211,7 @@ public final class Matrix5 {
             List<MessageView> first = new ArrayList<>();
             long firstDeadline = System.currentTimeMillis() + 15000;
             while (first.isEmpty() && System.currentTimeMillis() < firstDeadline) {
-                first.addAll(consumer.receive(4, Duration.ofSeconds(3)));
+                first.addAll(consumer.receive(4, Duration.ofSeconds(15)));
             }
             if (first.isEmpty()) {
                 consumer.close();
@@ -223,7 +223,7 @@ public final class Matrix5 {
             List<MessageView> second = new ArrayList<>();
             long deadline = System.currentTimeMillis() + 15000;
             while (second.isEmpty() && System.currentTimeMillis() < deadline) {
-                second.addAll(consumer.receive(4, Duration.ofSeconds(3)));
+                second.addAll(consumer.receive(4, Duration.ofSeconds(15)));
             }
             for (MessageView v : second) {
                 consumer.ack(v);

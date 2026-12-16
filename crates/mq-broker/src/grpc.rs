@@ -270,6 +270,150 @@ fn status_ok() -> messaging::Status {
     grpc_status(messaging::Code::Ok, "")
 }
 
+fn grpc_valid_name(name: &str, max_len: usize) -> bool {
+    !name.trim().is_empty()
+        && name.len() <= max_len
+        && name.chars().all(|ch| {
+            matches!(ch, '%' | '|' | 'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-')
+        })
+}
+
+fn grpc_system_topic(name: &str) -> bool {
+    matches!(
+        name,
+        "TBW102"
+            | "SCHEDULE_TOPIC_XXXX"
+            | "BenchmarkTest"
+            | "RMQ_SYS_TRANS_HALF_TOPIC"
+            | "RMQ_SYS_TRACE_TOPIC"
+            | "RMQ_SYS_TRANS_OP_HALF_TOPIC"
+            | "RMQ_SYS_TRANS_CHECK_MAX_TIME_TOPIC"
+            | "SELF_TEST_TOPIC"
+            | "OFFSET_MOVED_EVENT"
+            | "RMQ_SYS_ROCKSDB_OFFSET_TOPIC"
+            | "RMQ_SYS_ROCKSDB_TRANS_HALF_TOPIC"
+            | "RMQ_SYS_ROCKSDB_TRANS_OP_HALF_TOPIC"
+    )
+}
+
+fn grpc_validate_topic(name: &str) -> Option<String> {
+    if name.trim().is_empty() {
+        return Some("The specified topic is blank".into());
+    }
+    if !grpc_valid_name(name, 127) {
+        return Some(format!(
+            "The specified topic[{name}] contains illegal characters or exceeds length 127"
+        ));
+    }
+    if grpc_system_topic(name) {
+        return Some("cannot access system topic".into());
+    }
+    None
+}
+
+fn grpc_validate_group(name: &str) -> Option<String> {
+    if name.trim().is_empty() {
+        return Some("the specified group is blank".into());
+    }
+    if !grpc_valid_name(name, 120) {
+        return Some(format!(
+            "the specified group[{name}] contains illegal characters or exceeds length 120"
+        ));
+    }
+    if name.starts_with("CID_RMQ_SYS_") {
+        return Some("cannot use system consumer group".into());
+    }
+    None
+}
+
+fn grpc_has_control(text: &str) -> bool {
+    text.chars().any(|ch| ch.is_control())
+}
+
+fn grpc_validate_send_message(
+    system: &messaging::SystemProperties,
+    body_len: usize,
+    now: i64,
+) -> Option<(messaging::Code, String)> {
+    if body_len > 4 * 1024 * 1024 {
+        return Some((
+            messaging::Code::MessageBodyTooLarge,
+            "message body cannot exceed the max 4194304".into(),
+        ));
+    }
+    if let Some(tag) = &system.tag {
+        if tag.trim().is_empty() || tag.contains('|') || grpc_has_control(tag) {
+            return Some((
+                messaging::Code::IllegalMessageTag,
+                "tag cannot be blank/contain '|'/control character".into(),
+            ));
+        }
+    }
+    for key in &system.keys {
+        if !key.is_empty() && (key.trim().is_empty() || grpc_has_control(key)) {
+            return Some((
+                messaging::Code::IllegalMessageKey,
+                "key cannot be blank/contain control character".into(),
+            ));
+        }
+    }
+    if let Some(group) = &system.message_group {
+        if !group.is_empty()
+            && (group.trim().is_empty() || group.len() >= 64 || grpc_has_control(group))
+        {
+            return Some((
+                messaging::Code::IllegalMessageGroup,
+                "message group is illegal (blank/control/>=64 bytes)".into(),
+            ));
+        }
+    }
+    if let Some(delivery) = &system.delivery_timestamp {
+        let timestamp = timestamp_ms(&Some(*delivery), now);
+        if timestamp > now + 86_400_000 {
+            return Some((
+                messaging::Code::IllegalDeliveryTime,
+                "the max delay time of message is too large, max is 86400000".into(),
+            ));
+        }
+    }
+    None
+}
+
+fn grpc_validate_filter(filter: Option<&messaging::FilterExpression>) -> Option<String> {
+    let filter = filter?;
+    let expression = filter.expression.trim();
+    if expression.is_empty() {
+        return None;
+    }
+    if grpc_has_control(expression) {
+        return Some("filter expression contains control character".into());
+    }
+    if filter.r#type == messaging::FilterType::Tag as i32 {
+        if expression == "*" {
+            return None;
+        }
+        for part in expression.split("||") {
+            let part = part.trim();
+            if part.is_empty() || part.contains('|') {
+                return Some("tag filter expression is illegal".into());
+            }
+        }
+    }
+    None
+}
+
+/// 5.5.1 receive: invisible time must be within [10s, 12h].
+fn grpc_validate_receive_invisible(duration: &Option<prost_types::Duration>) -> Option<String> {
+    let Some(duration) = duration else {
+        return None;
+    };
+    let ms = duration.seconds.max(0) * 1_000 + i64::from(duration.nanos.max(0)) / 1_000_000;
+    if !(10_000..=43_200_000).contains(&ms) {
+        return Some("the invisibleTime is illegal (min 10000ms, max 43200000ms)".into());
+    }
+    None
+}
+
 fn timestamp_ms(timestamp: &Option<prost_types::Timestamp>, fallback: i64) -> i64 {
     timestamp
         .as_ref()
@@ -624,13 +768,29 @@ impl MessagingService for MessagingSvc {
                 continue;
             }
             let system = message.system_properties.clone().unwrap_or_default();
+            if let Some(error) = grpc_validate_topic(&topic) {
+                entries.push(messaging::SendResultEntry {
+                    status: Some(grpc_status(messaging::Code::IllegalTopic, error)),
+                    ..Default::default()
+                });
+                continue;
+            }
+            let now = mq_common::now_ms();
+            if let Some((code, error)) =
+                grpc_validate_send_message(&system, message.body.len(), now)
+            {
+                entries.push(messaging::SendResultEntry {
+                    status: Some(grpc_status(code, error)),
+                    ..Default::default()
+                });
+                continue;
+            }
             let msg_id = if system.message_id.is_empty() {
                 mq_protocol::message::new_msg_id()
             } else {
                 system.message_id.clone()
             };
             let properties = rocketmq_properties(&message.user_properties, &system, &msg_id);
-            let now = mq_common::now_ms();
             let stored = StoredMessage {
                 msg_id: msg_id.clone(),
                 topic,
@@ -748,6 +908,38 @@ impl MessagingService for MessagingSvc {
             .unwrap_or_default();
         if group.is_empty() || topic.is_empty() {
             let frame = status_frame(messaging::Code::BadRequest, "group and topic are required");
+            return Ok(Response::new(ReceiveStream::new(
+                Arc::clone(&self.invisible),
+                vec![Ok(frame)],
+                vec![None],
+            )));
+        }
+        if let Some(error) = grpc_validate_topic(&topic) {
+            let frame = status_frame(messaging::Code::IllegalTopic, error);
+            return Ok(Response::new(ReceiveStream::new(
+                Arc::clone(&self.invisible),
+                vec![Ok(frame)],
+                vec![None],
+            )));
+        }
+        if let Some(error) = grpc_validate_group(&group) {
+            let frame = status_frame(messaging::Code::IllegalConsumerGroup, error);
+            return Ok(Response::new(ReceiveStream::new(
+                Arc::clone(&self.invisible),
+                vec![Ok(frame)],
+                vec![None],
+            )));
+        }
+        if let Some(error) = grpc_validate_filter(filter.as_ref()) {
+            let frame = status_frame(messaging::Code::IllegalFilterExpression, error);
+            return Ok(Response::new(ReceiveStream::new(
+                Arc::clone(&self.invisible),
+                vec![Ok(frame)],
+                vec![None],
+            )));
+        }
+        if let Some(error) = grpc_validate_receive_invisible(&request.invisible_duration) {
+            let frame = status_frame(messaging::Code::IllegalInvisibleTime, error);
             return Ok(Response::new(ReceiveStream::new(
                 Arc::clone(&self.invisible),
                 vec![Ok(frame)],
@@ -888,6 +1080,28 @@ impl MessagingService for MessagingSvc {
             }
         }
         let request = request.into_inner();
+        let ack_topic = request
+            .topic
+            .as_ref()
+            .map(|topic| topic.name.as_str())
+            .unwrap_or_default();
+        let ack_group = request
+            .group
+            .as_ref()
+            .map(|group| group.name.as_str())
+            .unwrap_or_default();
+        if let Some(error) = grpc_validate_topic(ack_topic) {
+            return Ok(Response::new(messaging::AckMessageResponse {
+                status: Some(grpc_status(messaging::Code::IllegalTopic, error)),
+                entries: Vec::new(),
+            }));
+        }
+        if let Some(error) = grpc_validate_group(ack_group) {
+            return Ok(Response::new(messaging::AckMessageResponse {
+                status: Some(grpc_status(messaging::Code::IllegalConsumerGroup, error)),
+                entries: Vec::new(),
+            }));
+        }
         let mut entries = Vec::with_capacity(request.entries.len());
         for entry in request.entries {
             match decode_receipt(&entry.receipt_handle) {
@@ -975,7 +1189,7 @@ impl MessagingService for MessagingSvc {
                     message_id: entry.message_id,
                     receipt_handle: entry.receipt_handle,
                     status: Some(grpc_status(
-                        messaging::Code::BadRequest,
+                        messaging::Code::InvalidReceiptHandle,
                         "invalid receipt handle",
                     )),
                 }),
@@ -1334,6 +1548,12 @@ impl MessagingService for MessagingSvc {
                 message_queues: Vec::new(),
             }));
         }
+        if let Some(error) = grpc_validate_topic(&topic) {
+            return Ok(Response::new(messaging::QueryRouteResponse {
+                status: Some(grpc_status(messaging::Code::IllegalTopic, error)),
+                message_queues: Vec::new(),
+            }));
+        }
         let queues = self.queues_of(&topic);
         if let Some(queue) = queues.first() {
             if let Some(broker) = &queue.broker {
@@ -1371,6 +1591,18 @@ impl MessagingService for MessagingSvc {
                     messaging::Code::BadRequest,
                     "topic and group are required",
                 )),
+                assignments: Vec::new(),
+            }));
+        }
+        if let Some(error) = grpc_validate_topic(&topic) {
+            return Ok(Response::new(messaging::QueryAssignmentResponse {
+                status: Some(grpc_status(messaging::Code::IllegalTopic, error)),
+                assignments: Vec::new(),
+            }));
+        }
+        if let Some(error) = grpc_validate_group(&group) {
+            return Ok(Response::new(messaging::QueryAssignmentResponse {
+                status: Some(grpc_status(messaging::Code::IllegalConsumerGroup, error)),
                 assignments: Vec::new(),
             }));
         }
@@ -1455,10 +1687,45 @@ impl MessagingService for MessagingSvc {
         request: Request<messaging::ChangeInvisibleDurationRequest>,
     ) -> Result<Response<messaging::ChangeInvisibleDurationResponse>, Status> {
         let request = request.into_inner();
+        let request_topic = request
+            .topic
+            .as_ref()
+            .map(|topic| topic.name.as_str())
+            .unwrap_or_default();
+        let request_group = request
+            .group
+            .as_ref()
+            .map(|group| group.name.as_str())
+            .unwrap_or_default();
+        if let Some(error) = grpc_validate_topic(request_topic) {
+            return Ok(Response::new(messaging::ChangeInvisibleDurationResponse {
+                status: Some(grpc_status(messaging::Code::IllegalTopic, error)),
+                receipt_handle: request.receipt_handle,
+            }));
+        }
+        if let Some(error) = grpc_validate_group(request_group) {
+            return Ok(Response::new(messaging::ChangeInvisibleDurationResponse {
+                status: Some(grpc_status(messaging::Code::IllegalConsumerGroup, error)),
+                receipt_handle: request.receipt_handle,
+            }));
+        }
+        if let Some(duration) = &request.invisible_duration {
+            let ms = duration.seconds.max(0) * 1_000
+                + i64::from(duration.nanos.max(0)) / 1_000_000;
+            if !(0..=43_200_000).contains(&ms) {
+                return Ok(Response::new(messaging::ChangeInvisibleDurationResponse {
+                    status: Some(grpc_status(
+                        messaging::Code::IllegalInvisibleTime,
+                        "the invisibleTime is illegal (max 43200000ms)",
+                    )),
+                    receipt_handle: request.receipt_handle,
+                }));
+            }
+        }
         let Some((group, topic, queue_id, offset)) = decode_receipt(&request.receipt_handle) else {
             return Ok(Response::new(messaging::ChangeInvisibleDurationResponse {
                 status: Some(grpc_status(
-                    messaging::Code::BadRequest,
+                    messaging::Code::InvalidReceiptHandle,
                     "invalid receipt handle",
                 )),
                 receipt_handle: request.receipt_handle,
