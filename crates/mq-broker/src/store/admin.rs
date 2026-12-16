@@ -103,11 +103,13 @@ impl BrokerStore {
             .map(|(group, topic)| vec![group.clone(), topic.clone()])
             .collect();
         let static_mappings = self.static_mappings.read().unwrap().clone();
+        let topic_message_types = self.topic_message_types.read().unwrap().clone();
         let body = serde_json::json!({
             "topics": self.topic_names(),
             "groups": self.subscription_groups(),
             "forbidden": forbidden,
             "staticMappings": static_mappings,
+            "topicMessageTypes": topic_message_types,
         });
         if let Ok(bytes) = serde_json::to_vec(&body) {
             let _ = std::fs::write(path, bytes);
@@ -159,6 +161,14 @@ impl BrokerStore {
                 table.insert(topic.clone(), mapping.clone());
             }
         }
+        if let Some(types) = value.get("topicMessageTypes").and_then(|v| v.as_object()) {
+            let mut table = self.topic_message_types.write().unwrap();
+            for (topic, message_type) in types {
+                if let Some(message_type) = message_type.as_str() {
+                    table.insert(topic.clone(), message_type.to_string());
+                }
+            }
+        }
         if let Some(groups) = value.get("groups").and_then(|v| v.as_array()) {
             let mut extra = self.extra_groups.write().unwrap();
             for group in groups.iter().filter_map(|v| v.as_str()) {
@@ -170,6 +180,35 @@ impl BrokerStore {
     /// Permission bits for a topic (defaults to read+write).
     pub fn topic_perm(&self, topic: &str) -> u8 {
         *self.topic_perms.read().unwrap().get(topic).unwrap_or(&6)
+    }
+
+    pub fn set_topic_message_type(&self, topic: &str, message_type: &str) {
+        let normalized = message_type.trim().to_ascii_uppercase();
+        if normalized.is_empty() {
+            self.topic_message_types.write().unwrap().remove(topic);
+        } else {
+            self.topic_message_types
+                .write()
+                .unwrap()
+                .insert(topic.to_string(), normalized);
+        }
+        self.persist_admin_meta();
+    }
+
+    /// 5.5.1 TopicConfig defaults to NORMAL; mq-rs allows mixed types by default
+    /// so auto-created topics keep accepting FIFO/DELAY/TRANSACTION.
+    pub fn topic_message_type(&self, topic: &str) -> String {
+        self.topic_message_types
+            .read()
+            .unwrap()
+            .get(topic)
+            .cloned()
+            .unwrap_or_else(|| "MIXED".to_string())
+    }
+
+    pub fn topic_accepts_message_type(&self, topic: &str, message_type: &str) -> bool {
+        let topic_type = self.topic_message_type(topic);
+        topic_type == "MIXED" || topic_type.eq_ignore_ascii_case(message_type)
     }
 
     /// Override the permission bits for a topic.
@@ -238,6 +277,7 @@ impl BrokerStore {
 
     pub fn delete_topic(&self, topic: &str) {
         self.topic_perms.write().unwrap().remove(topic);
+        self.topic_message_types.write().unwrap().remove(topic);
         self.topics.write().unwrap().remove(topic);
         self.message_indexes
             .write()

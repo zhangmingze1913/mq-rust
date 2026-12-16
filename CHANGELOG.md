@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.19.6 — 2026-12-16 (tag `v2.19.6`)
+
+> 验证：466 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；
+> 多语言客户端 Go/Node/Python/C# 30/30；Perf5 10000 条 send 4545 TPS /
+> recv 2110 TPS。
+
+- TopicMessageType 主题级建模：Store 持久化主题类型（默认 MIXED），
+  UPDATE_AND_CREATE_TOPIC attributes（+message.type=... / -message.type）配置，
+  GET_ALL_TOPIC_CONFIG 输出 attributes。
+- QueryRoute/QueryAssignment 按主题类型生成 accept_message_types；
+  gRPC/Remoting 发送校验消息类型，冲突返回 MESSAGE_PROPERTY_CONFLICT_WITH_TYPE /
+  MESSAGE_ILLEGAL。
+- 新增 grpc_topic_message_type_limits_accepted_types 与
+  topic_message_type_defaults_mixed_and_persists 测试。
+
 ## 2.19.5 — 2026-12-16 (tag `v2.19.5`)
 
 > 验证：464 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；

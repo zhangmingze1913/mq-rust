@@ -65,28 +65,33 @@
    - Consumer：保留客户端订阅列表；fifo 由 group 配置决定；
      `receive_batch_size=32`（FIFO 同样 32）、`long_polling_timeout=20s`；
      backoff maxAttempts=17、exponential 5s–2h×2；
-   - QueryRoute/QueryAssignment 的 `accept_message_types` 包含
-     NORMAL/FIFO/DELAY/TRANSACTION（所有主题视为 MIXED）。
+   - QueryRoute/QueryAssignment 的 `accept_message_types` 按主题消息类型生成
+     （默认 MIXED 时包含 NORMAL/FIFO/DELAY/TRANSACTION）。
+8. **TopicMessageType（2.19.6）**：BrokerStore 按主题保存消息类型（默认 MIXED），
+   通过 UPDATE_AND_CREATE_TOPIC 的 attributes `+message.type=NORMAL|FIFO|DELAY|TRANSACTION|MIXED`
+   设置、`-message.type` 清除，并持久化到 admin_meta；GET_ALL_TOPIC_CONFIG 输出
+   attributes；gRPC/Remoting 发送按 `TopicMessageType.parseFromMessageProperty`
+   校验，冲突分别返回 `MESSAGE_PROPERTY_CONFLICT_WITH_TYPE` / `MESSAGE_ILLEGAL`。
 
 ## 3. 测试
 
-- `grpc_messaging` 共 35 tests：新增
+- `grpc_messaging` 共 36 tests：新增
   `grpc_validation_codes_match_rocketmq_5_5_1`、
   `grpc_send_validation_codes_match_5_5_1`、`grpc_receive_polling_errors_and_auto_renew_match_5_5_1`、
-  `grpc_max_attempts_moves_message_to_dlq`、`grpc_delay_message_reports_type_and_due_time`
-  与 GZIP body_encoding 断言；
+  `grpc_max_attempts_moves_message_to_dlq`、`grpc_delay_message_reports_type_and_due_time`、
+  `grpc_topic_message_type_limits_accepted_types` 与 GZIP body_encoding 断言；
 - `java-matrix5` 5.2.2 / 5.0.5 矩阵均 **7/7**；
 - `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
 - Perf5（Java 5.2.2，TLS，1KB）：3000 条 `send` 1973 / `recv` 1510 TPS；
-  10000 条 `send` 4962 / `recv` 2038 TPS，全部 `unique=expected`、
+  10000 条 `send` 4545 / `recv` 2110 TPS，全部 `unique=expected`、
   `empty_rounds=0`；
-- workspace tests 464 passed。
+- workspace tests 466 passed。
 
 ## 4. 尚未对齐/说明
 
-- TopicMessageType 未按主题建模：mq-rs 所有主题可混合接收
-  NORMAL/FIFO/DELAY/TRANSACTION（等价 MIXED），并据此设置
-  `validate_message_type=true` 与 accept_message_types；
+- TopicMessageType 支持主题级配置与校验，但默认值为 MIXED（5.5.1 默认 NORMAL），
+  且仅支持 NORMAL/FIFO/DELAY/TRANSACTION/MIXED（LITE/PRIORITY 未支持）；
+  自动创建的主题继续保持宽松；
 - Lite topic、priority 等较新 SystemProperties 字段与完整 lite 订阅未实现；
 - 部分校验错误在 5.5.1 通过顶层 gRPC 异常返回，mq-rs 使用响应内 status/entry status；
   官方客户端均可识别；

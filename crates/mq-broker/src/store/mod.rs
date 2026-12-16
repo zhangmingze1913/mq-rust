@@ -669,6 +669,8 @@ pub struct BrokerStore {
     topics: RwLock<HashMap<String, Arc<RwLock<TopicState>>>>,
     /// Per-topic permission bits (R799): 4 = read, 6 = read+write.
     topic_perms: RwLock<HashMap<String, u8>>,
+    /// Per-topic message type (NORMAL/FIFO/DELAY/TRANSACTION/MIXED), default MIXED.
+    topic_message_types: RwLock<HashMap<String, String>>,
     offsets: RwLock<HashMap<OffsetKey, i64>>,
     offset_log: Option<Mutex<CommitLog>>,
     queue_nums: i32,
@@ -797,6 +799,7 @@ impl BrokerStore {
         Self {
             topics: RwLock::new(HashMap::new()),
             topic_perms: RwLock::new(HashMap::new()),
+            topic_message_types: RwLock::new(HashMap::new()),
             offsets: RwLock::new(HashMap::new()),
             offset_log: None,
             queue_nums: queue_nums.max(1),
@@ -1205,6 +1208,7 @@ impl BrokerStore {
         let mut store = Self {
             topics: RwLock::new(HashMap::new()),
             topic_perms: RwLock::new(HashMap::new()),
+            topic_message_types: RwLock::new(HashMap::new()),
             offsets: RwLock::new(HashMap::new()),
             offset_log: Some(Mutex::new(offset_log)),
             queue_nums: queue_nums.max(1),

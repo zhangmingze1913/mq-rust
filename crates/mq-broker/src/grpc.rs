@@ -854,6 +854,18 @@ impl MessagingSvc {
             id: 0,
             endpoints: Some(advertise_endpoints(&self.advertise)),
         };
+        let accept_message_types = match self.store.topic_message_type(topic).as_str() {
+            "NORMAL" => vec![messaging::MessageType::Normal as i32],
+            "FIFO" => vec![messaging::MessageType::Fifo as i32],
+            "DELAY" => vec![messaging::MessageType::Delay as i32],
+            "TRANSACTION" => vec![messaging::MessageType::Transaction as i32],
+            _ => vec![
+                messaging::MessageType::Normal as i32,
+                messaging::MessageType::Fifo as i32,
+                messaging::MessageType::Delay as i32,
+                messaging::MessageType::Transaction as i32,
+            ],
+        };
         (0..self.store.queue_nums().max(1))
             .map(|id| messaging::MessageQueue {
                 topic: Some(messaging::Resource {
@@ -863,12 +875,7 @@ impl MessagingSvc {
                 id,
                 permission: messaging::Permission::ReadWrite as i32,
                 broker: Some(broker.clone()),
-                accept_message_types: vec![
-                    messaging::MessageType::Normal as i32,
-                    messaging::MessageType::Fifo as i32,
-                    messaging::MessageType::Delay as i32,
-                    messaging::MessageType::Transaction as i32,
-                ],
+                accept_message_types: accept_message_types.clone(),
             })
             .collect()
     }
@@ -1127,6 +1134,35 @@ impl MessagingService for MessagingSvc {
             {
                 entries.push(messaging::SendResultEntry {
                     status: Some(grpc_status(code, error)),
+                    ..Default::default()
+                });
+                continue;
+            }
+            let message_type_name = if system.message_type == messaging::MessageType::Transaction as i32
+            {
+                "TRANSACTION"
+            } else if delay_due_ms(&system, now).is_some() {
+                "DELAY"
+            } else if system
+                .message_group
+                .as_deref()
+                .is_some_and(|group| !group.is_empty())
+            {
+                "FIFO"
+            } else {
+                "NORMAL"
+            };
+            if !self
+                .store
+                .topic_accepts_message_type(&topic, message_type_name)
+            {
+                entries.push(messaging::SendResultEntry {
+                    status: Some(grpc_status(
+                        messaging::Code::MessagePropertyConflictWithType,
+                        format!(
+                            "message type not match with topic message type, topic={topic} messageType={message_type_name}"
+                        ),
+                    )),
                     ..Default::default()
                 });
                 continue;

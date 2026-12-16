@@ -80,6 +80,43 @@ fn seed_remoting_subscription(remoting: u16, group: &str, topic: &str, expressio
     assert!(read > 0, "heartbeat response expected");
 }
 
+
+fn create_topic_with_attributes(remoting: u16, topic: &str, attributes: &str) {
+    use std::io::{Read, Write};
+    let mut stream =
+        std::net::TcpStream::connect(("127.0.0.1", remoting)).expect("connect remoting");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut command = mq_protocol::RemotingCommand::request(17, 77);
+    command.put_ext("topic", topic);
+    command.put_ext("perm", "6");
+    command.put_ext("attributes", attributes);
+    let payload = serde_json::json!({
+        "topicName": topic,
+        "readQueueNums": 4,
+        "writeQueueNums": 4,
+        "perm": 6,
+        "attributes": attributes,
+    });
+    command.body = bytes::Bytes::from(serde_json::to_vec(&payload).unwrap());
+    stream.write_all(&command.encode().unwrap()).unwrap();
+    let mut buf = bytes::BytesMut::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = stream.read(&mut chunk).expect("read response");
+        assert!(n > 0, "broker closed the connection");
+        buf.extend_from_slice(&chunk[..n]);
+        while let Some(frame) = mq_protocol::decode_frame(&mut buf).unwrap() {
+            let response = mq_protocol::RemotingCommand::decode(frame).unwrap();
+            if response.is_response() && response.opaque == 77 {
+                assert_eq!(response.code, mq_protocol::response_code::SUCCESS);
+                return;
+            }
+        }
+    }
+}
+
 fn spawn_broker_retry(dir: &std::path::Path, extra_env: &[(&str, &str)]) -> (Child, u16, u16) {
     for _ in 0..5 {
         let remoting = free_port();
@@ -5090,6 +5127,123 @@ fn grpc_delay_message_reports_type_and_due_time() {
         !delivered.user_properties.contains_key("TIMER_DELIVER_MS")
             && !delivered.user_properties.contains_key("DELAY_LEVEL"),
         "delay metadata must stay system-side"
+    );
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+
+#[test]
+fn grpc_topic_message_type_limits_accepted_types() {
+    let dir = temp_dir("grpc-topic-message-type");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, remoting, grpc) = spawn_broker_retry(&dir, &[]);
+    create_topic_with_attributes(remoting, "grpc-typed-fifo-topic", "+message.type=FIFO");
+    create_topic_with_attributes(remoting, "grpc-typed-normal-topic", "+message.type=NORMAL");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+
+    let route = runtime
+        .block_on(client.query_route(QueryRouteRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-typed-fifo-topic".into(),
+            }),
+            endpoints: None,
+        }))
+        .expect("route")
+        .into_inner();
+    assert_eq!(
+        route.message_queues[0].accept_message_types,
+        vec![MessageType::Fifo as i32]
+    );
+    let route = runtime
+        .block_on(client.query_route(QueryRouteRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-typed-normal-topic".into(),
+            }),
+            endpoints: None,
+        }))
+        .expect("route")
+        .into_inner();
+    assert_eq!(
+        route.message_queues[0].accept_message_types,
+        vec![MessageType::Normal as i32]
+    );
+
+    let make_send = |topic: &str, id: &str, group: Option<&str>| SendMessageRequest {
+        messages: vec![Message {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: topic.into(),
+            }),
+            body: b"typed-body".to_vec(),
+            system_properties: Some(SystemProperties {
+                message_id: id.into(),
+                message_group: group.map(str::to_string),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }],
+    };
+    let send = |runtime: &tokio::runtime::Runtime,
+                client: &mut MessagingServiceClient<tonic::transport::Channel>,
+                request: SendMessageRequest| {
+        runtime
+            .block_on(client.send_message(request))
+            .expect("send")
+            .into_inner()
+    };
+
+    // FIFO topic rejects NORMAL, accepts FIFO.
+    let response = send(
+        &runtime,
+        &mut client,
+        make_send("grpc-typed-fifo-topic", "typed-normal-on-fifo", None),
+    );
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::MessagePropertyConflictWithType as i32
+    );
+    let response = send(
+        &runtime,
+        &mut client,
+        make_send("grpc-typed-fifo-topic", "typed-fifo", Some("g1")),
+    );
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    // NORMAL topic rejects FIFO, accepts NORMAL.
+    let response = send(
+        &runtime,
+        &mut client,
+        make_send("grpc-typed-normal-topic", "typed-fifo-on-normal", Some("g1")),
+    );
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::MessagePropertyConflictWithType as i32
+    );
+    let response = send(
+        &runtime,
+        &mut client,
+        make_send("grpc-typed-normal-topic", "typed-normal", None),
+    );
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
     );
 
     let _ = child.kill();

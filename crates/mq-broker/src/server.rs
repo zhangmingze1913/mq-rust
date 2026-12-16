@@ -2465,10 +2465,67 @@ fn topic_config_table(
                 "topicSysFlag": 0,
                 "topicFilterType": "SINGLE_TAG",
                 "order": false,
+                "attributes": format!(
+                    "+message.type={}",
+                    config.store.topic_message_type(&topic)
+                ),
             }),
         );
     }
     table
+}
+
+/// Parse `+message.type=FIFO` / `-message.type` admin attribute syntax.
+fn parse_topic_message_type_attribute(attributes: &str) -> Option<String> {
+    let mut result = None;
+    for part in attributes.split(',') {
+        let part = part.trim();
+        if let Some(value) = part.strip_prefix("+message.type=") {
+            let value = value.trim().to_ascii_uppercase();
+            if matches!(
+                value.as_str(),
+                "NORMAL" | "FIFO" | "DELAY" | "TRANSACTION" | "MIXED"
+            ) {
+                result = Some(value);
+            }
+        } else if part == "-message.type" {
+            result = Some(String::new());
+        }
+    }
+    result
+}
+
+/// 5.5.1 TopicMessageType.parseFromMessageProperty for remoting messages.
+fn remoting_message_type(properties: &str) -> &'static str {
+    if mq_protocol::message::property_value(properties, "TRAN_MSG")
+        .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+    {
+        "TRANSACTION"
+    } else if mq_protocol::message::property_value(properties, "DELAY_LEVEL").is_some()
+        || mq_protocol::message::property_value(properties, "TIMER_DELIVER_MS").is_some()
+        || mq_protocol::message::property_value(properties, "TIMER_DELAY_MS").is_some()
+        || mq_protocol::message::property_value(properties, "TIMER_DELAY_SEC").is_some()
+        || mq_protocol::message::property_value(properties, "DELAY").is_some()
+    {
+        "DELAY"
+    } else if mq_protocol::message::property_value(properties, "__SHARDINGKEY").is_some() {
+        "FIFO"
+    } else {
+        "NORMAL"
+    }
+}
+
+fn topic_message_type_conflict(config: &BrokerConfig, msg: &StoredMessage) -> bool {
+    if msg.topic.starts_with("%RETRY%")
+        || msg.topic.starts_with("%DLQ%")
+        || mq_protocol::message::property_value(&msg.properties, "TRANSFER_FLAG").is_some()
+    {
+        return false;
+    }
+    let message_type = remoting_message_type(&msg.properties);
+    !config
+        .store
+        .topic_accepts_message_type(&msg.topic, message_type)
 }
 
 /// Reads a command field from the ext map first, then from a JSON body.
@@ -3091,6 +3148,16 @@ async fn handle_command(
                     ),
                 ));
             }
+            if topic_message_type_conflict(config, &msg) {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::MESSAGE_ILLEGAL, opaque).with_remark(
+                        format!(
+                            "message type not match with topic message type, topic={}",
+                            msg.topic
+                        ),
+                    ),
+                ));
+            }
             // 4.9.8 request-reply: the requester sets REPLY_TO_CLIENT; the broker
             // then stamps CLUSTER on the message so the responder can build the
             // %REPLY%<cluster> reply topic (MessageUtil.createReplyMessage).
@@ -3273,6 +3340,19 @@ async fn handle_command(
             }
             if decoded.is_empty() {
                 return Err(MqError::Protocol("empty batch message".into()));
+            }
+            if let Some(conflict) = decoded
+                .iter()
+                .find(|msg| topic_message_type_conflict(config, msg))
+            {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::MESSAGE_ILLEGAL, opaque).with_remark(
+                        format!(
+                            "message type not match with topic message type, topic={}",
+                            conflict.topic
+                        ),
+                    ),
+                ));
             }
             if let Some(long) = decoded.iter().find(|msg| msg.properties.len() > 32767) {
                 return Ok(Some(
@@ -5694,9 +5774,34 @@ async fn handle_command(
                         .map(|p| p as u8)
                 })
                 .unwrap_or(6);
+            let attributes = ext
+                .and_then(|m| m.get("attributes"))
+                .cloned()
+                .or_else(|| {
+                    serde_json::from_slice::<serde_json::Value>(&cmd.body)
+                        .ok()
+                        .and_then(|v| v.get("attributes").cloned())
+                        .and_then(|attributes| match attributes {
+                            serde_json::Value::String(text) => Some(text),
+                            serde_json::Value::Object(object) => Some(
+                                object
+                                    .iter()
+                                    .filter_map(|(key, value)| {
+                                        value.as_str().map(|value| format!("{key}={value}"))
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(","),
+                            ),
+                            _ => None,
+                        })
+                })
+                .unwrap_or_default();
             if !topic.is_empty() {
                 config.store.create_topic(topic);
                 config.store.set_topic_perm(topic, perm);
+                if let Some(message_type) = parse_topic_message_type_attribute(&attributes) {
+                    config.store.set_topic_message_type(topic, &message_type);
+                }
                 config.register_kick.notify_one();
             }
             Ok(Some(RemotingCommand::response(

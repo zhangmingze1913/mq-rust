@@ -1353,3 +1353,31 @@ fn tags_code_matches_java_string_hash() {
     assert_eq!(tags_code("TAGS\u{1}tagB\u{2}"), 3_552_232);
     assert_eq!(tags_code("KEYS\u{1}k\u{2}"), 0);
 }
+
+#[test]
+fn topic_message_type_defaults_mixed_and_persists() {
+    let dir = std::env::temp_dir().join(format!(
+        "mq-rust-topic-type-{}-{}",
+        std::process::id(),
+        mq_common::now_ms()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    {
+        let store = BrokerStore::open(&dir, 1).unwrap();
+        assert_eq!(store.topic_message_type("type-topic"), "MIXED");
+        store.set_topic_message_type("type-topic", "FIFO");
+        assert!(store.topic_accepts_message_type("type-topic", "FIFO"));
+        assert!(!store.topic_accepts_message_type("type-topic", "NORMAL"));
+    }
+    {
+        let store = BrokerStore::open(&dir, 1).unwrap();
+        assert_eq!(store.topic_message_type("type-topic"), "FIFO");
+        store.set_topic_message_type("type-topic", "");
+        assert_eq!(store.topic_message_type("type-topic"), "MIXED");
+    }
+    {
+        let store = BrokerStore::open(&dir, 1).unwrap();
+        assert_eq!(store.topic_message_type("type-topic"), "MIXED");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
