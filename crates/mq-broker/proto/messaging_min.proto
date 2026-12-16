@@ -98,6 +98,8 @@ enum MessageType {
   FIFO = 2;
   DELAY = 3;
   TRANSACTION = 4;
+  LITE = 5;
+  PRIORITY = 6;
 }
 
 message DeadLetterQueue {
@@ -126,6 +128,8 @@ message SystemProperties {
   optional string trace_context = 18;
   optional google.protobuf.Duration orphaned_transaction_recovery_duration = 19;
   optional DeadLetterQueue dead_letter_queue = 20;
+  optional string lite_topic = 21;
+  optional int32 priority = 22;
 }
 
 message Message {

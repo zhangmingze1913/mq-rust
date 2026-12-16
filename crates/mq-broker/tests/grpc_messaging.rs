@@ -4551,6 +4551,26 @@ fn grpc_send_validation_codes_match_5_5_1() {
         Code::IllegalMessagePropertyKey as i32
     );
 
+    // Illegal lite topic -> ILLEGAL_LITE_TOPIC.
+    let resp = send(
+        &runtime,
+        &mut client,
+        request(
+            b"body",
+            SystemProperties {
+                message_id: "v-bad-lite".into(),
+                lite_topic: Some("bad lite!".into()),
+                ..Default::default()
+            },
+            HashMap::new(),
+            "grpc-send-validation-topic",
+        ),
+    );
+    assert_eq!(
+        resp.entries[0].status.as_ref().unwrap().code,
+        Code::IllegalLiteTopic as i32
+    );
+
     // More than 128 user properties -> MESSAGE_PROPERTIES_TOO_LARGE.
     let user: HashMap<String, String> = (0..129)
         .map(|index| (format!("p{index}"), "v".to_string()))
@@ -5142,6 +5162,8 @@ fn grpc_topic_message_type_limits_accepted_types() {
     let (mut child, remoting, grpc) = spawn_broker_retry(&dir, &[]);
     create_topic_with_attributes(remoting, "grpc-typed-fifo-topic", "+message.type=FIFO");
     create_topic_with_attributes(remoting, "grpc-typed-normal-topic", "+message.type=NORMAL");
+    create_topic_with_attributes(remoting, "grpc-typed-priority-topic", "+message.type=PRIORITY");
+    create_topic_with_attributes(remoting, "grpc-typed-lite-topic", "+message.type=LITE");
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -5205,6 +5227,74 @@ fn grpc_topic_message_type_limits_accepted_types() {
             .expect("send")
             .into_inner()
     };
+    let make_priority = |topic: &str, id: &str, priority: i32| SendMessageRequest {
+        messages: vec![Message {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: topic.into(),
+            }),
+            body: b"typed-body".to_vec(),
+            system_properties: Some(SystemProperties {
+                message_id: id.into(),
+                priority: Some(priority),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }],
+    };
+    let make_lite = |topic: &str, id: &str, lite_topic: &str| SendMessageRequest {
+        messages: vec![Message {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: topic.into(),
+            }),
+            body: b"typed-body".to_vec(),
+            system_properties: Some(SystemProperties {
+                message_id: id.into(),
+                lite_topic: Some(lite_topic.into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }],
+    };
+    let receive_one = |runtime: &tokio::runtime::Runtime,
+                       client: &mut MessagingServiceClient<tonic::transport::Channel>,
+                       topic: &str,
+                       group: &str| {
+        let mut stream = runtime
+            .block_on(client.receive_message(ReceiveMessageRequest {
+                long_polling_timeout: None,
+                attempt_id: String::new(),
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: group.into(),
+                }),
+                message_queue: Some(MessageQueue {
+                    topic: Some(Resource {
+                        resource_namespace: String::new(),
+                        name: topic.into(),
+                    }),
+                    id: 0,
+                    ..Default::default()
+                }),
+                filter_expression: None,
+                batch_size: 1,
+                invisible_duration: Some(prost_types::Duration {
+                    seconds: 60,
+                    nanos: 0,
+                }),
+                auto_renew: false,
+            }))
+            .expect("receive")
+            .into_inner();
+        let mut delivered = None;
+        while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+            if let Some(Content::Message(message)) = frame.content {
+                delivered = Some(message);
+            }
+        }
+        delivered.expect("message delivery")
+    };
 
     // FIFO topic rejects NORMAL, accepts FIFO.
     let response = send(
@@ -5245,6 +5335,93 @@ fn grpc_topic_message_type_limits_accepted_types() {
         response.entries[0].status.as_ref().unwrap().code,
         Code::Ok as i32
     );
+
+    // PRIORITY topic: normal/FIFO rejected, priority accepted and maps queue.
+    let route = runtime
+        .block_on(client.query_route(QueryRouteRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-typed-priority-topic".into(),
+            }),
+            endpoints: None,
+        }))
+        .expect("route priority")
+        .into_inner();
+    assert_eq!(
+        route.message_queues[0].accept_message_types,
+        vec![MessageType::Priority as i32]
+    );
+    let response = send(
+        &runtime,
+        &mut client,
+        make_send("grpc-typed-priority-topic", "typed-normal-on-priority", None),
+    );
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::MessagePropertyConflictWithType as i32
+    );
+    let response = send(
+        &runtime,
+        &mut client,
+        make_priority("grpc-typed-priority-topic", "typed-priority", 3),
+    );
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+    let priority_message = receive_one(
+        &runtime,
+        &mut client,
+        "grpc-typed-priority-topic",
+        "grpc-typed-priority-group",
+    );
+    let priority_properties = priority_message.system_properties.as_ref().unwrap();
+    assert_eq!(priority_properties.message_type, MessageType::Priority as i32);
+    assert_eq!(priority_properties.priority, Some(3));
+    assert_eq!(priority_properties.queue_id, 3);
+
+    // LITE topic: normal rejected, lite accepted and round-trips lite_topic.
+    let route = runtime
+        .block_on(client.query_route(QueryRouteRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-typed-lite-topic".into(),
+            }),
+            endpoints: None,
+        }))
+        .expect("route lite")
+        .into_inner();
+    assert_eq!(
+        route.message_queues[0].accept_message_types,
+        vec![MessageType::Lite as i32]
+    );
+    let response = send(
+        &runtime,
+        &mut client,
+        make_send("grpc-typed-lite-topic", "typed-normal-on-lite", None),
+    );
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::MessagePropertyConflictWithType as i32
+    );
+    let response = send(
+        &runtime,
+        &mut client,
+        make_lite("grpc-typed-lite-topic", "typed-lite", "lite-1"),
+    );
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+    let lite_message = receive_one(
+        &runtime,
+        &mut client,
+        "grpc-typed-lite-topic",
+        "grpc-typed-lite-group",
+    );
+    let lite_properties = lite_message.system_properties.as_ref().unwrap();
+    assert_eq!(lite_properties.message_type, MessageType::Lite as i32);
+    assert_eq!(lite_properties.lite_topic.as_deref(), Some("lite-1"));
 
     let _ = child.kill();
     let _ = child.wait();

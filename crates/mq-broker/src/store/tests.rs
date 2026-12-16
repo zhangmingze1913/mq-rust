@@ -1365,13 +1365,23 @@ fn topic_message_type_defaults_mixed_and_persists() {
     {
         let store = BrokerStore::open(&dir, 1).unwrap();
         assert_eq!(store.topic_message_type("type-topic"), "MIXED");
+        assert!(store.topic_accepts_message_type("type-topic", "NORMAL"));
+        assert!(store.topic_accepts_message_type("type-topic", "FIFO"));
+        assert!(!store.topic_accepts_message_type("type-topic", "PRIORITY"));
+        assert!(!store.topic_accepts_message_type("type-topic", "LITE"));
         store.set_topic_message_type("type-topic", "FIFO");
         assert!(store.topic_accepts_message_type("type-topic", "FIFO"));
+        assert!(!store.topic_accepts_message_type("type-topic", "NORMAL"));
+        store.set_topic_message_type("type-topic", "PRIORITY");
+        assert!(store.topic_accepts_message_type("type-topic", "PRIORITY"));
         assert!(!store.topic_accepts_message_type("type-topic", "NORMAL"));
     }
     {
         let store = BrokerStore::open(&dir, 1).unwrap();
-        assert_eq!(store.topic_message_type("type-topic"), "FIFO");
+        assert_eq!(store.topic_message_type("type-topic"), "PRIORITY");
+        store.set_topic_message_type("type-topic", "LITE");
+        assert!(store.topic_accepts_message_type("type-topic", "LITE"));
+        assert!(!store.topic_accepts_message_type("type-topic", "PRIORITY"));
         store.set_topic_message_type("type-topic", "");
         assert_eq!(store.topic_message_type("type-topic"), "MIXED");
     }

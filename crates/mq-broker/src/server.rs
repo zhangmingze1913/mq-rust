@@ -2484,7 +2484,7 @@ fn parse_topic_message_type_attribute(attributes: &str) -> Option<String> {
             let value = value.trim().to_ascii_uppercase();
             if matches!(
                 value.as_str(),
-                "NORMAL" | "FIFO" | "DELAY" | "TRANSACTION" | "MIXED"
+                "NORMAL" | "FIFO" | "DELAY" | "TRANSACTION" | "LITE" | "PRIORITY" | "MIXED"
             ) {
                 result = Some(value);
             }
@@ -2510,6 +2510,10 @@ fn remoting_message_type(properties: &str) -> &'static str {
         "DELAY"
     } else if mq_protocol::message::property_value(properties, "__SHARDINGKEY").is_some() {
         "FIFO"
+    } else if mq_protocol::message::property_value(properties, "_SYS_MSG_PRIORITY_").is_some() {
+        "PRIORITY"
+    } else if mq_protocol::message::property_value(properties, "__LITE_TOPIC").is_some() {
+        "LITE"
     } else {
         "NORMAL"
     }
@@ -3158,6 +3162,16 @@ async fn handle_command(
                     ),
                 ));
             }
+            if config.store.topic_message_type(&msg.topic) == "PRIORITY" {
+                if let Some(priority) = mq_protocol::message::property_value(
+                    &msg.properties,
+                    "_SYS_MSG_PRIORITY_",
+                )
+                .and_then(|value| value.parse::<i32>().ok())
+                {
+                    msg.queue_id = priority.clamp(0, config.store.queue_nums().max(1) - 1);
+                }
+            }
             // 4.9.8 request-reply: the requester sets REPLY_TO_CLIENT; the broker
             // then stamps CLUSTER on the message so the responder can build the
             // %REPLY%<cluster> reply topic (MessageUtil.createReplyMessage).
@@ -3353,6 +3367,18 @@ async fn handle_command(
                         ),
                     ),
                 ));
+            }
+            for msg in &mut decoded {
+                if config.store.topic_message_type(&msg.topic) == "PRIORITY" {
+                    if let Some(priority) = mq_protocol::message::property_value(
+                        &msg.properties,
+                        "_SYS_MSG_PRIORITY_",
+                    )
+                    .and_then(|value| value.parse::<i32>().ok())
+                    {
+                        msg.queue_id = priority.clamp(0, config.store.queue_nums().max(1) - 1);
+                    }
+                }
             }
             if let Some(long) = decoded.iter().find(|msg| msg.properties.len() > 32767) {
                 return Ok(Some(

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.19.7 — 2026-12-16 (tag `v2.19.7`)
+
+> 验证：466 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；
+> 多语言客户端 Go/Node/Python/C# 30/30；Perf5 10000 条 send 4755 TPS /
+> recv 2065 TPS。
+
+- PRIORITY/LITE 消息类型与字段：MessageType 增加 LITE/PRIORITY，
+  SystemProperties 增加 lite_topic(21)/priority(22)，写入/解析
+  _SYS_MSG_PRIORITY_/__LITE_TOPIC，消息类型推断补齐。
+- PRIORITY 主题按 min(priority, queues-1) 映射 queueId；LITE 校验
+  ILLEGAL_LITE_TOPIC；主题类型 attributes 允许 LITE/PRIORITY。
+- 扩展测试覆盖 priority 队列映射、LITE 往返、非法 lite_topic 与主题类型持久化。
+
 ## 2.19.6 — 2026-12-16 (tag `v2.19.6`)
 
 > 验证：466 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；

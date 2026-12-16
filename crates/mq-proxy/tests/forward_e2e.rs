@@ -94,6 +94,8 @@ fn test_message(topic: &str) -> Message {
             trace_context: None,
             orphaned_transaction_recovery_duration: None,
             dead_letter_queue: None,
+            lite_topic: None,
+            priority: None,
         }),
         body: b"proxy-pop-body".to_vec(),
     }

@@ -513,6 +513,20 @@ fn grpc_validate_send_message(
             ));
         }
     }
+    if let Some(lite_topic) = &system.lite_topic {
+        if !lite_topic.is_empty()
+            && (lite_topic.trim().is_empty()
+                || lite_topic.len() > 64
+                || !lite_topic
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+        {
+            return Some((
+                messaging::Code::IllegalLiteTopic,
+                "lite topic is illegal (blank, >64 bytes or invalid characters)".into(),
+            ));
+        }
+    }
     if let Some(delivery) = &system.delivery_timestamp {
         let timestamp = timestamp_ms(&Some(*delivery), now);
         if timestamp > now + 86_400_000 {
@@ -596,6 +610,16 @@ fn rocketmq_properties(
     if let Some(trace) = system.trace_context.as_deref().filter(|trace| !trace.is_empty()) {
         push("TRACE_CONTEXT", trace);
     }
+    if let Some(priority) = system.priority {
+        push("_SYS_MSG_PRIORITY_", &priority.to_string());
+    }
+    if let Some(lite_topic) = system
+        .lite_topic
+        .as_deref()
+        .filter(|lite_topic| !lite_topic.is_empty())
+    {
+        push("__LITE_TOPIC", lite_topic);
+    }
     push("UNIQ_KEY", msg_id);
     out
 }
@@ -636,8 +660,12 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
     let mut keys = Vec::new();
     let mut message_group = None;
     let mut trace_context = None;
+    let mut lite_topic = None;
+    let mut priority = None;
     let mut is_transaction = false;
     let mut is_delay = false;
+    let mut is_priority = false;
+    let mut is_lite = false;
     let mut delivery_timestamp_ms = None;
     for (key, value) in pairs {
         match key.as_str() {
@@ -645,6 +673,14 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
             "KEYS" => keys = value.split_whitespace().map(str::to_string).collect(),
             "MESSAGE_GROUP" | "__SHARDINGKEY" => message_group = Some(value),
             "TRACE_CONTEXT" => trace_context = Some(value),
+            "_SYS_MSG_PRIORITY_" => {
+                is_priority = true;
+                priority = value.parse::<i32>().ok();
+            }
+            "__LITE_TOPIC" => {
+                is_lite = true;
+                lite_topic = Some(value);
+            }
             "TRAN_MSG" => is_transaction = value.eq_ignore_ascii_case("true"),
             "TIMER_DELIVER_MS" => {
                 is_delay = true;
@@ -677,6 +713,10 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
         messaging::MessageType::Delay
     } else if message_group.is_some() {
         messaging::MessageType::Fifo
+    } else if is_priority {
+        messaging::MessageType::Priority
+    } else if is_lite {
+        messaging::MessageType::Lite
     } else {
         messaging::MessageType::Normal
     };
@@ -723,6 +763,8 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
             trace_context,
             orphaned_transaction_recovery_duration: None,
             dead_letter_queue: None,
+            lite_topic,
+            priority,
         }),
         body: msg.body.to_vec(),
     }
@@ -859,6 +901,8 @@ impl MessagingSvc {
             "FIFO" => vec![messaging::MessageType::Fifo as i32],
             "DELAY" => vec![messaging::MessageType::Delay as i32],
             "TRANSACTION" => vec![messaging::MessageType::Transaction as i32],
+            "LITE" => vec![messaging::MessageType::Lite as i32],
+            "PRIORITY" => vec![messaging::MessageType::Priority as i32],
             _ => vec![
                 messaging::MessageType::Normal as i32,
                 messaging::MessageType::Fifo as i32,
@@ -1149,6 +1193,14 @@ impl MessagingService for MessagingSvc {
                 .is_some_and(|group| !group.is_empty())
             {
                 "FIFO"
+            } else if system.priority.is_some() {
+                "PRIORITY"
+            } else if system
+                .lite_topic
+                .as_deref()
+                .is_some_and(|lite_topic| !lite_topic.is_empty())
+            {
+                "LITE"
             } else {
                 "NORMAL"
             };
@@ -1185,10 +1237,18 @@ impl MessagingService for MessagingSvc {
             if let Some(due) = delay_due {
                 properties.push_str(&format!("TIMER_DELIVER_MS\u{1}{due}\u{2}"));
             }
+            let queue_id = if message_type_name == "PRIORITY" {
+                system
+                    .priority
+                    .unwrap_or(0)
+                    .clamp(0, self.store.queue_nums().max(1) - 1)
+            } else {
+                system.queue_id.max(0)
+            };
             let stored = StoredMessage {
                 msg_id: msg_id.clone(),
                 topic,
-                queue_id: system.queue_id.max(0),
+                queue_id,
                 queue_offset: 0,
                 physical_offset: 0,
                 sys_flag: if system.body_encoding == messaging::Encoding::Gzip as i32 {

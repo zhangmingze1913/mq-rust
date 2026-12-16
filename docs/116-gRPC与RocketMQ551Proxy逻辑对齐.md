@@ -68,10 +68,16 @@
    - QueryRoute/QueryAssignment 的 `accept_message_types` 按主题消息类型生成
      （默认 MIXED 时包含 NORMAL/FIFO/DELAY/TRANSACTION）。
 8. **TopicMessageType（2.19.6）**：BrokerStore 按主题保存消息类型（默认 MIXED），
-   通过 UPDATE_AND_CREATE_TOPIC 的 attributes `+message.type=NORMAL|FIFO|DELAY|TRANSACTION|MIXED`
+   通过 UPDATE_AND_CREATE_TOPIC 的 attributes
+   `+message.type=NORMAL|FIFO|DELAY|TRANSACTION|LITE|PRIORITY|MIXED`
    设置、`-message.type` 清除，并持久化到 admin_meta；GET_ALL_TOPIC_CONFIG 输出
    attributes；gRPC/Remoting 发送按 `TopicMessageType.parseFromMessageProperty`
    校验，冲突分别返回 `MESSAGE_PROPERTY_CONFLICT_WITH_TYPE` / `MESSAGE_ILLEGAL`。
+9. **PRIORITY / LITE（2.19.7）**：MessageType 增加 LITE/PRIORITY，SystemProperties
+   增加 `lite_topic=21`、`priority=22`；写入官方属性 `_SYS_MSG_PRIORITY_`、
+   `__LITE_TOPIC`；消费端按 TRANSACTION→DELAY→FIFO→PRIORITY→LITE 推断消息类型并回传；
+   gRPC/Remoting 校验 `ILLEGAL_LITE_TOPIC`；PRIORITY 主题按
+   `queueId=min(priority, queues-1)` 映射。
 
 ## 3. 测试
 
@@ -83,16 +89,16 @@
 - `java-matrix5` 5.2.2 / 5.0.5 矩阵均 **7/7**；
 - `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
 - Perf5（Java 5.2.2，TLS，1KB）：3000 条 `send` 1973 / `recv` 1510 TPS；
-  10000 条 `send` 4545 / `recv` 2110 TPS，全部 `unique=expected`、
+  10000 条 `send` 4755 / `recv` 2065 TPS，全部 `unique=expected`、
   `empty_rounds=0`；
 - workspace tests 466 passed。
 
 ## 4. 尚未对齐/说明
 
-- TopicMessageType 支持主题级配置与校验，但默认值为 MIXED（5.5.1 默认 NORMAL），
-  且仅支持 NORMAL/FIFO/DELAY/TRANSACTION/MIXED（LITE/PRIORITY 未支持）；
+- TopicMessageType 支持主题级配置与校验，但默认值为 MIXED（5.5.1 默认 NORMAL）；
   自动创建的主题继续保持宽松；
-- Lite topic、priority 等较新 SystemProperties 字段与完整 lite 订阅未实现；
+- PRIORITY/LITE 类型与字段已支持；PRIORITY 按 5.5.1 broker queueId 映射；gRPC
+  lite 订阅/LMQ 路由尚未接入（lite 消息按普通主题队列投递）；
 - 部分校验错误在 5.5.1 通过顶层 gRPC 异常返回，mq-rs 使用响应内 status/entry status；
   官方客户端均可识别；
 - broker 仅记录/回传 GZIP 标记，不做解压/重压缩；

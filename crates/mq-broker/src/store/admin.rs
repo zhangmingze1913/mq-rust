@@ -208,7 +208,11 @@ impl BrokerStore {
 
     pub fn topic_accepts_message_type(&self, topic: &str, message_type: &str) -> bool {
         let topic_type = self.topic_message_type(topic);
-        topic_type == "MIXED" || topic_type.eq_ignore_ascii_case(message_type)
+        if topic_type == "MIXED" {
+            matches!(message_type, "NORMAL" | "FIFO" | "DELAY" | "TRANSACTION")
+        } else {
+            topic_type.eq_ignore_ascii_case(message_type)
+        }
     }
 
     /// Override the permission bits for a topic.
