@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.19.14 — 2026-12-17 (tag `v2.19.14`)
+
+> 验证：470 tests、矩阵 5.2.2 8/8 / 5.0.5 8/8；Perf5 10000 条 send 4494 TPS /
+> recv 2030 TPS。
+
+- Remoting SEND 对带 __LITE_TOPIC 的消息多分发到 %LMQ%$<bind>$<lite>；
+  POP_LITE/ACK_LITE 按 bind topic 计算 LMQ 名，缺 bind topic 时兼容旧命名。
+- pop_e2e 改为真实 bind topic + __LITE_TOPIC 发送，验证多分发与 ACK。
+
 ## 2.19.13 — 2026-12-17 (tag `v2.19.13`)
 
 > 验证：470 tests、矩阵 5.2.2 8/8 / 5.0.5 8/8；客户端 30/30；Perf5 10000 条

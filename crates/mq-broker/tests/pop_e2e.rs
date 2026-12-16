@@ -464,6 +464,15 @@ fn remoting_pop_ack_and_change_invisible() {
 
     // POP_LITE_MESSAGE: fan out over the group's subscribed lite topics.
     // POP_LITE_MESSAGE：按组订阅的 lite topic 展开投递。
+    let lite_bind_topic = "pop-e2e-lite-topic";
+    let mut create_lite = RemotingCommand::request(17, 40);
+    create_lite.put_ext("topic", lite_bind_topic);
+    create_lite.put_ext("perm", "6");
+    create_lite.put_ext("attributes", "+message.type=LITE");
+    let created = runtime
+        .block_on(invoke(&addr, create_lite))
+        .expect("create lite topic");
+    assert_eq!(created.code, response_code::SUCCESS);
     runtime
         .block_on(invoke(&addr, {
             let mut cmd = RemotingCommand::request(request_code::LITE_SUBSCRIPTION_CTL, 20);
@@ -471,7 +480,7 @@ fn remoting_pop_ack_and_change_invisible() {
                 "subscriptionSet": [{
                     "action": "COMPLETE_ADD",
                     "group": "lite-pop-group",
-                    "topic": topic,
+                    "topic": lite_bind_topic,
                     "liteTopicSet": ["lite-pop-a"],
                 }]
             }))
@@ -480,13 +489,17 @@ fn remoting_pop_ack_and_change_invisible() {
             cmd
         }))
         .expect("lite pop subscribe");
+    let mut lite_pop_message = Message::new(lite_bind_topic, "lite-pop-body");
+    lite_pop_message
+        .properties
+        .insert("__LITE_TOPIC".into(), "lite-pop-a".into());
     runtime
-        .block_on(producer.send(Message::new("%LMQ%lite-pop-a", "lite-pop-body")))
+        .block_on(producer.send(lite_pop_message))
         .unwrap();
     let mut pop_lite = RemotingCommand::request(request_code::POP_LITE_MESSAGE, 21);
     pop_lite.put_ext("clientId", "lite-client");
     pop_lite.put_ext("consumerGroup", "lite-pop-group");
-    pop_lite.put_ext("topic", topic);
+    pop_lite.put_ext("topic", lite_bind_topic);
     pop_lite.put_ext("maxMsgNum", "10");
     pop_lite.put_ext("invisibleTime", "60000");
     pop_lite.put_ext("pollTime", "0");
@@ -499,6 +512,7 @@ fn remoting_pop_ack_and_change_invisible() {
     let lite_receipt = extra_info(&lite_messages[0]);
     let mut ack_lite = RemotingCommand::request(request_code::ACK_LITE_MESSAGE, 34);
     ack_lite.put_ext("consumerGroup", "lite-pop-group");
+    ack_lite.put_ext("topic", lite_bind_topic);
     ack_lite.put_ext("liteTopic", "lite-pop-a");
     ack_lite.put_ext("extraInfo", lite_receipt);
     ack_lite.put_ext("attemptId", "");
@@ -506,7 +520,7 @@ fn remoting_pop_ack_and_change_invisible() {
     assert_eq!(ack_lite.code, response_code::SUCCESS);
     let mut after_ack = RemotingCommand::request(request_code::POP_LITE_MESSAGE, 35);
     after_ack.put_ext("consumerGroup", "lite-pop-group");
-    after_ack.put_ext("topic", topic);
+    after_ack.put_ext("topic", lite_bind_topic);
     after_ack.put_ext("maxMsgNum", "1");
     after_ack.put_ext("invisibleTime", "60000");
     after_ack.put_ext("pollTime", "0");
@@ -529,7 +543,7 @@ fn remoting_pop_ack_and_change_invisible() {
                 "subscriptionSet": [{
                     "action": "COMPLETE_ADD",
                     "group": "lite-pop-merge",
-                    "topic": topic,
+                    "topic": lite_bind_topic,
                     "liteTopicSet": ["lite-merge-a", "lite-merge-b"],
                 }]
             }))
@@ -538,15 +552,19 @@ fn remoting_pop_ack_and_change_invisible() {
             cmd
         }))
         .expect("lite merge subscribe");
-    runtime
-        .block_on(producer.send(Message::new("%LMQ%lite-merge-a", "merge-a")))
-        .unwrap();
-    runtime
-        .block_on(producer.send(Message::new("%LMQ%lite-merge-b", "merge-b")))
-        .unwrap();
+    let mut merge_a = Message::new(lite_bind_topic, "merge-a");
+    merge_a
+        .properties
+        .insert("__LITE_TOPIC".into(), "lite-merge-a".into());
+    runtime.block_on(producer.send(merge_a)).unwrap();
+    let mut merge_b = Message::new(lite_bind_topic, "merge-b");
+    merge_b
+        .properties
+        .insert("__LITE_TOPIC".into(), "lite-merge-b".into());
+    runtime.block_on(producer.send(merge_b)).unwrap();
     let mut merge_pop = RemotingCommand::request(request_code::POP_LITE_MESSAGE, 23);
     merge_pop.put_ext("consumerGroup", "lite-pop-merge");
-    merge_pop.put_ext("topic", topic);
+    merge_pop.put_ext("topic", lite_bind_topic);
     merge_pop.put_ext("maxMsgNum", "2");
     merge_pop.put_ext("invisibleTime", "60000");
     merge_pop.put_ext("pollTime", "0");

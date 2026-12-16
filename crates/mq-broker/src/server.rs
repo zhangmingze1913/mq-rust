@@ -2186,7 +2186,12 @@ fn handle_ack_lite_message(
                 .with_remark("invalid POP extraInfo"),
         );
     };
-    let topic = mq_lite::encode_lmq_topic(&lite_topic);
+    let bind_topic = pop_ext(ext, "topic");
+    let topic = if bind_topic.is_empty() {
+        mq_lite::encode_lmq_topic(&lite_topic)
+    } else {
+        mq_lite::encode_lite_lmq_topic(&bind_topic, &lite_topic)
+    };
     let attempt = pop_ext(ext, "attemptId");
     let key = crate::pop::LeaseKey::new(&group, &topic, extra.queue_id, extra.msg_offset);
     let acked = pop_leases().ack_with_attempt(&key, &attempt, std::time::Instant::now());
@@ -2214,6 +2219,7 @@ async fn handle_pop_lite_message(
     let invisible = pop_ext_i64(ext, "invisibleTime", 60_000).max(1);
     let attempt = pop_ext(ext, "attemptId");
     let poll = pop_ext_i64(ext, "pollTime", 0);
+    let bind_topic = pop_ext(ext, "topic");
     let now = std::time::Instant::now();
     let pop_time = mq_common::now_ms();
     revive_pop_leases(&config.store, now);
@@ -2223,7 +2229,11 @@ async fn handle_pop_lite_message(
     // 从全部订阅 lite 队列收集候选，再按存储时间合并，避免单个繁忙 lite topic 饿死其他。
     let mut candidates: Vec<mq_protocol::message::StoredMessage> = Vec::new();
     for lite in &lite_topics {
-        let topic = mq_lite::encode_lmq_topic(lite);
+        let topic = if bind_topic.is_empty() {
+            mq_lite::encode_lmq_topic(lite)
+        } else {
+            mq_lite::encode_lite_lmq_topic(&bind_topic, lite)
+        };
         let offset = config.store.query_offset(&group, &topic, 0);
         if let Ok((messages, _, _)) = config.store.read(&topic, 0, offset, max * 2) {
             candidates.extend(messages);
@@ -3280,7 +3290,35 @@ async fn handle_command(
                         .await
                         .ok_or_else(|| MqError::Store("DLedger applied message not found".into()))?
                 } else {
+                    let bind_topic = msg.topic.clone();
+                    let lite_shadow = mq_protocol::message::property_value(
+                        &msg.properties,
+                        "__LITE_TOPIC",
+                    )
+                    .filter(|lite| !lite.is_empty())
+                    .map(|lite| {
+                        let mut shadow = msg.clone();
+                        shadow.topic = mq_lite::encode_lite_lmq_topic(&bind_topic, &lite);
+                        shadow.queue_id = 0;
+                        shadow.queue_offset = 0;
+                        shadow.physical_offset = 0;
+                        if !shadow
+                            .properties
+                            .ends_with(mq_protocol::message::PROPERTY_SEPARATOR)
+                        {
+                            shadow.properties.push(mq_protocol::message::PROPERTY_SEPARATOR);
+                        }
+                        shadow.properties.push_str(&format!(
+                            "__LMQ_BIND_TOPIC\u{1}{bind_topic}\u{2}"
+                        ));
+                        shadow
+                    });
                     let saved = config.store.append(msg)?;
+                    if let Some(shadow) = lite_shadow {
+                        if let Err(err) = config.store.append(shadow) {
+                            tracing::warn!(topic = %bind_topic, %err, "remoting lite LMQ multi-dispatch failed");
+                        }
+                    }
                     config.delivery_notify.notify_waiters();
                     saved
                 }
