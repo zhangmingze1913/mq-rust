@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.19.17 — 2026-12-17 (tag `v2.19.17`)
+
+- UPDATE_AND_CREATE_TOPIC 新建且无 attributes 时默认 NORMAL（对齐 5.5.1）；
+  更新不重置已有类型，自动创建主题仍默认 MIXED。
+- 扩展主题类型测试验证显式默认 NORMAL 的 accept types 与发送冲突。
+
 ## 2.19.16 — 2026-12-17 (tag `v2.19.16`)
 
 > 验证：470 tests、矩阵 5.2.2 8/8 / 5.0.5 8/8；Perf5 10000 条 send 4466 TPS /

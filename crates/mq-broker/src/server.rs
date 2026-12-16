@@ -5941,10 +5941,15 @@ async fn handle_command(
                 })
                 .unwrap_or_default();
             if !topic.is_empty() {
+                let existed = config.store.topic_exists(topic);
                 config.store.create_topic(topic);
                 config.store.set_topic_perm(topic, perm);
                 if let Some(message_type) = parse_topic_message_type_attribute(&attributes) {
                     config.store.set_topic_message_type(topic, &message_type);
+                } else if !existed {
+                    // 5.5.1 TopicConfig default message.type is NORMAL; leaves
+                    // explicitly typed existing topics untouched on updates.
+                    config.store.set_topic_message_type(topic, "NORMAL");
                 }
                 config.register_kick.notify_one();
             }

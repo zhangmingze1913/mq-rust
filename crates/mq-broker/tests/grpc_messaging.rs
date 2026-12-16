@@ -5229,6 +5229,7 @@ fn grpc_topic_message_type_limits_accepted_types() {
     create_topic_with_attributes(remoting, "grpc-typed-normal-topic", "+message.type=NORMAL");
     create_topic_with_attributes(remoting, "grpc-typed-priority-topic", "+message.type=PRIORITY");
     create_topic_with_attributes(remoting, "grpc-typed-lite-topic", "+message.type=LITE");
+    create_topic_with_attributes(remoting, "grpc-admin-default-topic", "");
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -5267,6 +5268,21 @@ fn grpc_topic_message_type_limits_accepted_types() {
     assert_eq!(
         route.message_queues[0].accept_message_types,
         vec![MessageType::Normal as i32]
+    );
+    let route = runtime
+        .block_on(client.query_route(QueryRouteRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-admin-default-topic".into(),
+            }),
+            endpoints: None,
+        }))
+        .expect("route admin default")
+        .into_inner();
+    assert_eq!(
+        route.message_queues[0].accept_message_types,
+        vec![MessageType::Normal as i32],
+        "UPDATE_AND_CREATE_TOPIC without attributes defaults to NORMAL"
     );
 
     let make_send = |topic: &str, id: &str, group: Option<&str>| SendMessageRequest {
@@ -5395,6 +5411,26 @@ fn grpc_topic_message_type_limits_accepted_types() {
         &runtime,
         &mut client,
         make_send("grpc-typed-normal-topic", "typed-normal", None),
+    );
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
+    // Admin-created topic without attributes is NORMAL: FIFO must be rejected.
+    let response = send(
+        &runtime,
+        &mut client,
+        make_send("grpc-admin-default-topic", "default-fifo", Some("g1")),
+    );
+    assert_eq!(
+        response.entries[0].status.as_ref().unwrap().code,
+        Code::MessagePropertyConflictWithType as i32
+    );
+    let response = send(
+        &runtime,
+        &mut client,
+        make_send("grpc-admin-default-topic", "default-normal", None),
     );
     assert_eq!(
         response.entries[0].status.as_ref().unwrap().code,
