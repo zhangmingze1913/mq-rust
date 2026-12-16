@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.19.15 — 2026-12-17 (tag `v2.19.15`)
+
+> 验证：470 tests、矩阵 5.2.2 8/8 / 5.0.5 8/8；Perf5 10000 条 send 4967 TPS /
+> recv 2144 TPS。
+
+- Remoting LITE_SUBSCRIPTION_CTL 写入 store 的 (group, bindTopic) 订阅并应用
+  offsetOption（POLICY/OFFSET/TAIL_N，TIMESTAMP 忽略），重置时清理 POP 租约。
+- POP_LITE 优先按 store 的 (group, bindTopic) 订阅选择 LMQ 队列。
+
 ## 2.19.14 — 2026-12-17 (tag `v2.19.14`)
 
 > 验证：470 tests、矩阵 5.2.2 8/8 / 5.0.5 8/8；Perf5 10000 条 send 4494 TPS /

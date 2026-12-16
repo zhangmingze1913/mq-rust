@@ -1622,6 +1622,25 @@ fn handle_lite_subscription_ctl(
                     .with_remark(err.to_string()),
             );
         }
+        let bind_topic = item
+            .get("topic")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        if !bind_topic.is_empty() {
+            let owned_topics: Vec<String> =
+                topics.iter().map(|topic| topic.to_string()).collect();
+            config.store.sync_lite_subscription(
+                group,
+                bind_topic,
+                action.as_str(),
+                &owned_topics,
+            );
+            if action == "PARTIAL_ADD" {
+                if let Some(option) = item.get("offsetOption") {
+                    apply_lite_offset_option(config, group, bind_topic, &owned_topics, option);
+                }
+            }
+        }
         lite_events().publish(mq_lite::LiteEvent {
             group: group.to_string(),
             topic: item
@@ -1650,6 +1669,47 @@ fn handle_lite_subscription_ctl(
         }
     }
     Ok(RemotingCommand::response(response_code::SUCCESS, opaque))
+}
+
+/// Apply the Remoting LiteSubscriptionDTO offsetOption with 5.5.1
+/// `LiteSubscriptionRegistryImpl.resetOffset` semantics.
+fn apply_lite_offset_option(
+    config: &BrokerConfig,
+    group: &str,
+    bind_topic: &str,
+    lite_topics: &[String],
+    option: &serde_json::Value,
+) {
+    let kind = option
+        .get("type")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let value = option
+        .get("value")
+        .and_then(|value| value.as_i64())
+        .unwrap_or_default();
+    for lite in lite_topics {
+        let lmq = mq_lite::encode_lite_lmq_topic(bind_topic, lite);
+        let current = config.store.query_offset(group, &lmq, 0);
+        let target = match kind.as_str() {
+            "POLICY" => match value {
+                1 => Some(0),
+                2 => Some(config.store.max_offset(&lmq, 0)),
+                _ => None,
+            },
+            "OFFSET" => Some(value.max(0)),
+            "TAIL_N" => Some((current - value).max(0)),
+            // TIMESTAMP is silently ignored by 5.5.1 as well.
+            _ => None,
+        };
+        if let Some(target) = target {
+            if target != current {
+                config.store.update_offset(group, &lmq, 0, target);
+                pop_leases().clear_topic(group, &lmq);
+            }
+        }
+    }
 }
 
 /// Client id -> last applied subscription snapshot (for GET_LITE_CLIENT_INFO).
@@ -2223,7 +2283,11 @@ async fn handle_pop_lite_message(
     let now = std::time::Instant::now();
     let pop_time = mq_common::now_ms();
     revive_pop_leases(&config.store, now);
-    let lite_topics = lite_subscriptions().subscriptions(&group);
+    let lite_topics = if bind_topic.is_empty() {
+        lite_subscriptions().subscriptions(&group)
+    } else {
+        config.store.lite_subscriptions(&group, &bind_topic)
+    };
     // Collect candidates from every subscribed lite queue, then merge by store
     // timestamp so one busy lite topic cannot starve the others.
     // 从全部订阅 lite 队列收集候选，再按存储时间合并，避免单个繁忙 lite topic 饿死其他。

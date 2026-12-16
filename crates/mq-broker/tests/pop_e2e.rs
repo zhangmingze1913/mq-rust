@@ -581,6 +581,48 @@ fn remoting_pop_ack_and_change_invisible() {
     assert!(bodies.contains(&"merge-a".to_string()));
     assert!(bodies.contains(&"merge-b".to_string()));
 
+    // Remoting LiteSubscriptionCtl offsetOption: PARTIAL_ADD with OFFSET=1
+    // starts the LMQ group offset at 1, so only the second message is popped.
+    runtime
+        .block_on(invoke(&addr, {
+            let mut cmd = RemotingCommand::request(request_code::LITE_SUBSCRIPTION_CTL, 50);
+            cmd.body = serde_json::to_vec(&serde_json::json!({
+                "subscriptionSet": [{
+                    "action": "PARTIAL_ADD",
+                    "clientId": "lite-offset-client",
+                    "group": "lite-offset-group",
+                    "topic": lite_bind_topic,
+                    "liteTopicSet": ["lite-offset-a"],
+                    "offsetOption": {"type": "OFFSET", "value": 1},
+                }]
+            }))
+            .unwrap()
+            .into();
+            cmd
+        }))
+        .expect("lite offset subscribe");
+    for (index, body) in [(0, "offset-0"), (1, "offset-1")] {
+        let mut message = Message::new(lite_bind_topic, body);
+        message
+            .properties
+            .insert("__LITE_TOPIC".into(), "lite-offset-a".into());
+        let _ = index;
+        runtime.block_on(producer.send(message)).unwrap();
+    }
+    let mut offset_pop = RemotingCommand::request(request_code::POP_LITE_MESSAGE, 51);
+    offset_pop.put_ext("consumerGroup", "lite-offset-group");
+    offset_pop.put_ext("topic", lite_bind_topic);
+    offset_pop.put_ext("maxMsgNum", "1");
+    offset_pop.put_ext("invisibleTime", "60000");
+    offset_pop.put_ext("pollTime", "0");
+    offset_pop.put_ext("attemptId", "");
+    let offset_popped = runtime
+        .block_on(invoke(&addr, offset_pop))
+        .expect("pop lite offset");
+    let offset_messages = decode_messages(&offset_popped.body);
+    assert_eq!(offset_messages.len(), 1);
+    assert_eq!(offset_messages[0].body.as_ref(), b"offset-1");
+
     // 200074/200076: broker-wide lite info and topic -> groups reverse lookup.
     // 200074/200076：broker 级 lite 信息与 topic→groups 反查。
     let broker_info = runtime

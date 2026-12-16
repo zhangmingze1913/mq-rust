@@ -240,6 +240,19 @@ impl PopLeaseManager {
     pub(crate) fn len(&self) -> usize {
         self.leases.lock().expect("pop lease lock").len()
     }
+
+    /// Drop leases and attempt counters for one (group, topic), matching 5.5.1
+    /// `resetOffset` clearing the consumer order info after a lite offset reset.
+    pub(crate) fn clear_topic(&self, group: &str, topic: &str) {
+        self.leases
+            .lock()
+            .expect("pop lease lock")
+            .retain(|key, _| !(key.group == group && key.topic == topic));
+        self.attempts
+            .lock()
+            .expect("pop attempts lock")
+            .retain(|key, _| !(key.group == group && key.topic == topic));
+    }
 }
 
 #[cfg(test)]
