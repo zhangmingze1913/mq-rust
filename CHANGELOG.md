@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.19.4 — 2026-12-16 (tag `v2.19.4`)
+
+> 验证：463 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；
+> 多语言客户端 Go/Node/Python/C# 30/30；Perf5 10000 条 send 4911 TPS /
+> recv 2260 TPS。
+
+- gRPC 消息属性键对齐 5.5.1：FIFO `__SHARDINGKEY`、事务 `TRAN_MSG=true`、
+  延迟 `TIMER_DELIVER_MS`、Trace `TRACE_CONTEXT`。
+- 消费端按 `TopicMessageType.parseFromMessageProperty` 推断并回传
+  message_type，回传 trace_context，保留属性不再泄漏到 user_properties。
+- 扩展 grpc_message_group_round_trips 测试覆盖 FIFO 类型、trace_context 与
+  保留属性隔离。
+- 性能：CQ 锁外异步刷新实验无提升（async 19,873 / sync 9,158 中位），已回退。
+
 ## 2.19.3 — 2026-12-16 (tag `v2.19.3`)
 
 > 验证：463 tests、clippy/docs gate；gRPC 矩阵 5.2.2 7/7、5.0.5 7/7；

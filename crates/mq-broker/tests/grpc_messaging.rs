@@ -3729,6 +3729,7 @@ fn grpc_message_group_round_trips() {
                 system_properties: Some(SystemProperties {
                     message_id: "group-msg".into(),
                     message_group: Some("group-1".into()),
+                    trace_context: Some("trace-group-1".into()),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -3777,9 +3778,13 @@ fn grpc_message_group_round_trips() {
     let delivered = delivered.expect("delivery");
     let properties = delivered.system_properties.as_ref().expect("properties");
     assert_eq!(properties.message_group.as_deref(), Some("group-1"));
+    assert_eq!(properties.message_type, MessageType::Fifo as i32);
+    assert_eq!(properties.trace_context.as_deref(), Some("trace-group-1"));
     assert!(
-        !delivered.user_properties.contains_key("MESSAGE_GROUP"),
-        "message group must stay a system property"
+        !delivered.user_properties.contains_key("MESSAGE_GROUP")
+            && !delivered.user_properties.contains_key("__SHARDINGKEY")
+            && !delivered.user_properties.contains_key("TRACE_CONTEXT"),
+        "reserved properties must stay system properties"
     );
 
     let _ = child.kill();

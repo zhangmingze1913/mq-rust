@@ -51,7 +51,11 @@
    - ChangeInvisibleDuration 上限 12h；Recall/DLQ 校验 topic/group。
 5. **QueryRoute / QueryAssignment / QueryOffset / UpdateOffset**：
    topic/group 格式与系统资源校验；负 offset 拒绝。
-6. **Telemetry Settings（2.19.2）**：协议与 5.5.1 `GrpcClientSettingsManager` 对齐，
+6. **消息属性与类型（2.19.4）**：gRPC 发送写入 5.5.1 官方属性键
+   `__SHARDINGKEY`、`TRAN_MSG=true`、`TIMER_DELIVER_MS`、`TRACE_CONTEXT`；
+   消费转换按 `TopicMessageType.parseFromMessageProperty` 推断并回传
+   `message_type` 与 `trace_context`，同时不把保留键混入 user_properties。
+7. **Telemetry Settings（2.19.2）**：协议与 5.5.1 `GrpcClientSettingsManager` 对齐，
    克隆客户端 Settings 后覆盖：
    - Producer：`publishing.max_body_size=4MB`、`validate_message_type=true`；
      backoff maxAttempts=3、exponential 10ms–1000ms×2；
@@ -70,7 +74,7 @@
 - `java-matrix5` 5.2.2 / 5.0.5 矩阵均 **7/7**；
 - `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
 - Perf5（Java 5.2.2，TLS，1KB）：3000 条 `send` 1973 / `recv` 1510 TPS；
-  10000 条 `send` 4653 / `recv` 2161 TPS，全部 `unique=expected`、
+  10000 条 `send` 4911 / `recv` 2260 TPS，全部 `unique=expected`、
   `empty_rounds=0`；
 - workspace tests 463 passed。
 
@@ -82,5 +86,6 @@
 - Lite topic、priority 等较新 SystemProperties 字段与完整 lite 订阅未实现；
 - 部分校验错误在 5.5.1 通过顶层 gRPC 异常返回，mq-rs 使用响应内 status/entry status；
   官方客户端均可识别；
+- body_digest 目前使用 CRC32（5.5.1 使用 MD5），官方客户端均支持；
 - broker 仅记录/回传 GZIP 标记，不做解压/重压缩；
 - heartbeat 在 5.5.1 需要已有客户端 Settings，mq-rs 更宽松地接受。

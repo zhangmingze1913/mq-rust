@@ -589,7 +589,11 @@ fn rocketmq_properties(
         .as_deref()
         .filter(|group| !group.is_empty())
     {
-        push("MESSAGE_GROUP", group);
+        // RocketMQ 5.5.1 stores the FIFO sharding key as __SHARDINGKEY.
+        push("__SHARDINGKEY", group);
+    }
+    if let Some(trace) = system.trace_context.as_deref().filter(|trace| !trace.is_empty()) {
+        push("TRACE_CONTEXT", trace);
     }
     push("UNIQ_KEY", msg_id);
     out
@@ -630,17 +634,34 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
     let mut tag = None;
     let mut keys = Vec::new();
     let mut message_group = None;
+    let mut trace_context = None;
+    let mut is_transaction = false;
+    let mut is_delay = false;
     for (key, value) in pairs {
         match key.as_str() {
             "TAGS" => tag = Some(value),
             "KEYS" => keys = value.split_whitespace().map(str::to_string).collect(),
-            "MESSAGE_GROUP" => message_group = Some(value),
+            "MESSAGE_GROUP" | "__SHARDINGKEY" => message_group = Some(value),
+            "TRACE_CONTEXT" => trace_context = Some(value),
+            "TRAN_MSG" => is_transaction = value.eq_ignore_ascii_case("true"),
+            "TIMER_DELIVER_MS" | "TIMER_DELAY_MS" | "TIMER_DELAY_SEC" | "DELAY_LEVEL" => {
+                is_delay = true;
+            }
             "UNIQ_KEY" => {}
             _ => {
                 user_properties.insert(key, value);
             }
         }
     }
+    let message_type = if is_transaction {
+        messaging::MessageType::Transaction
+    } else if is_delay {
+        messaging::MessageType::Delay
+    } else if message_group.is_some() {
+        messaging::MessageType::Fifo
+    } else {
+        messaging::MessageType::Normal
+    };
     let receipt_handle = encode_receipt(group, &msg.topic, msg.queue_id, msg.queue_offset);
     let mut crc = crc32fast::Hasher::new();
     crc.update(&msg.body);
@@ -665,7 +686,7 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
             } else {
                 messaging::Encoding::Identity as i32
             },
-            message_type: messaging::MessageType::Normal as i32,
+            message_type: message_type as i32,
             born_timestamp: Some(millis_to_timestamp(msg.born_timestamp)),
             born_host: String::new(),
             store_timestamp: Some(millis_to_timestamp(msg.store_timestamp)),
@@ -677,7 +698,7 @@ fn message_to_proto(group: &str, msg: StoredMessage, delivery_attempt: i32) -> m
             invisible_duration: None,
             delivery_attempt: Some(delivery_attempt.max(1)),
             message_group,
-            trace_context: None,
+            trace_context,
             orphaned_transaction_recovery_duration: None,
             dead_letter_queue: None,
         }),
@@ -1093,7 +1114,19 @@ impl MessagingService for MessagingSvc {
             } else {
                 system.message_id.clone()
             };
-            let properties = rocketmq_properties(&message.user_properties, &system, &msg_id);
+            let is_transaction = system.message_type == messaging::MessageType::Transaction as i32;
+            let delay_due = if is_transaction {
+                None
+            } else {
+                delay_due_ms(&system, now)
+            };
+            let mut properties = rocketmq_properties(&message.user_properties, &system, &msg_id);
+            if is_transaction {
+                properties.push_str("TRAN_MSG\u{1}true\u{2}");
+            }
+            if let Some(due) = delay_due {
+                properties.push_str(&format!("TIMER_DELIVER_MS\u{1}{due}\u{2}"));
+            }
             let stored = StoredMessage {
                 msg_id: msg_id.clone(),
                 topic,
@@ -1117,18 +1150,15 @@ impl MessagingService for MessagingSvc {
                 body: bytes::Bytes::from(message.body),
                 properties,
             };
-            let is_transaction = system.message_type == messaging::MessageType::Transaction as i32;
-            if !is_transaction {
-                if let Some(due) = delay_due_ms(&system, now) {
-                    self.store.schedule_delay(stored, due);
-                    entries.push(messaging::SendResultEntry {
-                        status: Some(status_ok()),
-                        message_id: msg_id.clone(),
-                        recall_handle: msg_id,
-                        ..Default::default()
-                    });
-                    continue;
-                }
+            if let Some(due) = delay_due {
+                self.store.schedule_delay(stored, due);
+                entries.push(messaging::SendResultEntry {
+                    status: Some(status_ok()),
+                    message_id: msg_id.clone(),
+                    recall_handle: msg_id,
+                    ..Default::default()
+                });
+                continue;
             }
             let saved = if is_transaction {
                 self.store.prepare_half(stored)
