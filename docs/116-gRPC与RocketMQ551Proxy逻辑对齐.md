@@ -196,7 +196,9 @@
   与 GZIP body_encoding 断言；
 - `java-matrix5` 5.2.2 **8/8**（含官方 LiteSimpleConsumer 场景）、5.0.5 **8/8**
   （5.0.5 无 lite API，该场景 skipped）；
-- `run-clients.sh go node python csharp` 各 30 条全部通过；Rust 10/10；
+- `run-clients.sh go node python csharp` 各 30 条全部通过（2026-12-17 复测：
+  Go 5.1.4 / Node 1.1.0 / Python / C# 均为 send+recv 30/30 unique=expected）；
+  Rust 5.0.0 10/10；
 - Remoting 标准套件（2.19.21 复测，release，8 线程，1024B）：
   - Run A：async 24,213/23,697/21,580（中位 **23,697**）；sync
     10,455/10,644/10,947（中位 **10,644**）；failed=0；

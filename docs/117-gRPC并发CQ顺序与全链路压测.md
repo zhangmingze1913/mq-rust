@@ -100,3 +100,18 @@ Broker 调试日志显示：缺失消息位于内存队列尾部，`invisible=[]
 回退后的基线 22,894 / 9,965（当时宿主负载亦有波动），未能证明收益，因此
 **回退该优化**，不进入 2.19.31 行为。后续若要再尝试，需要先固定宿主状态并
 先做 microbench 对比。
+
+## 8. 2.19.40 最终验证（2026-12-17）
+
+- 官方多语言客户端（clients matrix，`COUNT=30`）：
+  - Go 5.1.4：send 30/30、recv 30/30 unique=expected；
+  - Node 1.1.0：send 30/30、recv 30/30 unique=expected；
+  - Python：send 30/30、recv 30/30 unique=expected；
+  - C#：send 30/30、recv 30/30 unique=expected；
+  - Rust 5.0.0（PLAINTEXT，COUNT=10）：10/10；
+- Perf5（Java 5.2.2，TLS，1KB，10000 条）：send 4,625 TPS、
+  recv 2,133 TPS，unique=expected、empty_rounds=0；
+- Remoting 标准套件（release，8 线程，1024B）：async 21,730 / 23,213 / 22,193
+  （中位 **22,193**），sync 8,861 / 9,955 / 9,170（中位 **9,170**），failed=0。
+  当前宿主负载/状态低于 2.19.21 复测时的 24,378 / 10,947，历史同机官方 5.5.1
+  为 sync 9,289、async 大量失败（docs/115）。

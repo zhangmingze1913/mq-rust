@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.40 — 2026-12-17 (tag `v2.19.40`)
+
+- 最终验证：官方多语言客户端 Go/Node/Python/C# 30/30、Rust 10/10；Perf5
+  send 4,625 / recv 2,133 TPS；Remoting async 中位 22,193 / sync 9,170。
+
 ## 2.19.39 — 2026-12-17 (tag `v2.19.39`)
 
 - Lite 订阅增加 clientId 维度与组级引用并集；active 计数改为 (client, lite)；
