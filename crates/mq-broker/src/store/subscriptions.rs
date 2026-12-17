@@ -42,6 +42,83 @@ impl BrokerStore {
             .retain(|(existing_group, _), _| existing_group != group);
     }
 
+    /// Replace the set of (group, topic) subscriptions declared by a gRPC
+    /// client (Telemetry Settings). Topics no longer declared are removed when
+    /// no other gRPC client owns them and no Remoting consumer remains.
+    pub fn set_client_subscriptions(
+        &self,
+        client_id: &str,
+        group: &str,
+        entries: &[(String, String, String)],
+    ) {
+        let new_entries: HashMap<(String, String), (String, String)> = entries
+            .iter()
+            .map(|(topic, expression, expression_type)| {
+                (
+                    (group.to_string(), topic.clone()),
+                    (expression.clone(), expression_type.clone()),
+                )
+            })
+            .collect();
+        let old = {
+            let mut clients = self.client_subscriptions.write().unwrap();
+            let keys: Vec<(String, String)> = new_entries.keys().cloned().collect();
+            clients
+                .insert(client_id.to_string(), keys)
+                .unwrap_or_default()
+        };
+        let mut owners = self.client_subscription_owners.write().unwrap();
+        for key in old {
+            if new_entries.contains_key(&key) {
+                continue;
+            }
+            let empty = if let Some(set) = owners.get_mut(&key) {
+                set.remove(client_id);
+                set.is_empty()
+            } else {
+                false
+            };
+            if empty {
+                owners.remove(&key);
+                if self.consumer_ids(&key.0).is_empty() {
+                    self.subscriptions.write().unwrap().remove(&key);
+                }
+            }
+        }
+        for (key, (expression, expression_type)) in &new_entries {
+            owners
+                .entry(key.clone())
+                .or_default()
+                .insert(client_id.to_string());
+            self.register_subscription(&key.0, &key.1, expression, expression_type);
+        }
+    }
+
+    /// Remove every gRPC subscription declared by a client.
+    pub fn remove_client_subscriptions(&self, client_id: &str) {
+        let old = self
+            .client_subscriptions
+            .write()
+            .unwrap()
+            .remove(client_id)
+            .unwrap_or_default();
+        let mut owners = self.client_subscription_owners.write().unwrap();
+        for key in old {
+            let empty = if let Some(set) = owners.get_mut(&key) {
+                set.remove(client_id);
+                set.is_empty()
+            } else {
+                false
+            };
+            if empty {
+                owners.remove(&key);
+                if self.consumer_ids(&key.0).is_empty() {
+                    self.subscriptions.write().unwrap().remove(&key);
+                }
+            }
+        }
+    }
+
     /// Apply a lite push-consumer subscription action, mirroring upstream
     /// `LiteSubscriptionAction` (PARTIAL_ADD/REMOVE, COMPLETE_ADD/REMOVE).
     /// Returns the number of lite topics now bound.

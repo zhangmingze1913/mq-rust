@@ -197,6 +197,10 @@
     **2.19.48 增强**：gRPC 消费者终止时，若同组无其他 gRPC 消费者且 Remoting
     consumers 为空，则清理 store 中该组订阅（store.clear_group_subscriptions），
     避免 ListSubscription 残留离线订阅。
+    **2.19.49 增强**：gRPC 订阅按 client 所有权清理（对齐 5.5.1 ConsumerManager
+    客户端生命周期）：Telemetry Settings 通过 set_client_subscriptions 为每个
+    (group, topic) 记录 client 所有者；Set 更新或终止时仅当最后一个 gRPC 所有者
+    消失且 Remoting consumer 为空才删除 store 订阅；不再在终止时整组清空。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

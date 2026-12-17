@@ -2830,6 +2830,7 @@ impl MessagingService for MessagingSvc {
                                         validation_error = Some(error);
                                     }
                                     if validation_error.is_none() {
+                                        let mut entries = Vec::new();
                                         for entry in &subscription.subscriptions {
                                             let Some(topic) = entry.topic.as_ref() else {
                                                 continue;
@@ -2851,13 +2852,17 @@ impl MessagingService for MessagingSvc {
                                                     ),
                                                     None => ("*".to_string(), "TAG"),
                                                 };
-                                            store.register_subscription(
-                                                group,
-                                                &topic.name,
-                                                &expression,
-                                                expression_type,
-                                            );
+                                            entries.push((
+                                                topic.name.clone(),
+                                                expression,
+                                                expression_type.to_string(),
+                                            ));
                                         }
+                                        store.set_client_subscriptions(
+                                            &client_id,
+                                            group,
+                                            &entries,
+                                        );
                                     }
                                 }
                                 None => {}
@@ -2971,17 +2976,7 @@ impl MessagingService for MessagingSvc {
                     )),
                 }));
             }
-            let other_consumers = self.clients.lock().unwrap().iter().any(|entry| {
-                entry.client_id != client_id
-                    && entry.group == group
-                    && (entry.client_type == messaging::ClientType::PushConsumer as i32
-                        || entry.client_type == messaging::ClientType::SimpleConsumer as i32
-                        || entry.client_type == messaging::ClientType::LitePushConsumer as i32
-                        || entry.client_type == messaging::ClientType::LiteSimpleConsumer as i32)
-            });
-            if !other_consumers && self.store.consumer_ids(group).is_empty() {
-                self.store.clear_group_subscriptions(group);
-            }
+            self.store.remove_client_subscriptions(&client_id);
         } else if client_type != messaging::ClientType::Producer as i32 {
             return Ok(Response::new(messaging::NotifyClientTerminationResponse {
                 status: Some(grpc_status(

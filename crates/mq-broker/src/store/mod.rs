@@ -669,6 +669,9 @@ mod tests;
 /// Broker store: topics/queues, CommitLog, ConsumeQueue, indexes and offsets.
 /// Broker 存储：topic/queue 元数据、CommitLog、ConsumeQueue、索引与消费位点。
 type LiteClientSubscription = (String, String, std::collections::BTreeSet<String>);
+type ClientSubscriptionList = Vec<(String, String)>;
+type SubscriptionOwners =
+    HashMap<(String, String), std::collections::HashSet<String>>;
 
 pub struct BrokerStore {
     topics: RwLock<HashMap<String, Arc<RwLock<TopicState>>>>,
@@ -718,6 +721,10 @@ pub struct BrokerStore {
     lite_subscriptions: RwLock<HashMap<(String, String), std::collections::BTreeSet<String>>>,
     /// Per-client lite subscriptions: clientId -> (group, bind topic, lite topics).
     lite_client_subscriptions: RwLock<HashMap<String, LiteClientSubscription>>,
+    /// gRPC client -> owned (group, topic) subscriptions.
+    client_subscriptions: RwLock<HashMap<String, ClientSubscriptionList>>,
+    /// (group, topic) -> gRPC client ids that declared the subscription.
+    client_subscription_owners: RwLock<SubscriptionOwners>,
     delayed: RwLock<HashMap<String, (StoredMessage, i64)>>,
     /// msg ids whose SCHEDULE_TOPIC_XXXX copy must be ignored on recovery.
     schedule_recalled: RwLock<std::collections::HashSet<String>>,
@@ -846,6 +853,8 @@ impl BrokerStore {
             subscriptions: RwLock::new(HashMap::new()),
             lite_subscriptions: RwLock::new(HashMap::new()),
             lite_client_subscriptions: RwLock::new(HashMap::new()),
+            client_subscriptions: RwLock::new(HashMap::new()),
+            client_subscription_owners: RwLock::new(HashMap::new()),
             delayed: RwLock::new(HashMap::new()),
             schedule_recalled: RwLock::new(std::collections::HashSet::new()),
             cq: RwLock::new(HashMap::new()),
@@ -1279,6 +1288,8 @@ impl BrokerStore {
             subscriptions: RwLock::new(HashMap::new()),
             lite_subscriptions: RwLock::new(HashMap::new()),
             lite_client_subscriptions: RwLock::new(HashMap::new()),
+            client_subscriptions: RwLock::new(HashMap::new()),
+            client_subscription_owners: RwLock::new(HashMap::new()),
             delayed: RwLock::new(HashMap::new()),
             schedule_recalled: RwLock::new(std::collections::HashSet::new()),
             cq: RwLock::new(HashMap::new()),

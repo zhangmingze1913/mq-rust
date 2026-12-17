@@ -91,5 +91,26 @@ fn lite_subscription_actions() {
     assert!(store.lite_subscriptions("cg", "bind").is_empty());
     assert_eq!(store.lite_subscription_count(), 0);
 
+    // gRPC client-owned subscriptions: removing one owner keeps the topic for
+    // the other, removing the last owner drops it.
+    store.set_client_subscriptions(
+        "ca",
+        "sg",
+        &[("t1".to_string(), "*".to_string(), "TAG".to_string())],
+    );
+    store.set_client_subscriptions(
+        "cb",
+        "sg",
+        &[("t1".to_string(), "*".to_string(), "TAG".to_string())],
+    );
+    assert_eq!(
+        store.subscription("sg", "t1"),
+        Some(("*".to_string(), "TAG".to_string()))
+    );
+    store.remove_client_subscriptions("ca");
+    assert!(store.subscription("sg", "t1").is_some());
+    store.remove_client_subscriptions("cb");
+    assert!(store.subscription("sg", "t1").is_none());
+
     let _ = std::fs::remove_dir_all(&dir);
 }
