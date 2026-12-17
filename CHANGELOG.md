@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.50 — 2026-12-17 (tag `v2.19.50`)
+
+- Remoting 订阅所有权改为 (clientId, group)，HEART_BEAT/UNREGISTER_CLIENT 使用
+  client 订阅所有权清理。
+
 ## 2.19.49 — 2026-12-17 (tag `v2.19.49`)
 
 - gRPC 消费者订阅按 client 所有权清理；多客户端共享 topic 时移除一个不再误删。

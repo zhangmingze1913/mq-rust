@@ -6617,6 +6617,7 @@ async fn handle_command(
                                     .get("subscriptionDataSet")
                                     .and_then(|v| v.as_array())
                                 {
+                                    let mut entries = Vec::new();
                                     for sub in subs {
                                         let topic = sub
                                             .get("topic")
@@ -6631,11 +6632,16 @@ async fn handle_command(
                                             .and_then(|v| v.as_str())
                                             .unwrap_or("TAG");
                                         if !topic.is_empty() {
-                                            config.store.register_subscription(
-                                                group, topic, sub_string, expr_type,
-                                            );
+                                            entries.push((
+                                                topic.to_string(),
+                                                sub_string.to_string(),
+                                                expr_type.to_string(),
+                                            ));
                                         }
                                     }
+                                    config.store.set_client_subscriptions(
+                                        client_id, group, &entries,
+                                    );
                                 }
                                 tracing::info!(group, client_id, "consumer registered");
                             }
@@ -6680,6 +6686,7 @@ async fn handle_command(
             };
             if let Some(client_id) = client_id.as_deref() {
                 config.store.unregister_client(client_id);
+                config.store.remove_client_subscriptions(client_id);
                 release_client_locks(config, client_id);
                 for group in config.consumers.remove_client(client_id) {
                     let mut notify =

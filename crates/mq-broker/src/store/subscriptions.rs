@@ -64,7 +64,7 @@ impl BrokerStore {
             let mut clients = self.client_subscriptions.write().unwrap();
             let keys: Vec<(String, String)> = new_entries.keys().cloned().collect();
             clients
-                .insert(client_id.to_string(), keys)
+                .insert((client_id.to_string(), group.to_string()), keys)
                 .unwrap_or_default()
         };
         let mut owners = self.client_subscription_owners.write().unwrap();
@@ -94,14 +94,21 @@ impl BrokerStore {
         }
     }
 
-    /// Remove every gRPC subscription declared by a client.
+    /// Remove every subscription declared by a client (all groups).
     pub fn remove_client_subscriptions(&self, client_id: &str) {
-        let old = self
-            .client_subscriptions
-            .write()
-            .unwrap()
-            .remove(client_id)
-            .unwrap_or_default();
+        let old: Vec<(String, String)> = {
+            let mut clients = self.client_subscriptions.write().unwrap();
+            let keys: Vec<(String, String)> = clients
+                .keys()
+                .filter(|(existing_client, _)| existing_client == client_id)
+                .cloned()
+                .collect();
+            let mut old = Vec::new();
+            for key in keys {
+                old.extend(clients.remove(&key).unwrap_or_default());
+            }
+            old
+        };
         let mut owners = self.client_subscription_owners.write().unwrap();
         for key in old {
             let empty = if let Some(set) = owners.get_mut(&key) {

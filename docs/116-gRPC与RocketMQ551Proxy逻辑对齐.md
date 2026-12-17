@@ -201,6 +201,10 @@
     客户端生命周期）：Telemetry Settings 通过 set_client_subscriptions 为每个
     (group, topic) 记录 client 所有者；Set 更新或终止时仅当最后一个 gRPC 所有者
     消失且 Remoting consumer 为空才删除 store 订阅；不再在终止时整组清空。
+    **2.19.50 增强**：Remoting HEART_BEAT 的 subscriptionDataSet 改走
+    set_client_subscriptions(clientId, group, entries)，UNREGISTER_CLIENT 调用
+    remove_client_subscriptions；client_subscriptions 键改为 (clientId, group)，
+    支持同一 client 多组并精确按 owner 清理，不再用 consumer_ids 近似。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

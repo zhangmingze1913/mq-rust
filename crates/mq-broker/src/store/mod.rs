@@ -670,6 +670,8 @@ mod tests;
 /// Broker 存储：topic/queue 元数据、CommitLog、ConsumeQueue、索引与消费位点。
 type LiteClientSubscription = (String, String, std::collections::BTreeSet<String>);
 type ClientSubscriptionList = Vec<(String, String)>;
+type ClientSubscriptionKey = (String, String);
+type ClientSubscriptionMap = HashMap<ClientSubscriptionKey, ClientSubscriptionList>;
 type SubscriptionOwners =
     HashMap<(String, String), std::collections::HashSet<String>>;
 
@@ -721,8 +723,8 @@ pub struct BrokerStore {
     lite_subscriptions: RwLock<HashMap<(String, String), std::collections::BTreeSet<String>>>,
     /// Per-client lite subscriptions: clientId -> (group, bind topic, lite topics).
     lite_client_subscriptions: RwLock<HashMap<String, LiteClientSubscription>>,
-    /// gRPC client -> owned (group, topic) subscriptions.
-    client_subscriptions: RwLock<HashMap<String, ClientSubscriptionList>>,
+    /// (clientId, group) -> owned (group, topic) subscriptions.
+    client_subscriptions: RwLock<ClientSubscriptionMap>,
     /// (group, topic) -> gRPC client ids that declared the subscription.
     client_subscription_owners: RwLock<SubscriptionOwners>,
     delayed: RwLock<HashMap<String, (StoredMessage, i64)>>,
