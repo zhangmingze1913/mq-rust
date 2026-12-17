@@ -977,6 +977,13 @@ fn grpc_telemetry_and_client_termination() {
             "http://127.0.0.1:{grpc}"
         )))
         .expect("connect grpc");
+    let telemetry_request = |commands: Vec<TelemetryCommand>| {
+        let mut request = tonic::Request::new(tokio_stream::iter(commands));
+        request
+            .metadata_mut()
+            .insert("x-mq-client-id", "telemetry-client".parse().unwrap());
+        request
+    };
 
     let settings = |client_type: i32| TelemetryCommand {
         status: None,
@@ -998,7 +1005,7 @@ fn grpc_telemetry_and_client_termination() {
         ),
     };
     let mut stream = runtime
-        .block_on(client.telemetry(tokio_stream::iter(vec![settings(
+        .block_on(client.telemetry(telemetry_request(vec![settings(
             ClientType::Producer as i32,
         )])))
         .expect("telemetry")
@@ -1051,7 +1058,7 @@ fn grpc_telemetry_and_client_termination() {
         ),
     };
     let mut consumer_stream = runtime
-        .block_on(client.telemetry(tokio_stream::iter(vec![consumer_settings])))
+        .block_on(client.telemetry(telemetry_request(vec![consumer_settings])))
         .expect("consumer telemetry")
         .into_inner();
     let frame = runtime
@@ -1109,7 +1116,7 @@ fn grpc_telemetry_and_client_termination() {
         ),
     };
     let mut plain_stream = runtime
-        .block_on(client.telemetry(tokio_stream::iter(vec![non_fifo])))
+        .block_on(client.telemetry(telemetry_request(vec![non_fifo])))
         .expect("plain telemetry")
         .into_inner();
     let frame = runtime
@@ -1129,7 +1136,7 @@ fn grpc_telemetry_and_client_termination() {
     assert_eq!(plain.receive_batch_size, Some(32));
 
     let mut stream = runtime
-        .block_on(client.telemetry(tokio_stream::iter(vec![settings(
+        .block_on(client.telemetry(telemetry_request(vec![settings(
             ClientType::Unspecified as i32,
         )])))
         .expect("telemetry without client type")
@@ -1140,15 +1147,17 @@ fn grpc_telemetry_and_client_termination() {
         .expect("frame");
     assert_eq!(frame.status.as_ref().unwrap().code, Code::BadRequest as i32);
 
+    let mut termination = tonic::Request::new(NotifyClientTerminationRequest {
+        group: Some(Resource {
+            resource_namespace: String::new(),
+            name: "telemetry-group".into(),
+        }),
+    });
+    termination
+        .metadata_mut()
+        .insert("x-mq-client-id", "telemetry-client".parse().unwrap());
     let terminated = runtime
-        .block_on(
-            client.notify_client_termination(NotifyClientTerminationRequest {
-                group: Some(Resource {
-                    resource_namespace: String::new(),
-                    name: "telemetry-group".into(),
-                }),
-            }),
-        )
+        .block_on(client.notify_client_termination(termination))
         .expect("notify termination")
         .into_inner();
     assert_eq!(terminated.status.unwrap().code, Code::Ok as i32);

@@ -2756,12 +2756,70 @@ impl MessagingService for MessagingSvc {
 
     async fn notify_client_termination(
         &self,
-        _request: Request<messaging::NotifyClientTerminationRequest>,
+        request: Request<messaging::NotifyClientTerminationRequest>,
     ) -> Result<Response<messaging::NotifyClientTerminationResponse>, Status> {
-        // The group is optional (producers have none); the acknowledgement is
-        // always OK so clients can shut down cleanly.
+        let client_id = request
+            .metadata()
+            .get("x-mq-client-id")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string)
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| {
+                request
+                    .remote_addr()
+                    .map(|addr| addr.to_string())
+                    .unwrap_or_else(|| "unknown".to_string())
+            });
+        let request = request.into_inner();
+        // 5.5.1 removeAndGetClientSettings: the settings are removed even when
+        // the client type is not recognized.
+        let settings = self
+            .client_settings
+            .lock()
+            .unwrap()
+            .remove(&client_id);
+        let Some(settings) = settings else {
+            return Ok(Response::new(messaging::NotifyClientTerminationResponse {
+                status: Some(grpc_status(
+                    messaging::Code::UnrecognizedClientType,
+                    "cannot find client settings for this client",
+                )),
+            }));
+        };
+        let client_type = settings.client_type.unwrap_or(0);
+        let is_consumer = client_type == messaging::ClientType::PushConsumer as i32
+            || client_type == messaging::ClientType::SimpleConsumer as i32
+            || client_type == messaging::ClientType::LitePushConsumer as i32
+            || client_type == messaging::ClientType::LiteSimpleConsumer as i32;
+        if is_consumer {
+            let group = request
+                .group
+                .as_ref()
+                .map(|group| group.name.as_str())
+                .unwrap_or_default();
+            if let Some(error) = grpc_validate_group(group) {
+                return Ok(Response::new(messaging::NotifyClientTerminationResponse {
+                    status: Some(grpc_status(
+                        messaging::Code::IllegalConsumerGroup,
+                        error,
+                    )),
+                }));
+            }
+        } else if client_type != messaging::ClientType::Producer as i32 {
+            return Ok(Response::new(messaging::NotifyClientTerminationResponse {
+                status: Some(grpc_status(
+                    messaging::Code::UnrecognizedClientType,
+                    client_type_name(client_type),
+                )),
+            }));
+        }
+        self.client_types.lock().unwrap().remove(&client_id);
+        self.clients
+            .lock()
+            .unwrap()
+            .retain(|entry| entry.client_id != client_id);
         Ok(Response::new(messaging::NotifyClientTerminationResponse {
-            status: Some(status_ok()),
+            status: Some(grpc_status(messaging::Code::Ok, "OK")),
         }))
     }
 

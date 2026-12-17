@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.35 — 2026-12-17 (tag `v2.19.35`)
+
+- NotifyClientTermination 对齐 5.5.1：要求并移除 client Settings、按 Settings 类型
+  校验/处理、清理客户端记录。
+
 ## 2.19.34 — 2026-12-17 (tag `v2.19.34`)
 
 - ForwardMessageToDeadLetterQueue 校验顺序对齐 5.5.1（topic 先于 group）；

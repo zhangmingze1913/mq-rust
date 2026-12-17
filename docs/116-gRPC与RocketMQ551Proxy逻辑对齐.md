@@ -142,6 +142,11 @@
     **2.19.34 增强**：ForwardMessageToDeadLetterQueue 对齐 5.5.1
     validateTopicAndConsumerGroup 顺序（先 topic 后 group）；store read/append
     失败改为响应顶层 INTERNAL_SERVER_ERROR，不再返回传输层 gRPC Status。
+    **2.19.35 增强**：NotifyClientTermination 对齐 5.5.1 ClientActivity：先移除并
+    查找 client Settings（缺失返回 UNRECOGNIZED_CLIENT_TYPE）；按 Settings.client_type
+    区分消费/生产/未知类型；消费类型校验 group（ILLEGAL_CONSUMER_GROUP）；成功后
+    清理 client_types 与 clients 记录。测试的 Telemetry/终止请求显式携带
+    x-mq-client-id。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。
