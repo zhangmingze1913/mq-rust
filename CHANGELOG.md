@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.34 — 2026-12-17 (tag `v2.19.34`)
+
+- ForwardMessageToDeadLetterQueue 校验顺序对齐 5.5.1（topic 先于 group）；
+  store read/append 错误改为响应顶层 Status。
+
 ## 2.19.33 — 2026-12-17 (tag `v2.19.33`)
 
 - ChangeInvisibleDuration 对已 ACK/未知租约返回 INTERNAL_SERVER_ERROR，不再复活

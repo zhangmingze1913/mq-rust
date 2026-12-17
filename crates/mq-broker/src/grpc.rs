@@ -1902,6 +1902,13 @@ impl MessagingService for MessagingSvc {
             .as_ref()
             .map(|topic| topic.name.as_str())
             .unwrap_or_default();
+        if let Some(error) = grpc_validate_topic(request_topic) {
+            return Ok(Response::new(
+                messaging::ForwardMessageToDeadLetterQueueResponse {
+                    status: Some(grpc_status(messaging::Code::IllegalTopic, error)),
+                },
+            ));
+        }
         if let Some(error) = grpc_validate_group(request_group) {
             return Ok(Response::new(
                 messaging::ForwardMessageToDeadLetterQueueResponse {
@@ -1909,13 +1916,6 @@ impl MessagingService for MessagingSvc {
                         messaging::Code::IllegalConsumerGroup,
                         error,
                     )),
-                },
-            ));
-        }
-        if let Some(error) = grpc_validate_topic(request_topic) {
-            return Ok(Response::new(
-                messaging::ForwardMessageToDeadLetterQueueResponse {
-                    status: Some(grpc_status(messaging::Code::IllegalTopic, error)),
                 },
             ));
         }
@@ -1933,10 +1933,19 @@ impl MessagingService for MessagingSvc {
         };
         let group = request_group.to_string();
         let topic = request_topic.to_string();
-        let (messages, _, _) = self
-            .store
-            .read(&topic, queue_id, offset, 1)
-            .map_err(|err| Status::internal(err.to_string()))?;
+        let (messages, _, _) = match self.store.read(&topic, queue_id, offset, 1) {
+            Ok(result) => result,
+            Err(err) => {
+                return Ok(Response::new(
+                    messaging::ForwardMessageToDeadLetterQueueResponse {
+                        status: Some(grpc_status(
+                            messaging::Code::InternalServerError,
+                            err.to_string(),
+                        )),
+                    },
+                ));
+            }
+        };
         let Some(mut message) = messages
             .into_iter()
             .find(|message| message.queue_offset == offset)
@@ -1958,10 +1967,19 @@ impl MessagingService for MessagingSvc {
         message.queue_id = 0;
         message.queue_offset = 0;
         message.physical_offset = 0;
-        let saved = self
-            .store
-            .append(message)
-            .map_err(|err| Status::internal(err.to_string()))?;
+        let saved = match self.store.append(message) {
+            Ok(saved) => saved,
+            Err(err) => {
+                return Ok(Response::new(
+                    messaging::ForwardMessageToDeadLetterQueueResponse {
+                        status: Some(grpc_status(
+                            messaging::Code::InternalServerError,
+                            err.to_string(),
+                        )),
+                    },
+                ));
+            }
+        };
         tracing::info!(
             group,
             topic,
