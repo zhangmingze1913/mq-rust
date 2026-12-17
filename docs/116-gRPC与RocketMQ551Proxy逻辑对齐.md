@@ -185,6 +185,10 @@
     keys（空白/控制字符分开）、message group（空白/超 64/控制字符分开）；
     lite topic 拆分空白/超 64/字符集三条提示（空白、>64、非法字符）；
     message_group 空字符串不再报错。
+    **2.19.46 增强**：topic/group 名称校验文案对齐 5.5.1 Validators.checkTopic/checkGroup：
+    超长使用 "The specified topic is longer than topic max length 127." /
+    "the specified group[..] is longer than group max length: 120."；非法字符使用
+    "contains illegal characters, allowing only ^[%|a-zA-Z0-9_-]+$"；长度按字符数。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

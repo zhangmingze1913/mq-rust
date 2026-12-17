@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.46 — 2026-12-17 (tag `v2.19.46`)
+
+- topic/group 超长与非法字符错误文案对齐 5.5.1 Validators；长度按字符数。
+
 ## 2.19.45 — 2026-12-17 (tag `v2.19.45`)
 
 - SendMessage/SyncLiteSubscription 校验错误文案对齐 5.5.1；空 tag/message_group 忽略。

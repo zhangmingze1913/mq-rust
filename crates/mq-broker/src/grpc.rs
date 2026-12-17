@@ -373,14 +373,6 @@ fn status_ok() -> messaging::Status {
     grpc_status(messaging::Code::Ok, "")
 }
 
-fn grpc_valid_name(name: &str, max_len: usize) -> bool {
-    !name.trim().is_empty()
-        && name.len() <= max_len
-        && name.chars().all(|ch| {
-            matches!(ch, '%' | '|' | 'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-')
-        })
-}
-
 fn grpc_system_topic(name: &str) -> bool {
     matches!(
         name,
@@ -403,9 +395,14 @@ fn grpc_validate_topic(name: &str) -> Option<String> {
     if name.trim().is_empty() {
         return Some("The specified topic is blank".into());
     }
-    if !grpc_valid_name(name, 127) {
+    if name.chars().count() > 127 {
+        return Some("The specified topic is longer than topic max length 127.".into());
+    }
+    if !name.chars().all(|ch| {
+        matches!(ch, '%' | '|' | 'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-')
+    }) {
         return Some(format!(
-            "The specified topic[{name}] contains illegal characters or exceeds length 127"
+            "The specified topic[{name}] contains illegal characters, allowing only ^[%|a-zA-Z0-9_-]+$"
         ));
     }
     if grpc_system_topic(name) {
@@ -418,9 +415,16 @@ fn grpc_validate_group(name: &str) -> Option<String> {
     if name.trim().is_empty() {
         return Some("the specified group is blank".into());
     }
-    if !grpc_valid_name(name, 120) {
+    if name.chars().count() > 120 {
         return Some(format!(
-            "the specified group[{name}] contains illegal characters or exceeds length 120"
+            "the specified group[{name}] is longer than group max length: 120."
+        ));
+    }
+    if !name.chars().all(|ch| {
+        matches!(ch, '%' | '|' | 'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-')
+    }) {
+        return Some(format!(
+            "the specified group[{name}] contains illegal characters, allowing only ^[%|a-zA-Z0-9_-]+$"
         ));
     }
     if name.starts_with("CID_RMQ_SYS_") {
