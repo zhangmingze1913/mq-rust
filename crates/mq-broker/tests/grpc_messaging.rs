@@ -565,6 +565,11 @@ fn grpc_route_assignment_and_heartbeat() {
         "grpc-disabled-group",
         serde_json::json!({"consume.enable": "false"}),
     );
+    update_group_attributes(
+        remoting,
+        "grpc-fifo-attr-group",
+        serde_json::json!({"consume.message.orderly": "true"}),
+    );
     assert_eq!(
         lite_subscription_ctl(remoting, "grpc-disabled-group", "PARTIAL_ADD", &["lite-a"]),
         mq_protocol::response_code::ILLEGAL_OPERATION
@@ -650,6 +655,31 @@ fn grpc_route_assignment_and_heartbeat() {
         .filter_map(|assignment| assignment.message_queue.as_ref().map(|queue| queue.id))
         .collect();
     assert_eq!(fifo_ids, vec![0, 1, 2, 3], "FIFO returns every queue");
+
+    let attr_fifo = runtime
+        .block_on(client.query_assignment(QueryAssignmentRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-route-topic".into(),
+            }),
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-fifo-attr-group".into(),
+            }),
+            endpoints: None,
+        }))
+        .expect("query attribute FIFO assignment")
+        .into_inner();
+    let attr_ids: Vec<i32> = attr_fifo
+        .assignments
+        .iter()
+        .filter_map(|assignment| assignment.message_queue.as_ref().map(|queue| queue.id))
+        .collect();
+    assert_eq!(
+        attr_ids,
+        vec![0, 1, 2, 3],
+        "admin consume.message.orderly marks the group FIFO"
+    );
 
     register_settings(
         &runtime,

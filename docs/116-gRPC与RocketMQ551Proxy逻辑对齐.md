@@ -147,6 +147,10 @@
     区分消费/生产/未知类型；消费类型校验 group（ILLEGAL_CONSUMER_GROUP）；成功后
     清理 client_types 与 clients 记录。测试的 Telemetry/终止请求显式携带
     x-mq-client-id。
+    **2.19.36 增强**：admin 225 解析 consumeMessageOrderly 并写入组属性
+    consume.message.orderly；GET_ALL_SUBSCRIPTION_GROUP_CONFIG 透出
+    consumeMessageOrderly；gRPC Telemetry Settings、QueryAssignment、ReceiveMessage
+    统一通过 store 判断 FIFO 组（env/CLI 配置仍保留）。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

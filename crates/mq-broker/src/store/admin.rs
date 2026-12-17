@@ -105,6 +105,12 @@ impl BrokerStore {
             .unwrap_or(true)
     }
 
+    pub fn group_consume_orderly(&self, group: &str) -> bool {
+        self.group_attribute(group, "consume.message.orderly")
+            .map(|value| value == "true")
+            .unwrap_or(false)
+    }
+
     pub fn delete_subscription_group(&self, group: &str) {
         self.extra_groups.write().unwrap().remove(group);
         self.group_attributes.write().unwrap().remove(group);

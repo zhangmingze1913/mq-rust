@@ -5857,6 +5857,12 @@ async fn handle_command(
                                     {
                                         attributes.insert("lite.bind.topic".into(), topic.to_string());
                                     }
+                                    if let Some(flag) =
+                                        item.get("consumeMessageOrderly").and_then(|v| v.as_bool())
+                                    {
+                                        attributes
+                                            .insert("consume.message.orderly".into(), flag.to_string());
+                                    }
                                     if !attributes.is_empty() {
                                         config.store.set_group_attributes(group, attributes);
                                     }
@@ -6091,6 +6097,9 @@ async fn handle_command(
                         "brokerId": 0,
                         "whichBrokerWhenConsumeSlowly": 1,
                         "attributes": attributes,
+                        "consumeMessageOrderly": config
+                            .store
+                            .group_consume_orderly(&group),
                     }),
                 );
             }

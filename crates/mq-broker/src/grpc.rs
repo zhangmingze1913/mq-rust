@@ -856,7 +856,11 @@ fn retry_policy(
 /// Broker-side settings sent back over telemetry, mirroring 5.5.1
 /// `GrpcClientSettingsManager`: the client's own settings are echoed with
 /// server-controlled publishing/subscription/backoff overrides.
-fn server_settings(client: &messaging::Settings, fifo_groups: &[String]) -> messaging::Settings {
+fn server_settings(
+    client: &messaging::Settings,
+    fifo_groups: &[String],
+    store: &BrokerStore,
+) -> messaging::Settings {
     let client_type = client.client_type.unwrap_or(0);
     let mut settings = client.clone();
     settings.client_type = Some(client_type);
@@ -893,7 +897,9 @@ fn server_settings(client: &messaging::Settings, fifo_groups: &[String]) -> mess
             .map(|resource| resource.name.as_str())
             .unwrap_or_default();
         // CLI/config wins; an empty list keeps the env fallback for tests.
-        let fifo = is_fifo_group(fifo_groups, group_name);
+        // Admin-configured consumeMessageOrderly also marks the group FIFO.
+        let fifo = is_fifo_group(fifo_groups, group_name)
+            || store.group_consume_orderly(group_name);
         settings.pub_sub = Some(messaging::settings::PubSub::Subscription(
             messaging::Subscription {
                 group,
@@ -1047,6 +1053,10 @@ impl MessagingSvc {
                     .map(|entry| entry.client_type)
             })
             .unwrap_or(0)
+    }
+
+    fn is_fifo(&self, group: &str) -> bool {
+        is_fifo_group(&self.fifo_groups, group) || self.store.group_consume_orderly(group)
     }
 
     /// 5.5.1 LiteSubscriptionRegistryImpl.resetOffset for gRPC SyncLiteSubscription.
@@ -1610,7 +1620,7 @@ impl MessagingService for MessagingSvc {
             )));
         }
         let batch = request.batch_size.clamp(1, 32) as usize;
-        let fifo_consumer = is_fifo_group(&self.fifo_groups, &group);
+        let fifo_consumer = self.is_fifo(&group);
         let deadline = std::time::Instant::now() + wait;
         let mut delivered = Vec::new();
         let mut leases: Vec<Option<InvisibleEntry>> = Vec::new();
@@ -2457,7 +2467,7 @@ impl MessagingService for MessagingSvc {
         let is_lite = client_type == messaging::ClientType::LitePushConsumer as i32
             || client_type == messaging::ClientType::LiteSimpleConsumer as i32
             || !self.store.lite_subscriptions(&group, &topic).is_empty();
-        let is_fifo = is_fifo_group(&self.fifo_groups, &group);
+        let is_fifo = self.is_fifo(&group);
         let mut queues = self.queues_of(&topic);
         let assignments = if is_fifo && !is_lite {
             queues
@@ -2689,6 +2699,7 @@ impl MessagingService for MessagingSvc {
         let client_request_timeouts = Arc::clone(&self.client_request_timeouts);
         let client_types = Arc::clone(&self.client_types);
         let client_settings = Arc::clone(&self.client_settings);
+        let store = Arc::clone(&self.store);
         tokio::spawn(async move {
             while let Ok(Some(command)) = inbound.message().await {
                 let reply = match command.command {
@@ -2731,7 +2742,7 @@ impl MessagingService for MessagingSvc {
                             messaging::TelemetryCommand {
                                 status: Some(status_ok()),
                                 command: Some(messaging::telemetry_command::Command::Settings(
-                                    server_settings(&settings, &fifo_groups),
+                                    server_settings(&settings, &fifo_groups, &store),
                                 )),
                             }
                         }

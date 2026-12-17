@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.36 — 2026-12-17 (tag `v2.19.36`)
+
+- 订阅组 consumeMessageOrderly 属性持久化；gRPC Telemetry/QueryAssignment/
+  ReceiveMessage 统一按组属性判断 FIFO。
+
 ## 2.19.35 — 2026-12-17 (tag `v2.19.35`)
 
 - NotifyClientTermination 对齐 5.5.1：要求并移除 client Settings、按 Settings 类型
