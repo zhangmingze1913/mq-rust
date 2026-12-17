@@ -48,7 +48,7 @@ NAMESRV_PID=$!
     --namesrv "127.0.0.1:${PORT}" \
     --advertise-addr "127.0.0.1:${BROKER_PORT}" \
     --store-root "$DIR" \
-    --queues 4 \
+    --queues "${QUEUES:-4}" \
     --metrics-listen "127.0.0.1:$((BROKER_PORT + 1))" \
     --admin-listen "127.0.0.1:$((BROKER_PORT + 2))" \
     --audit-path "${AUDIT_PATH:-$DIR/audit.log}" \

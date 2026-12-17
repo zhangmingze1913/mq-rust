@@ -142,3 +142,16 @@ async 21,552 / 23,663 / 23,234（中位 **23,234**），sync 9,886 / 9,602 / 11,
   recv **2,162 TPS**，unique=expected、empty_rounds=0；
 - workspace：470 passed / 0 failed、clippy、docs gate；
 - Java gRPC 矩阵：5.2.2 8/8、5.0.5 8/8。
+
+## 12. 2.19.55 队列数与 callback 线程实验
+
+- `scripts/bench-mqrust.sh` 新增 `QUEUES` 环境变量（默认仍为 4，保持历史可对比）；
+- 同一时段单轮 async（20k，8 线程，release）：
+  - QUEUES=4：**15,244 TPS**；
+  - QUEUES=8：**16,168 TPS**（+6%，但宿主此时整体偏慢）；
+  - callback threads=8：15,060 TPS（更低）；
+  - `--no-index-file --no-index-log` 时 append 平均 131.8µs（同时段宿主变慢，
+    无法证明 index 是瓶颈）；
+- 结论：当前 async 波动主要来自宿主 CPU 状态；队列数/回调线程/索引开关的收益
+  不足以稳定跨过 25k，因此不修改 broker 默认参数，仅保留 bench 脚本的 QUEUES
+  覆盖以便后续复测。
