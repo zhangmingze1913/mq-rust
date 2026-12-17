@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.57 — 2026-12-17 (tag `v2.19.57`)
+
+- gRPC 消费者连接的 language/version 取 Telemetry Settings user_agent。
+
 ## 2.19.56 — 2026-12-17 (tag `v2.19.56`)
 
 - Remoting HEART_BEAT 记录客户端 language/version，admin ListConsumerConnection 使用。

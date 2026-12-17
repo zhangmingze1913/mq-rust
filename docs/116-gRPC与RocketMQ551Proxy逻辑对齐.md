@@ -217,7 +217,13 @@
     (cmd.language/cmd.version)，并随 client 注销清理，缺失时回退 UNKNOWN/空。
     **2.19.56 增强**：Remoting HEART_BEAT 记录每个 clientId 的 language/version，
     admin ListConsumerConnection 使用该元数据（不再固定 UNKNOWN/空），UNREGISTER_CLIENT
-    清理；gRPC 客户端仍为 RUST/broker 版本。
+    清理；
+    **2.19.57 起** gRPC 客户端使用 Telemetry Settings.user_agent 的 language/version
+    （proto Language 枚举映射为 JAVA/CPP/DOT_NET/GOLANG/RUST/PYTHON/PHP/NODE_JS/
+    RUBY/OBJECTIVE_C/DART/KOTLIN），缺失时回退 RUST/broker 版本。
+    **2.19.57 增强**：MessagingAdminSvc 与 MessagingSvc 共享 client_settings；
+    admin ListConsumerConnection 的 gRPC 客户端 language/version 取 user_agent，
+    client_tracked 测试改为验证 RUST/5.0.0。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

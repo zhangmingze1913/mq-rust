@@ -188,6 +188,10 @@ fn register_settings(
     let settings = Settings {
         client_type: Some(client_type),
         pub_sub: Some(pub_sub),
+        user_agent: Some(mq_broker::grpc::messaging::Ua {
+            language: mq_broker::grpc::messaging::Language::Rust as i32,
+            version: "5.0.0".into(),
+        }),
         ..Default::default()
     };
     let command = TelemetryCommand {
@@ -1872,6 +1876,7 @@ fn grpc_admin_client_connection_tracking() {
     assert_eq!(connections.client_info.len(), 1);
     assert_eq!(connections.client_info[0].client_id, "client-track-1");
     assert_eq!(connections.client_info[0].language, "RUST");
+    assert_eq!(connections.client_info[0].version, "5.0.0");
 
     let running = runtime
         .block_on(

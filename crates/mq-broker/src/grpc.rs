@@ -362,6 +362,24 @@ fn client_type_name(value: i32) -> &'static str {
     }
 }
 
+fn grpc_ua_language(value: i32) -> &'static str {
+    match value {
+        1 => "JAVA",
+        2 => "CPP",
+        3 => "DOT_NET",
+        4 => "GOLANG",
+        5 => "RUST",
+        6 => "PYTHON",
+        7 => "PHP",
+        8 => "NODE_JS",
+        9 => "RUBY",
+        10 => "OBJECTIVE_C",
+        11 => "DART",
+        12 => "KOTLIN",
+        _ => "UNKNOWN",
+    }
+}
+
 fn grpc_status(code: messaging::Code, message: impl Into<String>) -> messaging::Status {
     messaging::Status {
         code: code as i32,
@@ -3229,6 +3247,7 @@ pub struct MessagingAdminSvc {
     store: Arc<BrokerStore>,
     advertise: Arc<String>,
     clients: ClientRegistry,
+    client_settings: Arc<std::sync::Mutex<std::collections::HashMap<String, messaging::Settings>>>,
     auth: Option<Arc<crate::grpc_auth::GrpcAuth>>,
 }
 
@@ -3635,19 +3654,33 @@ impl MqAdmin for MessagingAdminSvc {
         let request = request.into_inner();
         let group = request.group.map(|group| group.name).unwrap_or_default();
         prune_clients(&self.clients);
+        let settings_snapshot = self.client_settings.lock().unwrap().clone();
         let mut clients: Vec<messaging::ClientInfo> = self
             .clients
             .lock()
             .unwrap()
             .iter()
             .filter(|client| group.is_empty() || client.group == group)
-            .map(|client| messaging::ClientInfo {
-                client_id: client.client_id.clone(),
-                version: env!("CARGO_PKG_VERSION").to_string(),
-                language: "RUST".to_string(),
-                hostname: String::new(),
-                egress_ip: client.egress_ip.clone(),
-                message_model: messaging::MessageModel::Clustering as i32,
+            .map(|client| {
+                let user_agent = settings_snapshot
+                    .get(&client.client_id)
+                    .and_then(|settings| settings.user_agent.as_ref());
+                let language = user_agent
+                    .map(|user_agent| grpc_ua_language(user_agent.language))
+                    .unwrap_or("RUST")
+                    .to_string();
+                let version = user_agent
+                    .map(|user_agent| user_agent.version.clone())
+                    .filter(|version| !version.is_empty())
+                    .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+                messaging::ClientInfo {
+                    client_id: client.client_id.clone(),
+                    version,
+                    language,
+                    hostname: String::new(),
+                    egress_ip: client.egress_ip.clone(),
+                    message_model: messaging::MessageModel::Clustering as i32,
+                }
             })
             .collect();
         let mut known: std::collections::HashSet<String> = clients
@@ -4098,10 +4131,14 @@ pub async fn serve(
         metrics,
     };
     let clients: ClientRegistry = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let client_settings: Arc<
+        std::sync::Mutex<std::collections::HashMap<String, messaging::Settings>>,
+    > = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
     let messaging_admin = MessagingAdminSvc {
         store: Arc::clone(&store),
         advertise: Arc::clone(&advertise),
         clients: Arc::clone(&clients),
+        client_settings: Arc::clone(&client_settings),
         auth: auth.clone(),
     };
     let messaging = MessagingSvc {
@@ -4111,7 +4148,7 @@ pub async fn serve(
         clients,
         client_request_timeouts: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         client_types: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-        client_settings: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        client_settings,
         auth: auth.clone(),
         delivery_notify,
         fifo_groups,
