@@ -1,4 +1,5 @@
-//! QUERY_ASSIGNMENT (400): POP mode returns all topic queues.
+//! QUERY_ASSIGNMENT (400): default PULL mode returns all topic queues; POP mode
+//! returns one queueId=-1 assignment.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -111,7 +112,33 @@ fn query_assignment_returns_topic_queues() {
     assert_eq!(assignments.len(), 1, "{body}");
     assert_eq!(assignments[0]["messageQueue"]["topic"], "assign-topic");
     assert_eq!(assignments[0]["messageQueue"]["brokerName"], "broker-a");
-    assert_eq!(assignments[0]["mode"], "POP");
+    assert_eq!(assignments[0]["mode"], "PULL");
+
+    let mut create = RemotingCommand::request(17, 3);
+    create.put_ext("topic", "assign-topic");
+    create.put_ext("perm", "6");
+    create.body = br#"{"topicName":"assign-topic","readQueueNums":4,"writeQueueNums":4,"perm":6}"#
+        .to_vec()
+        .into();
+    assert_eq!(call(&mut stream, create).code, response_code::SUCCESS);
+
+    let mut set_mode = RemotingCommand::request(request_code::SET_MESSAGE_REQUEST_MODE, 4);
+    set_mode.body = br#"{"topic":"assign-topic","consumerGroup":"g","mode":"POP"}"#
+        .to_vec()
+        .into();
+    assert_eq!(call(&mut stream, set_mode).code, response_code::SUCCESS);
+
+    let mut pop = RemotingCommand::request(request_code::QUERY_ASSIGNMENT, 5);
+    pop.body = br#"{"topic":"assign-topic","consumerGroup":"g","clientId":"c","messageModel":"CLUSTERING"}"#
+        .to_vec()
+        .into();
+    let pop_reply = call(&mut stream, pop);
+    assert_eq!(pop_reply.code, response_code::SUCCESS);
+    let pop_body: serde_json::Value = serde_json::from_slice(&pop_reply.body).unwrap();
+    let pop_assignments = pop_body["messageQueueAssignments"].as_array().unwrap();
+    assert_eq!(pop_assignments.len(), 1, "{pop_body}");
+    assert_eq!(pop_assignments[0]["messageQueue"]["queueId"], -1);
+    assert_eq!(pop_assignments[0]["mode"], "POP");
 
     let mut retry = RemotingCommand::request(request_code::QUERY_ASSIGNMENT, 2);
     retry.body = br#"{"topic":"%RETRY%g","consumerGroup":"g","clientId":"c"}"#

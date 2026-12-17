@@ -5754,10 +5754,20 @@ async fn handle_command(
                     .unwrap_or_default()
             };
             let topic = field("topic");
+            let group = field("consumerGroup");
+            let requested_mode = message_request_modes()
+                .lock()
+                .expect("request mode lock")
+                .get(&(topic.clone(), group))
+                .and_then(|entry| entry.get("mode").and_then(|value| value.as_str()))
+                .map(str::to_string);
+            // 5.5.1: retry topics are always PULL; otherwise use the persisted
+            // SET_MESSAGE_REQUEST_MODE value, falling back to the broker
+            // default PULL.
             let mode = if topic.starts_with("%RETRY%") {
-                "PULL"
+                "PULL".to_string()
             } else {
-                "POP"
+                requested_mode.unwrap_or_else(|| "PULL".to_string())
             };
             let mut queue_ids: Vec<i64> = config
                 .store
@@ -5776,6 +5786,11 @@ async fn handle_command(
                 .filter(|ids: &Vec<i64>| !ids.is_empty())
                 .unwrap_or_else(|| (0..config.store.queue_nums() as i64).collect());
             queue_ids.sort_unstable();
+            if mode == "POP" {
+                // 5.5.1 allocate4Pop returns queueId=-1 per queue, which
+                // collapses to one POP assignment per broker in the Set.
+                queue_ids = vec![-1];
+            }
             let assignments: Vec<serde_json::Value> = queue_ids
                 .into_iter()
                 .map(|queue_id| {

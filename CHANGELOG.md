@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.41 — 2026-12-17 (tag `v2.19.41`)
+
+- Remoting QUERY_ASSIGNMENT 遵循持久化 SET_MESSAGE_REQUEST_MODE；默认 PULL，
+  POP 模式返回单个 queueId=-1 assignment。
+
 ## 2.19.40 — 2026-12-17 (tag `v2.19.40`)
 
 - 最终验证：官方多语言客户端 Go/Node/Python/C# 30/30、Rust 10/10；Perf5
