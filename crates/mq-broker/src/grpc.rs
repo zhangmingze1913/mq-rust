@@ -2512,6 +2512,10 @@ impl MessagingService for MessagingSvc {
             .remote_addr()
             .map(|addr| addr.ip().to_string())
             .unwrap_or_default();
+        let remote_addr = request
+            .remote_addr()
+            .map(|addr| addr.to_string())
+            .unwrap_or_default();
         let request = request.into_inner();
         let settings = self
             .client_settings
@@ -2555,6 +2559,18 @@ impl MessagingService for MessagingSvc {
                         error,
                     )),
                 }));
+            }
+        } else if client_type == messaging::ClientType::Producer as i32 {
+            // 5.5.1 registerProducer uses the topic name as the producer group.
+            if let Some(messaging::settings::PubSub::Publishing(publishing)) =
+                settings.pub_sub.as_ref()
+            {
+                for topic in &publishing.topics {
+                    if !topic.name.is_empty() {
+                        self.store
+                            .register_producer(&topic.name, &client_id, &remote_addr);
+                    }
+                }
             }
         }
         self.client_types
@@ -2825,6 +2841,7 @@ impl MessagingService for MessagingSvc {
             }));
         }
         self.client_types.lock().unwrap().remove(&client_id);
+        self.store.unregister_client(&client_id);
         self.clients
             .lock()
             .unwrap()

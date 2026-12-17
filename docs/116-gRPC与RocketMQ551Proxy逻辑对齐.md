@@ -151,6 +151,9 @@
     consume.message.orderly；GET_ALL_SUBSCRIPTION_GROUP_CONFIG 透出
     consumeMessageOrderly；gRPC Telemetry Settings、QueryAssignment、ReceiveMessage
     统一通过 store 判断 FIFO 组（env/CLI 配置仍保留）。
+    **2.19.37 增强**：gRPC Heartbeat(PRODUCER) 将 Settings.publishing.topics 按
+    topic 名注册为 producer group（5.5.1 registerProducer），NotifyClientTermination
+    调用 store.unregister_client 注销 producer/consumer 记录。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

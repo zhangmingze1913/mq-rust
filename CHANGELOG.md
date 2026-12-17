@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.37 — 2026-12-17 (tag `v2.19.37`)
+
+- gRPC Heartbeat(PRODUCER) 按 topic 名注册 producer；NotifyClientTermination 注销
+  producer/consumer 客户端记录。
+
 ## 2.19.36 — 2026-12-17 (tag `v2.19.36`)
 
 - 订阅组 consumeMessageOrderly 属性持久化；gRPC Telemetry/QueryAssignment/
