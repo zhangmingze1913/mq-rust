@@ -171,6 +171,11 @@
     QueryAssignmentProcessor：按 store 中该 group 的 consumerIds 排序，AVG /
     AVG_BY_CIRCLE 分配队列；BROADCASTING 返回全部队列；未知/空 strategy 空分配。
     测试用 2 个 heartbeat 注册的 consumer 验证 AVG 将 4 队列均分为 0/1 与 2/3。
+    **2.19.43 增强**：Remoting SET_MESSAGE_REQUEST_MODE 校验订阅组存在
+    （SUBSCRIPTION_GROUP_NOT_EXIST）；QUERY_ASSIGNMENT POP 模式实现
+    popShareQueueNum 共享（0<share<cidCount-1 时按 AVG/AVG_BY_CIRCLE 分配自身及后续
+    N 个 client 的队列；cidCount>queueCount 时每 client 取 queue[index%len]）；
+    抽取 allocate_queue_share 供 PULL/POP 复用。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

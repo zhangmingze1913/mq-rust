@@ -319,6 +319,16 @@ fn remoting_pop_ack_and_change_invisible() {
 
     // setConsumeMode admin: set POP for (topic, group) then read it back.
     // setConsumeMode 管理：设置 (topic, group) 为 POP 并读回。
+    let mut create_group = RemotingCommand::request(225, 4);
+    create_group.body = serde_json::to_vec(&serde_json::json!({
+        "groupConfigList": [{"groupName": "pop-group"}],
+    }))
+    .unwrap()
+    .into();
+    let created = runtime
+        .block_on(invoke(&addr, create_group))
+        .expect("create pop group");
+    assert_eq!(created.code, response_code::SUCCESS);
     let mut set_mode = RemotingCommand::request(request_code::SET_MESSAGE_REQUEST_MODE, 5);
     set_mode.body = serde_json::to_vec(&serde_json::json!({
         "topic": topic,

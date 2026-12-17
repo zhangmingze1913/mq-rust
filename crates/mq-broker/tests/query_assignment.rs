@@ -127,6 +127,15 @@ fn query_assignment_returns_topic_queues() {
         .into();
     assert_eq!(call(&mut stream, create).code, response_code::SUCCESS);
 
+    let mut create_group = RemotingCommand::request(225, 30);
+    create_group.body = br#"{"groupConfigList":[{"groupName":"g"}]}"#
+        .to_vec()
+        .into();
+    assert_eq!(
+        call(&mut stream, create_group).code,
+        response_code::SUCCESS
+    );
+
     let mut set_mode = RemotingCommand::request(request_code::SET_MESSAGE_REQUEST_MODE, 4);
     set_mode.body = br#"{"topic":"assign-topic","consumerGroup":"g","mode":"POP"}"#
         .to_vec()
@@ -168,6 +177,64 @@ fn query_assignment_returns_topic_queues() {
     for (client_id, opaque, expected) in [
         ("cid-1", 8, vec![0, 1]),
         ("cid-2", 9, vec![2, 3]),
+    ] {
+        let mut query = RemotingCommand::request(request_code::QUERY_ASSIGNMENT, opaque);
+        query.body = serde_json::json!({
+            "topic": "assign-topic",
+            "consumerGroup": "g-lb",
+            "clientId": client_id,
+            "messageModel": "CLUSTERING",
+            "strategyName": "AVG",
+        })
+        .to_string()
+        .into_bytes()
+        .into();
+        let reply = call(&mut stream, query);
+        assert_eq!(reply.code, response_code::SUCCESS);
+        let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+        let ids: Vec<i64> = body["messageQueueAssignments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|assignment| assignment["messageQueue"]["queueId"].as_i64().unwrap())
+            .collect();
+        assert_eq!(ids, expected, "{body}");
+    }
+
+    // Register a third consumer and enable POP sharing of one neighbour.
+    let mut third = RemotingCommand::request(request_code::HEART_BEAT, 10);
+    third.put_ext("clientID", "cid-3");
+    third.body = serde_json::json!({
+        "clientID": "cid-3",
+        "consumerDataSet": [{
+            "groupName": "g-lb",
+            "consumeType": "CONSUME_PASSIVELY",
+            "messageModel": "CLUSTERING",
+            "consumeFromWhere": "CONSUME_FROM_LAST_OFFSET",
+            "subscriptionDataSet": [],
+            "unitMode": false,
+        }],
+    })
+    .to_string()
+    .into_bytes()
+    .into();
+    assert_eq!(
+        call(&mut stream, third).code,
+        response_code::SUCCESS
+    );
+
+    let mut share_mode = RemotingCommand::request(request_code::SET_MESSAGE_REQUEST_MODE, 11);
+    share_mode.body =
+        br#"{"topic":"assign-topic","consumerGroup":"g-lb","mode":"POP","popShareQueueNum":1}"#
+            .to_vec()
+            .into();
+    assert_eq!(
+        call(&mut stream, share_mode).code,
+        response_code::SUCCESS
+    );
+    for (client_id, opaque, expected) in [
+        ("cid-1", 12, vec![0, 1, 2]),
+        ("cid-2", 13, vec![2, 3]),
     ] {
         let mut query = RemotingCommand::request(request_code::QUERY_ASSIGNMENT, opaque);
         query.body = serde_json::json!({

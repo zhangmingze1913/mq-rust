@@ -1809,6 +1809,46 @@ fn message_request_modes(
     })
 }
 
+/// 5.5.1 AllocateMessageQueueAveragely / ByCircle share for one consumer.
+fn allocate_queue_share(
+    queue_ids: &[i64],
+    cid_count: usize,
+    index: usize,
+    strategy: &str,
+) -> Vec<i64> {
+    if cid_count == 0 || index >= cid_count {
+        return Vec::new();
+    }
+    let total = queue_ids.len();
+    if strategy == "AVG_BY_CIRCLE" {
+        queue_ids
+            .iter()
+            .enumerate()
+            .filter(|(slot, _)| slot % cid_count == index)
+            .map(|(_, queue_id)| *queue_id)
+            .collect()
+    } else if strategy.is_empty() || strategy == "AVG" {
+        let remainder = total % cid_count;
+        let average = if total <= cid_count {
+            1
+        } else if remainder > 0 && index < remainder {
+            total / cid_count + 1
+        } else {
+            total / cid_count
+        };
+        let start = if remainder > 0 && index < remainder {
+            index * average
+        } else {
+            index * average + remainder
+        }
+        .min(total);
+        let range = average.min(total.saturating_sub(start));
+        queue_ids[start..start + range].to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
 fn handle_set_message_request_mode(
     config: &BrokerConfig,
     body: &[u8],
@@ -1842,6 +1882,17 @@ fn handle_set_message_request_mode(
         return Ok(
             RemotingCommand::response(response_code::TOPIC_NOT_EXIST, opaque)
                 .with_remark(format!("topic[{topic}] not exist")),
+        );
+    }
+    if !config
+        .store
+        .subscription_groups()
+        .iter()
+        .any(|existing| existing == &group)
+    {
+        return Ok(
+            RemotingCommand::response(response_code::SUBSCRIPTION_GROUP_NOT_EXIST, opaque)
+                .with_remark("subscription group does not exist"),
         );
     }
     let mode = request
@@ -5755,12 +5806,20 @@ async fn handle_command(
             };
             let topic = field("topic");
             let group = field("consumerGroup");
-            let requested_mode = message_request_modes()
+            let mode_entry = message_request_modes()
                 .lock()
                 .expect("request mode lock")
                 .get(&(topic.clone(), group.clone()))
+                .cloned();
+            let requested_mode = mode_entry
+                .as_ref()
                 .and_then(|entry| entry.get("mode").and_then(|value| value.as_str()))
                 .map(str::to_string);
+            let pop_share = mode_entry
+                .as_ref()
+                .and_then(|entry| entry.get("popShareQueueNum"))
+                .and_then(|value| value.as_i64())
+                .unwrap_or(-1);
             // 5.5.1: retry topics are always PULL; otherwise use the persisted
             // SET_MESSAGE_REQUEST_MODE value, falling back to the broker
             // default PULL.
@@ -5790,57 +5849,54 @@ async fn handle_command(
             let client_id = field("clientId");
             let strategy = field("strategyName");
             let assigned_ids: Vec<i64> = if message_model == "BROADCASTING" {
-                queue_ids
-            } else if mode == "POP" {
-                // 5.5.1 allocate4Pop returns queueId=-1 per queue, which
-                // collapses to one POP assignment per broker in the Set.
-                vec![-1]
+                queue_ids.clone()
             } else if message_model == "CLUSTERING" && !group.is_empty() && !client_id.is_empty() {
                 // 5.5.1 QueryAssignmentProcessor CLUSTERING load balancing:
                 // AVG / AVG_BY_CIRCLE with cidAll sorted.
                 let mut cids = config.store.consumer_ids(&group);
-                if !client_id.is_empty() && !cids.contains(&client_id) {
+                if !cids.contains(&client_id) {
                     cids.push(client_id.clone());
                 }
                 cids.sort();
                 cids.dedup();
-                let index = cids.iter().position(|cid| cid == &client_id);
-                match index {
-                    Some(index) if !cids.is_empty() => {
-                        let count = cids.len();
-                        let total = queue_ids.len();
-                        if strategy == "AVG_BY_CIRCLE" {
-                            queue_ids
-                                .iter()
-                                .enumerate()
-                                .filter(|(slot, _)| slot % count == index)
-                                .map(|(_, queue_id)| *queue_id)
-                                .collect()
-                        } else if strategy.is_empty() || strategy == "AVG" {
-                            let remainder = total % count;
-                            let average = if total <= count {
-                                1
-                            } else if remainder > 0 && index < remainder {
-                                total / count + 1
-                            } else {
-                                total / count
-                            };
-                            let start = if remainder > 0 && index < remainder {
-                                index * average
-                            } else {
-                                index * average + remainder
+                if let Some(index) = cids.iter().position(|cid| cid == &client_id) {
+                    let count = cids.len();
+                    if mode == "POP" {
+                        if pop_share <= 0 || pop_share >= count as i64 - 1 {
+                            // 5.5.1 allocate4Pop: queueId=-1 per queue collapses
+                            // to one POP assignment per broker in the Set.
+                            vec![-1]
+                        } else if count <= queue_ids.len() {
+                            // Share this client's AVG/ByCircle queues with the
+                            // next pop_share clients in sorted cid order.
+                            let mut ids =
+                                allocate_queue_share(&queue_ids, count, index, &strategy);
+                            for offset in 1..=pop_share as usize {
+                                let next = (index + offset) % count;
+                                ids.extend(allocate_queue_share(
+                                    &queue_ids,
+                                    count,
+                                    next,
+                                    &strategy,
+                                ));
                             }
-                            .min(total);
-                            let range = average.min(total.saturating_sub(start));
-                            queue_ids[start..start + range].to_vec()
-                        } else {
+                            ids
+                        } else if queue_ids.is_empty() {
                             Vec::new()
+                        } else {
+                            // 5.5.1 allocate() fallback: one queue per client.
+                            vec![queue_ids[index % queue_ids.len()]]
                         }
+                    } else {
+                        allocate_queue_share(&queue_ids, count, index, &strategy)
                     }
-                    _ => Vec::new(),
+                } else {
+                    Vec::new()
                 }
+            } else if mode == "POP" {
+                vec![-1]
             } else {
-                queue_ids
+                queue_ids.clone()
             };
             let assignments: Vec<serde_json::Value> = assigned_ids
                 .into_iter()

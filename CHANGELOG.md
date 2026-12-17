@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.43 — 2026-12-17 (tag `v2.19.43`)
+
+- SET_MESSAGE_REQUEST_MODE 校验订阅组存在；QUERY_ASSIGNMENT POP 模式实现
+  popShareQueueNum 共享队列分配。
+
 ## 2.19.42 — 2026-12-17 (tag `v2.19.42`)
 
 - Remoting QUERY_ASSIGNMENT 支持 CLUSTERING 的 AVG / AVG_BY_CIRCLE 多客户端
