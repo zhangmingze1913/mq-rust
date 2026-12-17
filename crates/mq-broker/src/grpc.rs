@@ -457,13 +457,23 @@ fn grpc_send_message_type_name(system: &messaging::SystemProperties, now: i64) -
     }
 }
 
-fn grpc_valid_lite_topic(lite_topic: &str) -> bool {
-    !lite_topic.is_empty()
-        && !lite_topic.trim().is_empty()
-        && lite_topic.len() <= 64
-        && lite_topic
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+fn grpc_validate_lite_topic(lite_topic: &str) -> Option<String> {
+    if lite_topic.trim().is_empty() {
+        return Some("lite topic cannot be the char sequence of whitespace".into());
+    }
+    if lite_topic.len() > 64 {
+        return Some("lite topic exceed the max size 64".into());
+    }
+    if !lite_topic
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    {
+        return Some(
+            "lite topic can only contain alphanumeric characters, hyphens(-), and underscores(_)"
+                .into(),
+        );
+    }
+    None
 }
 
 fn grpc_validate_send_message(
@@ -498,28 +508,52 @@ fn grpc_validate_send_message(
                 format!("property is used by system: {key}"),
             ));
         }
-        if grpc_has_control(key) || grpc_has_control(value) {
+        if grpc_has_control(key) {
             return Some((
                 messaging::Code::IllegalMessagePropertyKey,
-                "the key/value of property cannot contain control character".into(),
+                "the key of property cannot contain control character".into(),
+            ));
+        }
+        if grpc_has_control(value) {
+            return Some((
+                messaging::Code::IllegalMessagePropertyKey,
+                "the value of property cannot contain control character".into(),
             ));
         }
         property_size += key.len() + value.len();
     }
     if let Some(tag) = &system.tag {
-        if tag.trim().is_empty() || tag.contains('|') || grpc_has_control(tag) {
+        if !tag.is_empty() && tag.trim().is_empty() {
             return Some((
                 messaging::Code::IllegalMessageTag,
-                "tag cannot be blank/contain '|'/control character".into(),
+                "tag cannot be the char sequence of whitespace".into(),
+            ));
+        }
+        if tag.contains('|') {
+            return Some((
+                messaging::Code::IllegalMessageTag,
+                "tag cannot contain '|'".into(),
+            ));
+        }
+        if grpc_has_control(tag) {
+            return Some((
+                messaging::Code::IllegalMessageTag,
+                "tag cannot contain control character".into(),
             ));
         }
         property_size += tag.len();
     }
     for key in &system.keys {
-        if !key.is_empty() && (key.trim().is_empty() || grpc_has_control(key)) {
+        if !key.is_empty() && key.trim().is_empty() {
             return Some((
                 messaging::Code::IllegalMessageKey,
-                "key cannot be blank/contain control character".into(),
+                "key cannot be the char sequence of whitespace".into(),
+            ));
+        }
+        if !key.is_empty() && grpc_has_control(key) {
+            return Some((
+                messaging::Code::IllegalMessageKey,
+                "key cannot contain control character".into(),
             ));
         }
         property_size += key.len();
@@ -553,21 +587,30 @@ fn grpc_validate_send_message(
         }
     }
     if let Some(group) = &system.message_group {
-        if !group.is_empty()
-            && (group.trim().is_empty() || group.len() >= 64 || grpc_has_control(group))
-        {
+        if !group.is_empty() && group.trim().is_empty() {
             return Some((
                 messaging::Code::IllegalMessageGroup,
-                "message group is illegal (blank/control/>=64 bytes)".into(),
+                "message group cannot be the char sequence of whitespace".into(),
+            ));
+        }
+        if !group.is_empty() && group.len() >= 64 {
+            return Some((
+                messaging::Code::IllegalMessageGroup,
+                "message group exceed the max size 64".into(),
+            ));
+        }
+        if grpc_has_control(group) {
+            return Some((
+                messaging::Code::IllegalMessageGroup,
+                "message group cannot contain control character".into(),
             ));
         }
     }
     if let Some(lite_topic) = &system.lite_topic {
-        if !lite_topic.is_empty() && !grpc_valid_lite_topic(lite_topic) {
-            return Some((
-                messaging::Code::IllegalLiteTopic,
-                "lite topic is illegal (blank, >64 bytes or invalid characters)".into(),
-            ));
+        if !lite_topic.is_empty() {
+            if let Some(error) = grpc_validate_lite_topic(lite_topic) {
+                return Some((messaging::Code::IllegalLiteTopic, error));
+            }
         }
     }
     if let Some(delivery) = &system.delivery_timestamp {
@@ -2308,11 +2351,11 @@ impl MessagingService for MessagingSvc {
         };
         if action == "PARTIAL_ADD" {
             for lite in &request.lite_topic_set {
-                if !grpc_valid_lite_topic(lite) {
+                if let Some(error) = grpc_validate_lite_topic(lite) {
                     return Ok(Response::new(messaging::SyncLiteSubscriptionResponse {
                         status: Some(grpc_status(
                             messaging::Code::IllegalLiteTopic,
-                            "lite topic is illegal (blank, >64 bytes or invalid characters)",
+                            error,
                         )),
                     }));
                 }

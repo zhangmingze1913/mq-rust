@@ -180,6 +180,11 @@
     StoredMessage::encode_at_into + CommitLog::append_buffered，避免每条记录新建
     payload/frame Vec；RocketMQ 格式直接写 payload。2.19.44 压测 async 中位
     23,041 / sync 9,528（前一轮 22,193 / 9,170，宿主存在波动）。
+    **2.19.45 增强**：SendMessage/SyncLiteSubscription 校验错误文案对齐 5.5.1：
+    property key/value 控制字符分开提示；tag（空 tag 忽略、空白/|/控制字符分开）、
+    keys（空白/控制字符分开）、message group（空白/超 64/控制字符分开）；
+    lite topic 拆分空白/超 64/字符集三条提示（空白、>64、非法字符）；
+    message_group 空字符串不再报错。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

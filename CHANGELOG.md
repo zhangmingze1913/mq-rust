@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.45 — 2026-12-17 (tag `v2.19.45`)
+
+- SendMessage/SyncLiteSubscription 校验错误文案对齐 5.5.1；空 tag/message_group 忽略。
+
 ## 2.19.44 — 2026-12-17 (tag `v2.19.44`)
 
 - commit writer 单消息路径复用 encode/scratch 缓冲（encode_at_into +
