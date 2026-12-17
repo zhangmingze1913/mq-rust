@@ -577,6 +577,10 @@ pub mod response_code {
     pub const TRANSACTION_SHOULD_COMMIT: i32 = 200;
     pub const TRANSACTION_SHOULD_ROLLBACK: i32 = 201;
     pub const TRANSACTION_STATE_UNKNOW: i32 = 202;
+    /// `ResponseCode.ILLEGAL_OPERATION` (604), e.g. consume disabled.
+    pub const ILLEGAL_OPERATION: i32 = 604;
+    /// `ResponseCode.LITE_SUBSCRIPTION_QUOTA_EXCEEDED` (2018).
+    pub const LITE_SUBSCRIPTION_QUOTA_EXCEEDED: i32 = 2018;
 }
 
 #[cfg(test)]

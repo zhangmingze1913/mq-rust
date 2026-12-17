@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.29 — 2026-12-17 (tag `v2.19.29`)
+
+- Remoting LITE_SUBSCRIPTION_CTL 对齐 5.5.1：consume.enable=false 返回
+  ILLEGAL_OPERATION(604)，配额超限返回 LITE_SUBSCRIPTION_QUOTA_EXCEEDED(2018)。
+
 ## 2.19.28 — 2026-12-17 (tag `v2.19.28`)
 
 - 订阅组 consume.enable=false 生效：gRPC ReceiveMessage/SyncLiteSubscription 拒绝，

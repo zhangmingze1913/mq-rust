@@ -1589,6 +1589,15 @@ fn handle_lite_subscription_ctl(
             .and_then(|value| value.as_array())
             .map(|set| set.iter().filter_map(|v| v.as_str()).collect())
             .unwrap_or_default();
+        if matches!(action.as_str(), "PARTIAL_ADD" | "COMPLETE_ADD")
+            && !config.store.group_consume_enabled(group)
+        {
+            return Ok(RemotingCommand::response(
+                response_code::ILLEGAL_OPERATION,
+                opaque,
+            )
+            .with_remark("Consumer group is not allowed to consume."));
+        }
         let result = match action.as_str() {
             "PARTIAL_ADD" => topics
                 .iter()
@@ -1617,9 +1626,13 @@ fn handle_lite_subscription_ctl(
             }
         };
         if let Err(err) = result {
+            let code = if matches!(err, mq_lite::LiteError::QuotaExceeded { .. }) {
+                response_code::LITE_SUBSCRIPTION_QUOTA_EXCEEDED
+            } else {
+                response_code::SYSTEM_ERROR
+            };
             return Ok(
-                RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
-                    .with_remark(err.to_string()),
+                RemotingCommand::response(code, opaque).with_remark(err.to_string()),
             );
         }
         let bind_topic = item

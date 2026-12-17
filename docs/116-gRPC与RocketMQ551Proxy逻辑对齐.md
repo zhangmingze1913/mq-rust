@@ -120,6 +120,10 @@
     gRPC SyncLiteSubscription 拒绝（Consumer group is not allowed to consume），
     Remoting PULL_MESSAGE/POP_MESSAGE 返回 NO_PERMISSION；测试通过 admin 225
     设置 consume.enable=false 并断言 gRPC 接收被拒绝。
+    **2.19.29 增强**：Remoting LITE_SUBSCRIPTION_CTL 对齐 5.5.1
+    LiteSubscriptionCtlProcessor：PARTIAL_ADD/COMPLETE_ADD 遇 consume.enable=false
+    返回 ILLEGAL_OPERATION(604) 与提示；配额超限返回
+    LITE_SUBSCRIPTION_QUOTA_EXCEEDED(2018)（协议新增 604/2018 响应码常量）。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

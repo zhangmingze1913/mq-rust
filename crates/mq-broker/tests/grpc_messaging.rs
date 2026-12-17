@@ -118,6 +118,48 @@ fn create_topic_with_attributes(remoting: u16, topic: &str, attributes: &str) {
 }
 
 
+fn lite_subscription_ctl(
+    remoting: u16,
+    group: &str,
+    action: &str,
+    lite_topics: &[&str],
+) -> i32 {
+    use std::io::{Read, Write};
+    let mut stream =
+        std::net::TcpStream::connect(("127.0.0.1", remoting)).expect("connect remoting");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut command = mq_protocol::RemotingCommand::request(
+        mq_protocol::request_code::LITE_SUBSCRIPTION_CTL,
+        79,
+    );
+    let payload = serde_json::json!({
+        "subscriptionSet": [{
+            "group": group,
+            "action": action,
+            "topic": "bind-topic",
+            "liteTopicSet": lite_topics,
+            "clientId": "ctl-client",
+        }],
+    });
+    command.body = bytes::Bytes::from(serde_json::to_vec(&payload).unwrap());
+    stream.write_all(&command.encode().unwrap()).unwrap();
+    let mut buf = bytes::BytesMut::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = stream.read(&mut chunk).expect("read response");
+        assert!(n > 0, "broker closed the connection");
+        buf.extend_from_slice(&chunk[..n]);
+        while let Some(frame) = mq_protocol::decode_frame(&mut buf).unwrap() {
+            let response = mq_protocol::RemotingCommand::decode(frame).unwrap();
+            if response.is_response() && response.opaque == 79 {
+                return response.code;
+            }
+        }
+    }
+}
+
 fn register_settings(
     runtime: &tokio::runtime::Runtime,
     client: &mut MessagingServiceClient<tonic::transport::Channel>,
@@ -522,6 +564,10 @@ fn grpc_route_assignment_and_heartbeat() {
         remoting,
         "grpc-disabled-group",
         serde_json::json!({"consume.enable": "false"}),
+    );
+    assert_eq!(
+        lite_subscription_ctl(remoting, "grpc-disabled-group", "PARTIAL_ADD", &["lite-a"]),
+        mq_protocol::response_code::ILLEGAL_OPERATION
     );
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
