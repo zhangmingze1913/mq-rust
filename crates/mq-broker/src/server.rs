@@ -6589,6 +6589,11 @@ async fn handle_command(
                                     client_id,
                                     &peer.to_string(),
                                 );
+                                config.store.register_consumer_meta(
+                                    client_id,
+                                    &cmd.language,
+                                    &cmd.version.to_string(),
+                                );
                                 // 4.9.8 creates %RETRY%<group> on heartbeat so the
                                 // consumer can pull its retry queue immediately.
                                 let retry_topic = format!("%RETRY%{group}");

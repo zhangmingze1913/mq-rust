@@ -3669,10 +3669,15 @@ impl MqAdmin for MessagingAdminSvc {
                     .rsplit_once(':')
                     .map(|(host, _)| host.to_string())
                     .unwrap_or(addr);
+                let (language, version) = self.store.consumer_meta(&client_id);
                 clients.push(messaging::ClientInfo {
                     client_id,
-                    version: String::new(),
-                    language: "UNKNOWN".to_string(),
+                    version,
+                    language: if language.is_empty() {
+                        "UNKNOWN".to_string()
+                    } else {
+                        language
+                    },
                     hostname: String::new(),
                     egress_ip,
                     message_model: if self.store.is_broadcast_consumer(&remoting_group) {

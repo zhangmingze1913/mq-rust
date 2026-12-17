@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.56 — 2026-12-17 (tag `v2.19.56`)
+
+- Remoting HEART_BEAT 记录客户端 language/version，admin ListConsumerConnection 使用。
+
 ## 2.19.55 — 2026-12-17 (tag `v2.19.55`)
 
 - bench-mqrust 支持 QUEUES 覆盖；完成队列数/回调线程/索引开关实验，默认参数不变。

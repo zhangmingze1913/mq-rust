@@ -343,6 +343,24 @@ impl BrokerStore {
             .unwrap_or_else(|| "127.0.0.1:0".to_string())
     }
 
+    pub fn register_consumer_meta(&self, client_id: &str, language: &str, version: &str) {
+        if !client_id.is_empty() {
+            self.consumer_meta.write().unwrap().insert(
+                client_id.to_string(),
+                (language.to_string(), version.to_string()),
+            );
+        }
+    }
+
+    pub fn consumer_meta(&self, client_id: &str) -> (String, String) {
+        self.consumer_meta
+            .read()
+            .unwrap()
+            .get(client_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     pub fn register_producer(&self, group: &str, client_id: &str, addr: &str) {
         self.producers
             .write()
@@ -403,6 +421,7 @@ impl BrokerStore {
         }
         groups.retain(|_, ids| !ids.is_empty());
         self.consumer_addrs.write().unwrap().remove(client_id);
+        self.consumer_meta.write().unwrap().remove(client_id);
         let mut producers = self.producers.write().unwrap();
         for ids in producers.values_mut() {
             ids.remove(client_id);

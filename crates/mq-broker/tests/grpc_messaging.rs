@@ -2021,6 +2021,29 @@ fn grpc_admin_client_ttl_and_running_tables() {
     let read = stream.read(&mut buf).unwrap();
     assert!(read > 0, "heartbeat response expected");
 
+    let connections = runtime
+        .block_on(
+            admin.list_consumer_connection(ListConsumerConnectionRequest {
+                deployment_name: None,
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "tbl-group".into(),
+                }),
+                topic: None,
+                lite_topic: None,
+            }),
+        )
+        .expect("list remoting connection")
+        .into_inner();
+    assert_eq!(connections.status.as_ref().unwrap().code, Code::Ok as i32);
+    let remoting_client = connections
+        .client_info
+        .iter()
+        .find(|client| client.client_id == "raw-consumer-1")
+        .expect("remoting consumer connection");
+    assert_eq!(remoting_client.language, "RUST");
+    assert_eq!(remoting_client.version, "0");
+
     register_settings(
         &runtime,
         &mut client,

@@ -212,8 +212,12 @@
     consumer_ids（store.consumer_ids），Remoting 消费者在线时订阅信息不再显示离线。
     **2.19.54 增强**：admin ListConsumerConnection 合并 Remoting consumer：按
     store.consumer_ids(group) 追加 Remoting 客户端连接，egress_ip 取 consumer_addr
-    的 host 部分，message_model 取广播/集群配置，按 clientId 去重；version 留空、
-    language=UNKNOWN（Remoting 未记录语言）。
+    的 host 部分，message_model 取广播/集群配置，按 clientId 去重；
+    **2.19.56 起** language/version 取 Remoting HEART_BEAT 命令头
+    (cmd.language/cmd.version)，并随 client 注销清理，缺失时回退 UNKNOWN/空。
+    **2.19.56 增强**：Remoting HEART_BEAT 记录每个 clientId 的 language/version，
+    admin ListConsumerConnection 使用该元数据（不再固定 UNKNOWN/空），UNREGISTER_CLIENT
+    清理；gRPC 客户端仍为 RUST/broker 版本。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。
