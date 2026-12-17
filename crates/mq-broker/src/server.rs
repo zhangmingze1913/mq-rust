@@ -1978,6 +1978,12 @@ async fn handle_pop_message(
 ) -> Result<RemotingCommand, MqError> {
     let group = pop_ext(ext, "consumerGroup");
     let topic = pop_ext(ext, "topic");
+    if !group.is_empty() && !config.store.group_consume_enabled(&group) {
+        return Ok(
+            RemotingCommand::response(response_code::NO_PERMISSION, opaque)
+                .with_remark(format!("subscription group no permission, {group}")),
+        );
+    }
     if !config.store.topic_exists(&topic) {
         return Ok(
             RemotingCommand::response(response_code::TOPIC_NOT_EXIST, opaque)
@@ -3710,6 +3716,18 @@ async fn handle_command(
                         format!(
                             "the consumer group[{}] is forbidden for topic[{}]",
                             req.consumer_group, req.topic
+                        ),
+                    ),
+                ));
+            }
+            if !req.consumer_group.is_empty()
+                && !config.store.group_consume_enabled(&req.consumer_group)
+            {
+                return Ok(Some(
+                    RemotingCommand::response(response_code::NO_PERMISSION, opaque).with_remark(
+                        format!(
+                            "subscription group no permission, {}",
+                            req.consumer_group
                         ),
                     ),
                 ));

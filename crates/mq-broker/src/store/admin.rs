@@ -99,6 +99,12 @@ impl BrokerStore {
             .cloned()
     }
 
+    pub fn group_consume_enabled(&self, group: &str) -> bool {
+        self.group_attribute(group, "consume.enable")
+            .map(|value| value != "false")
+            .unwrap_or(true)
+    }
+
     pub fn delete_subscription_group(&self, group: &str) {
         self.extra_groups.write().unwrap().remove(group);
         self.group_attributes.write().unwrap().remove(group);

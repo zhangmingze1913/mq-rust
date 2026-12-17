@@ -1549,6 +1549,17 @@ impl MessagingService for MessagingSvc {
                 vec![None],
             )));
         }
+        if !self.store.group_consume_enabled(&group) {
+            let frame = status_frame(
+                messaging::Code::InternalServerError,
+                format!("subscription group no permission, {group}"),
+            );
+            return Ok(Response::new(ReceiveStream::new(
+                Arc::clone(&self.invisible),
+                vec![Ok(frame)],
+                vec![None],
+            )));
+        }
         let client_type = self.client_type_for(&client_id);
         let lite_consumer = client_type == messaging::ClientType::LitePushConsumer as i32
             || client_type == messaging::ClientType::LiteSimpleConsumer as i32;
@@ -2207,6 +2218,15 @@ impl MessagingService for MessagingSvc {
                 status: Some(grpc_status(
                     messaging::Code::LiteSubscriptionQuotaExceeded,
                     format!("lite subscription quota exceeded: {group_quota}"),
+                )),
+            }));
+        }
+        // 5.5.1 LiteSubscriptionCtlProcessor.checkConsumeEnable.
+        if !self.store.group_consume_enabled(&group) {
+            return Ok(Response::new(messaging::SyncLiteSubscriptionResponse {
+                status: Some(grpc_status(
+                    messaging::Code::InternalServerError,
+                    "Consumer group is not allowed to consume.",
                 )),
             }));
         }

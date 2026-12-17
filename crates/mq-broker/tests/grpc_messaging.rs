@@ -516,8 +516,13 @@ fn grpc_receive_and_ack_advance_the_consumer_offset() {
 fn grpc_route_assignment_and_heartbeat() {
     let dir = temp_dir("grpc-route");
     std::fs::create_dir_all(&dir).unwrap();
-    let (mut child, _remoting, grpc) =
+    let (mut child, remoting, grpc) =
         spawn_broker_retry(&dir, &[("MQ_GRPC_FIFO_GROUPS", "grpc-fifo-assign-group")]);
+    update_group_attributes(
+        remoting,
+        "grpc-disabled-group",
+        serde_json::json!({"consume.enable": "false"}),
+    );
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -634,6 +639,44 @@ fn grpc_route_assignment_and_heartbeat() {
         missing_settings.status.as_ref().unwrap().code,
         Code::UnrecognizedClientType as i32
     );
+
+    let mut stream = runtime
+        .block_on(client.receive_message(ReceiveMessageRequest {
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "grpc-disabled-group".into(),
+            }),
+            message_queue: Some(MessageQueue {
+                topic: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "grpc-route-topic".into(),
+                }),
+                id: 0,
+                ..Default::default()
+            }),
+            filter_expression: None,
+            batch_size: 1,
+            invisible_duration: Some(prost_types::Duration {
+                seconds: 60,
+                nanos: 0,
+            }),
+            auto_renew: false,
+            long_polling_timeout: None,
+            attempt_id: String::new(),
+        }))
+        .expect("receive with consume disabled")
+        .into_inner();
+    let frame = runtime
+        .block_on(stream.message())
+        .expect("receive status")
+        .expect("status frame");
+    match frame.content {
+        Some(Content::Status(status)) => {
+            assert_eq!(status.code, Code::InternalServerError as i32);
+            assert!(status.message.contains("no permission"), "{status:?}");
+        }
+        other => panic!("expected status frame, got {other:?}"),
+    }
 
     let _ = child.kill();
     let _ = child.wait();
