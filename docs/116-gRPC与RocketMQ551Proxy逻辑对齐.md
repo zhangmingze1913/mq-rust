@@ -176,6 +176,10 @@
     popShareQueueNum 共享（0<share<cidCount-1 时按 AVG/AVG_BY_CIRCLE 分配自身及后续
     N 个 client 的队列；cidCount>queueCount 时每 client 取 queue[index%len]）；
     抽取 allocate_queue_share 供 PULL/POP 复用。
+    **2.19.44 增强**：commit writer 单消息写入路径复用 encode/scratch 缓冲：
+    StoredMessage::encode_at_into + CommitLog::append_buffered，避免每条记录新建
+    payload/frame Vec；RocketMQ 格式直接写 payload。2.19.44 压测 async 中位
+    23,041 / sync 9,528（前一轮 22,193 / 9,170，宿主存在波动）。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

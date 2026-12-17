@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.44 — 2026-12-17 (tag `v2.19.44`)
+
+- commit writer 单消息路径复用 encode/scratch 缓冲（encode_at_into +
+  append_buffered）；async 中位 23,041 / sync 9,528（宿主波动）。
+
 ## 2.19.43 — 2026-12-17 (tag `v2.19.43`)
 
 - SET_MESSAGE_REQUEST_MODE 校验订阅组存在；QUERY_ASSIGNMENT POP 模式实现

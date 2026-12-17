@@ -188,10 +188,16 @@ impl StoredMessage {
     /// so they pass the predicted position instead of relying on
     /// `self.physical_offset`.
     pub fn encode_at(&self, physical_offset: i64) -> Vec<u8> {
-        let mut out = self.encode();
+        let mut out = Vec::new();
+        self.encode_at_into(physical_offset, &mut out);
+        out
+    }
+
+    /// Encode into a reusable buffer with a physical offset patched in.
+    pub fn encode_at_into(&self, physical_offset: i64, out: &mut Vec<u8>) {
+        self.encode_into(out);
         out[PHYSICAL_OFFSET_FIELD_OFFSET..PHYSICAL_OFFSET_FIELD_OFFSET + 8]
             .copy_from_slice(&physical_offset.to_be_bytes());
-        out
     }
 }
 

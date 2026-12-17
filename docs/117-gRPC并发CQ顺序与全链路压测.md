@@ -115,3 +115,13 @@ Broker 调试日志显示：缺失消息位于内存队列尾部，`invisible=[]
   （中位 **22,193**），sync 8,861 / 9,955 / 9,170（中位 **9,170**），failed=0。
   当前宿主负载/状态低于 2.19.21 复测时的 24,378 / 10,947，历史同机官方 5.5.1
   为 sync 9,289、async 大量失败（docs/115）。
+
+## 9. 2.19.44 writer 缓冲复用
+
+- 变更：`StoredMessage::encode_at_into` 与 `CommitLog::append_buffered`；commit writer
+  合并 Job 循环复用 encode/scratch Vec，避免每消息分配 payload/frame。
+- 验证：workspace 470 passed、clippy 通过；Remoting 标准套件（release，8 线程，
+  1024B）async 23,697 / 22,502 / 23,041（中位 **23,041**），sync 9,528 / 6,899 /
+  9,790（中位 **9,528**），failed=0。
+- 与上一轮 22,193 / 9,170 相比略有提升，但宿主状态波动明显（sync 单次 6,899），
+  不宣称稳定超过 25k。

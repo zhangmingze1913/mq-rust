@@ -428,11 +428,14 @@ fn run_commit_writer(mut log: CommitLog, rx: Receiver<WriteCmd>) {
                 use std::sync::atomic::Ordering as AtomicOrdering;
                 WRITER_BATCH_CALLS.fetch_add(1, AtomicOrdering::Relaxed);
                 WRITER_BATCH_JOBS.fetch_add(jobs.len() as u64, AtomicOrdering::Relaxed);
+                let mut encode_buf = Vec::with_capacity(4096);
+                let mut scratch = Vec::with_capacity(4096);
                 for job in jobs {
                     let mut msg = job.msg;
-                    msg.physical_offset = log.len() as i64;
-                    let payload = msg.encode();
-                    match log.append(&payload) {
+                    let physical_offset = log.len() as i64;
+                    msg.physical_offset = physical_offset;
+                    msg.encode_at_into(physical_offset, &mut encode_buf);
+                    match log.append_buffered(&encode_buf, &mut scratch) {
                         Ok(offset) => {
                             msg.physical_offset = offset.physical_offset as i64;
                             let _ = job.reply.send(Ok(msg));

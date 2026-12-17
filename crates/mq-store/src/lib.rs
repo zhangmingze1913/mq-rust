@@ -490,6 +490,69 @@ impl CommitLog {
         })
     }
 
+    /// Append a payload using a reusable scratch buffer, avoiding one
+    /// allocation per record in the commit writer hot path.
+    pub fn append_buffered(
+        &mut self,
+        payload: &[u8],
+        scratch: &mut Vec<u8>,
+    ) -> Result<AppendResult> {
+        if payload.is_empty() {
+            return Err(MqError::Store("empty commitlog payload".into()));
+        }
+        if payload.len() > MAX_RECORD_LEN {
+            return Err(MqError::Store(format!(
+                "commitlog payload too large: {}",
+                payload.len()
+            )));
+        }
+        let record_len = framed_len(self.format, payload.len());
+        self.ensure_capacity(record_len)?;
+        let segment = self
+            .segments
+            .last_mut()
+            .ok_or_else(|| MqError::Store("missing commitlog segment".into()))?;
+        let offset = segment.base + segment.len;
+        let bytes: &[u8] = match self.format {
+            RecordFormat::MqRust => {
+                scratch.clear();
+                scratch.reserve(RECORD_HEADER_LEN + payload.len());
+                scratch.extend_from_slice(&RECORD_MAGIC.to_be_bytes());
+                scratch.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+                scratch.extend_from_slice(&crc32c(payload).to_be_bytes());
+                scratch.extend_from_slice(payload);
+                scratch.as_slice()
+            }
+            RecordFormat::RocketMq => {
+                if payload.len() < 4 {
+                    return Err(MqError::Store(
+                        "rocketmq record needs a 4-byte TOTALSIZE".into(),
+                    ));
+                }
+                let declared = i32::from_be_bytes(payload[0..4].try_into().unwrap());
+                if declared <= 0 || declared as usize != payload.len() {
+                    return Err(MqError::Store(format!(
+                        "rocketmq TOTALSIZE {declared} does not match payload length {}",
+                        payload.len()
+                    )));
+                }
+                payload
+            }
+        };
+        Self::write_at(&mut segment.file, segment.len, bytes)?;
+        segment.len += record_len as u64;
+        if self.format == RecordFormat::RocketMq && segment.len + 4 <= self.segment_bytes {
+            Self::write_blank(&mut segment.file, segment.len)?;
+        }
+        segment.map = None;
+        self.len = offset + record_len as u64;
+        Ok(AppendResult {
+            physical_offset: offset,
+            wrote: record_len,
+            payload_len: payload.len(),
+        })
+    }
+
     fn ensure_capacity(&mut self, record_len: usize) -> Result<()> {
         let need_new = match self.segments.last() {
             Some(segment) => {
