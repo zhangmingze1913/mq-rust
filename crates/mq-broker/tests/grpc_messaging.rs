@@ -4633,6 +4633,11 @@ fn grpc_validation_codes_match_rocketmq_5_5_1() {
         response.entries[0].status.as_ref().unwrap().code,
         Code::InvalidReceiptHandle as i32
     );
+    assert_eq!(
+        response.status.as_ref().unwrap().code,
+        Code::InvalidReceiptHandle as i32,
+        "5.5.1 derives the AckMessage top-level status from entry codes"
+    );
 
     let _ = child.kill();
     let _ = child.wait();

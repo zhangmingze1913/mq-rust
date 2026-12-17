@@ -1851,8 +1851,38 @@ impl MessagingService for MessagingSvc {
                 }),
             }
         }
+        // 5.5.1 AckMessageActivity.setAckResponseStatus: top-level status is
+        // MULTIPLE_RESULTS when entry codes differ, otherwise the single code;
+        // an empty result list is INTERNAL_SERVER_ERROR.
+        let mut codes = std::collections::BTreeSet::new();
+        for entry in &entries {
+            if let Some(status) = &entry.status {
+                codes.insert(status.code);
+            }
+        }
+        let status = if codes.is_empty() {
+            grpc_status(
+                messaging::Code::InternalServerError,
+                "ack message result is empty",
+            )
+        } else if codes.len() > 1 {
+            grpc_status(messaging::Code::MultipleResults, "MULTIPLE_RESULTS")
+        } else {
+            let code = *codes.iter().next().unwrap();
+            let name = if code == messaging::Code::Ok as i32 {
+                "OK"
+            } else if code == messaging::Code::InvalidReceiptHandle as i32 {
+                "INVALID_RECEIPT_HANDLE"
+            } else {
+                "INTERNAL_SERVER_ERROR"
+            };
+            grpc_status(
+                messaging::Code::try_from(code).unwrap_or(messaging::Code::InternalServerError),
+                name,
+            )
+        };
         Ok(Response::new(messaging::AckMessageResponse {
-            status: Some(status_ok()),
+            status: Some(status),
             entries,
         }))
     }

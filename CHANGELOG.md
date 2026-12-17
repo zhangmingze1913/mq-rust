@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.32 — 2026-12-17 (tag `v2.19.32`)
+
+- gRPC AckMessage 顶层 status 对齐 5.5.1：按 entry code 得到单 code /
+  MULTIPLE_RESULTS / 空结果 INTERNAL_SERVER_ERROR。
+
 ## 2.19.31 — 2026-12-17 (tag `v2.19.31`)
 
 - 移除进程级 group-only lite 注册表，Remoting/gRPC lite 订阅全部走 store；
