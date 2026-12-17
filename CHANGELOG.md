@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.51 — 2026-12-17 (tag `v2.19.51`)
+
+- 2.19.50 代码最终回归：多语言客户端 30/30、Rust 10/10；Perf5 send 5,120 /
+  recv 2,162 TPS。
+
 ## 2.19.50 — 2026-12-17 (tag `v2.19.50`)
 
 - Remoting 订阅所有权改为 (clientId, group)，HEART_BEAT/UNREGISTER_CLIENT 使用

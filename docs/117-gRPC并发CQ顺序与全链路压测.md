@@ -132,3 +132,13 @@ Broker 调试日志显示：缺失消息位于内存队列尾部，`invisible=[]
 `scripts/bench-suite.sh`（release，8 线程，1024B）：
 async 21,552 / 23,663 / 23,234（中位 **23,234**），sync 9,886 / 9,602 / 11,025
 （中位 **9,886**），failed=0。当前宿主仍未稳定达到 async 25k 中位。
+
+## 11. 2.19.51 最终回归（2.19.50 代码）
+
+- 官方多语言客户端 clients matrix（COUNT=30）：
+  - Go 5.1.4、Node 1.1.0、Python、C#：send 30/30、recv 30/30 unique=expected；
+  - Rust 5.0.0（PLAINTEXT，COUNT=10）：10/10；
+- Perf5（Java 5.2.2，TLS，1KB，10000 条）：send **5,120 TPS**、
+  recv **2,162 TPS**，unique=expected、empty_rounds=0；
+- workspace：470 passed / 0 failed、clippy、docs gate；
+- Java gRPC 矩阵：5.2.2 8/8、5.0.5 8/8。
