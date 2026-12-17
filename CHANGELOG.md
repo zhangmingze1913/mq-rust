@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.52 — 2026-12-17 (tag `v2.19.52`)
+
+- gRPC 路由/分配队列权限按 topic perm 位映射（READ/WRITE/READ_WRITE/NONE）。
+
 ## 2.19.51 — 2026-12-17 (tag `v2.19.51`)
 
 - 2.19.50 代码最终回归：多语言客户端 30/30、Rust 10/10；Perf5 send 5,120 /

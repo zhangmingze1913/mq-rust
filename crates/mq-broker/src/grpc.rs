@@ -1012,6 +1012,16 @@ impl MessagingSvc {
                 messaging::MessageType::Transaction as i32,
             ],
         };
+        let topic_perm = self.store.topic_perm(topic);
+        let permission = if topic_perm & 4 != 0 && topic_perm & 2 != 0 {
+            messaging::Permission::ReadWrite as i32
+        } else if topic_perm & 4 != 0 {
+            messaging::Permission::Read as i32
+        } else if topic_perm & 2 != 0 {
+            messaging::Permission::Write as i32
+        } else {
+            messaging::Permission::None as i32
+        };
         (0..self.store.queue_nums().max(1))
             .map(|id| messaging::MessageQueue {
                 topic: Some(messaging::Resource {
@@ -1019,7 +1029,7 @@ impl MessagingSvc {
                     name: topic.to_string(),
                 }),
                 id,
-                permission: messaging::Permission::ReadWrite as i32,
+                permission,
                 broker: Some(broker.clone()),
                 accept_message_types: accept_message_types.clone(),
             })
