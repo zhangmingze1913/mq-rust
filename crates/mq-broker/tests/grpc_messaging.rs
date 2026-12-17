@@ -166,8 +166,28 @@ fn register_settings(
     client_id: &str,
     client_type: i32,
 ) {
+    let pub_sub = if client_type == mq_broker::grpc::messaging::ClientType::Producer as i32 {
+        mq_broker::grpc::messaging::settings::PubSub::Publishing(
+            mq_broker::grpc::messaging::Publishing {
+                topics: Vec::new(),
+                max_body_size: 0,
+                validate_message_type: false,
+            },
+        )
+    } else {
+        mq_broker::grpc::messaging::settings::PubSub::Subscription(
+            mq_broker::grpc::messaging::Subscription {
+                group: Some(Resource {
+                    resource_namespace: String::new(),
+                    name: "settings-group".into(),
+                }),
+                ..Default::default()
+            },
+        )
+    };
     let settings = Settings {
         client_type: Some(client_type),
+        pub_sub: Some(pub_sub),
         ..Default::default()
     };
     let command = TelemetryCommand {

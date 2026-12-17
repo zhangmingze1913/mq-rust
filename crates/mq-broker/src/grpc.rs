@@ -2766,6 +2766,10 @@ impl MessagingService for MessagingSvc {
             .and_then(|value| value.to_str().ok())
             .unwrap_or_default()
             .to_string();
+        let remote_addr = request
+            .remote_addr()
+            .map(|addr| addr.to_string())
+            .unwrap_or_default();
         let mut inbound = request.into_inner();
         let (tx, rx) = tokio::sync::mpsc::channel(16);
         let fifo_groups = Arc::clone(&self.fifo_groups);
@@ -2787,7 +2791,85 @@ impl MessagingService for MessagingSvc {
                                 )),
                                 command: None,
                             }
+                        } else if settings.pub_sub.is_none() {
+                            let _ = tx
+                                .send(Err(Status::invalid_argument(
+                                    "there is no publishing or subscription data in settings",
+                                )))
+                                .await;
+                            break;
                         } else {
+                            let mut validation_error: Option<String> = None;
+                            match settings.pub_sub.as_ref() {
+                                Some(messaging::settings::PubSub::Publishing(publishing)) => {
+                                    for topic in &publishing.topics {
+                                        if let Some(error) = grpc_validate_topic(&topic.name) {
+                                            validation_error = Some(error);
+                                            break;
+                                        }
+                                    }
+                                    if validation_error.is_none() && !client_id.is_empty() {
+                                        for topic in &publishing.topics {
+                                            if !topic.name.is_empty() {
+                                                store.register_producer(
+                                                    &topic.name,
+                                                    &client_id,
+                                                    &remote_addr,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                                Some(messaging::settings::PubSub::Subscription(subscription)) => {
+                                    let group = subscription
+                                        .group
+                                        .as_ref()
+                                        .map(|group| group.name.as_str())
+                                        .unwrap_or_default();
+                                    if let Some(error) = grpc_validate_group(group) {
+                                        validation_error = Some(error);
+                                    }
+                                    if validation_error.is_none() {
+                                        for entry in &subscription.subscriptions {
+                                            let Some(topic) = entry.topic.as_ref() else {
+                                                continue;
+                                            };
+                                            if topic.name.is_empty() {
+                                                continue;
+                                            }
+                                            let (expression, expression_type) =
+                                                match entry.expression.as_ref() {
+                                                    Some(expression) => (
+                                                        expression.expression.clone(),
+                                                        if expression.r#type
+                                                            == messaging::FilterType::Sql as i32
+                                                        {
+                                                            "SQL92"
+                                                        } else {
+                                                            "TAG"
+                                                        },
+                                                    ),
+                                                    None => ("*".to_string(), "TAG"),
+                                                };
+                                            store.register_subscription(
+                                                group,
+                                                &topic.name,
+                                                &expression,
+                                                expression_type,
+                                            );
+                                        }
+                                    }
+                                }
+                                None => {}
+                            }
+                            if let Some(error) = validation_error {
+                                let _ = tx
+                                    .send(Err(Status::invalid_argument(format!(
+                                        "process client telemetryCommand failed. {error}"
+                                    ))))
+                                    .await;
+                                break;
+                            }
                             if !client_id.is_empty() {
                                 if let Some(duration) = &settings.request_timeout {
                                     client_request_timeouts

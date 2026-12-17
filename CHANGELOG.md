@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.47 — 2026-12-17 (tag `v2.19.47`)
+
+- Telemetry Settings 对齐 5.5.1：要求 pub_sub、校验 topic/group、注册 producer 与
+  subscription；失败以 INVALID_ARGUMENT 结束流。
+
 ## 2.19.46 — 2026-12-17 (tag `v2.19.46`)
 
 - topic/group 超长与非法字符错误文案对齐 5.5.1 Validators；长度按字符数。

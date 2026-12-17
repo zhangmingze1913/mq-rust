@@ -189,6 +189,11 @@
     超长使用 "The specified topic is longer than topic max length 127." /
     "the specified group[..] is longer than group max length: 120."；非法字符使用
     "contains illegal characters, allowing only ^[%|a-zA-Z0-9_-]+$"；长度按字符数。
+    **2.19.47 增强**：Telemetry Settings 对齐 5.5.1 processAndWriteClientSettings：
+    pub_sub 缺失返回 gRPC INVALID_ARGUMENT（"there is no publishing or subscription
+    data in settings"）；publishing 逐 topic 校验并注册 producer；subscription 校验
+    group 并把 subscriptions 写入 store（供 admin ListSubscription）；校验失败的
+    Settings 以 INVALID_ARGUMENT "process client telemetryCommand failed. ..." 结束流。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。
