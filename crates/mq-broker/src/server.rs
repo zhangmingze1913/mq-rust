@@ -1611,10 +1611,15 @@ fn handle_lite_subscription_ctl(
             .get("topic")
             .and_then(|value| value.as_str())
             .unwrap_or_default();
+        let client_id = item
+            .get("clientId")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
         if !bind_topic.is_empty() {
             let owned_topics: Vec<String> =
                 topics.iter().map(|topic| topic.to_string()).collect();
-            config.store.sync_lite_subscription(
+            config.store.sync_lite_subscription_for_client(
+                client_id,
                 group,
                 bind_topic,
                 action.as_str(),
@@ -1637,10 +1642,6 @@ fn handle_lite_subscription_ctl(
             lite_topics: topics.iter().map(|topic| topic.to_string()).collect(),
         });
         config.delivery_notify.notify_waiters();
-        let client_id = item
-            .get("clientId")
-            .and_then(|value| value.as_str())
-            .unwrap_or_default();
         if !client_id.is_empty() {
             lite_clients().lock().expect("lite client lock").insert(
                 client_id.to_string(),
@@ -4572,13 +4573,18 @@ async fn handle_command(
                 .and_then(|fields| fields.get("liteTopic"))
                 .map(String::as_str)
                 .unwrap_or_default();
+            let client_id = ext
+                .and_then(|fields| fields.get("clientId"))
+                .map(String::as_str)
+                .unwrap_or_default();
             if group.is_empty() || bind.is_empty() || lite_topic.is_empty() {
                 return Ok(Some(
                     RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
                         .with_remark("group/bindTopic/liteTopic are required"),
                 ));
             }
-            config.store.sync_lite_subscription(
+            config.store.sync_lite_subscription_for_client(
+                client_id,
                 group,
                 bind,
                 "PARTIAL_REMOVE",

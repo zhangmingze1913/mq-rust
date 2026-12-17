@@ -78,6 +78,81 @@ impl BrokerStore {
             .unwrap_or_default()
     }
 
+    /// Apply a lite subscription action for one client and maintain the
+    /// group-level union. Mirrors 5.5.1 client2Subscription + liteTopic2Group:
+    /// COMPLETE_REMOVE removes the whole client subscription, while a client's
+    /// removal only drops the group-level lite topic when no other client in
+    /// the same group/bind still subscribes to it.
+    pub fn sync_lite_subscription_for_client(
+        &self,
+        client_id: &str,
+        group: &str,
+        bind_topic: &str,
+        action: &str,
+        lite_topics: &[String],
+    ) -> usize {
+        let client_key = if client_id.is_empty() {
+            format!("__anon__:{group}:{bind_topic}")
+        } else {
+            client_id.to_string()
+        };
+        let mut clients = self.lite_client_subscriptions.write().unwrap();
+        let mut subscriptions = self.lite_subscriptions.write().unwrap();
+        let (effective_group, effective_bind) = clients
+            .get(&client_key)
+            .map(|(existing_group, existing_bind, _)| {
+                (existing_group.clone(), existing_bind.clone())
+            })
+            .unwrap_or_else(|| (group.to_string(), bind_topic.to_string()));
+        let old: std::collections::BTreeSet<String> = clients
+            .get(&client_key)
+            .map(|(_, _, topics)| topics.clone())
+            .unwrap_or_default();
+        let mut new = old.clone();
+        match action {
+            "PARTIAL_ADD" => new.extend(lite_topics.iter().cloned()),
+            "PARTIAL_REMOVE" => {
+                for topic in lite_topics {
+                    new.remove(topic);
+                }
+            }
+            "COMPLETE_ADD" => {
+                new.clear();
+                new.extend(lite_topics.iter().cloned());
+            }
+            "COMPLETE_REMOVE" => new.clear(),
+            _ => {}
+        }
+        if action == "COMPLETE_REMOVE" {
+            clients.remove(&client_key);
+        } else {
+            clients.insert(
+                client_key.clone(),
+                (effective_group.clone(), effective_bind.clone(), new.clone()),
+            );
+        }
+        let group_key = (effective_group.clone(), effective_bind);
+        let group_entry = subscriptions.entry(group_key.clone()).or_default();
+        for topic in old.difference(&new) {
+            let still_used = clients.values().any(|(existing_group, existing_bind, topics)| {
+                existing_group == &effective_group
+                    && existing_bind == &group_key.1
+                    && topics.contains(topic)
+            });
+            if !still_used {
+                group_entry.remove(topic);
+            }
+        }
+        for topic in new.difference(&old) {
+            group_entry.insert(topic.clone());
+        }
+        let len = new.len();
+        if group_entry.is_empty() {
+            subscriptions.remove(&group_key);
+        }
+        len
+    }
+
     /// Union of lite topics across every bind topic for a group.
     pub fn lite_group_topics(&self, group: &str) -> Vec<String> {
         let subs = self.lite_subscriptions.read().unwrap();
@@ -119,13 +194,13 @@ impl BrokerStore {
             .collect()
     }
 
-    /// Number of active `(group, bindTopic, liteTopic)` references.
+    /// Number of active `(clientId, liteTopic)` references.
     pub fn lite_subscription_count(&self) -> usize {
-        self.lite_subscriptions
+        self.lite_client_subscriptions
             .read()
             .unwrap()
             .values()
-            .map(|set| set.len())
+            .map(|(_, _, topics)| topics.len())
             .sum()
     }
 

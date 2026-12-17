@@ -157,6 +157,12 @@
     **2.19.38 增强**：EndTransaction 对齐 5.5.1：先校验 topic
     （ILLEGAL_TOPIC），再要求 transaction_id 非空
     （INVALID_TRANSACTION_ID "transaction id cannot be empty"）；message_id 可为空。
+    **2.19.39 增强**：新增 clientId 维度 lite 订阅（5.5.1 client2Subscription）：
+    `sync_lite_subscription_for_client` 维护 client -> (group, bind, lite set)，组级订阅
+    仅保留仍被其他 client 引用的 lite；gRPC SyncLiteSubscription 从
+    x-mq-client-id 取 clientId，Remoting LITE_SUBSCRIPTION_CTL 取 item.clientId；
+    active 计数改为 (clientId, liteTopic)；LITE_* 客户端终止时执行
+    offlineClientLiteSubscription 等价的 COMPLETE_REMOVE。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

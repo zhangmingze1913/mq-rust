@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.39 — 2026-12-17 (tag `v2.19.39`)
+
+- Lite 订阅增加 clientId 维度与组级引用并集；active 计数改为 (client, lite)；
+  Lite 客户端终止时执行 COMPLETE_REMOVE。
+
 ## 2.19.38 — 2026-12-17 (tag `v2.19.38`)
 
 - EndTransaction 对齐 5.5.1：校验 topic，要求 transaction_id 非空

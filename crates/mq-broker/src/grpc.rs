@@ -2235,6 +2235,12 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::SyncLiteSubscriptionRequest>,
     ) -> Result<Response<messaging::SyncLiteSubscriptionResponse>, Status> {
+        let client_id = request
+            .metadata()
+            .get("x-mq-client-id")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
         let request = request.into_inner();
         let group = request.group.map(|group| group.name).unwrap_or_default();
         let bind_topic = request.topic.map(|topic| topic.name).unwrap_or_default();
@@ -2331,9 +2337,13 @@ impl MessagingService for MessagingSvc {
         }
         let lite_topic_set = request.lite_topic_set.clone();
         let offset_option = request.offset_option;
-        let bound =
-            self.store
-                .sync_lite_subscription(&group, &bind_topic, action, &lite_topic_set);
+        let bound = self.store.sync_lite_subscription_for_client(
+            &client_id,
+            &group,
+            &bind_topic,
+            action,
+            &lite_topic_set,
+        );
         if action == "PARTIAL_ADD" {
             if let Some(option) = offset_option {
                 for lite in &lite_topic_set {
@@ -2839,6 +2849,30 @@ impl MessagingService for MessagingSvc {
                     client_type_name(client_type),
                 )),
             }));
+        }
+        if client_type == messaging::ClientType::LitePushConsumer as i32
+            || client_type == messaging::ClientType::LiteSimpleConsumer as i32
+        {
+            // 5.5.1 offlineClientLiteSubscription: COMPLETE_REMOVE for the
+            // client's subscription group/topic.
+            if let Some(messaging::settings::PubSub::Subscription(subscription)) =
+                settings.pub_sub.as_ref()
+            {
+                if let (Some(group), Some(entry)) = (
+                    subscription.group.as_ref(),
+                    subscription.subscriptions.first(),
+                ) {
+                    if let Some(topic) = entry.topic.as_ref() {
+                        self.store.sync_lite_subscription_for_client(
+                            &client_id,
+                            &group.name,
+                            &topic.name,
+                            "COMPLETE_REMOVE",
+                            &[],
+                        );
+                    }
+                }
+            }
         }
         self.client_types.lock().unwrap().remove(&client_id);
         self.store.unregister_client(&client_id);

@@ -58,5 +58,38 @@ fn lite_subscription_actions() {
     );
     assert!(store.lite_subscriptions("g", "bind").is_empty());
 
+    // Per-client references: removing one client keeps lite topics still
+    // subscribed by another client in the same group/bind.
+    assert_eq!(
+        store.sync_lite_subscription_for_client("c1", "cg", "bind", "PARTIAL_ADD", &topics(&["x"])),
+        1
+    );
+    assert_eq!(
+        store.sync_lite_subscription_for_client(
+            "c2",
+            "cg",
+            "bind",
+            "PARTIAL_ADD",
+            &topics(&["x", "y"])
+        ),
+        2
+    );
+    assert_eq!(store.lite_subscription_count(), 3);
+    assert_eq!(
+        store.sync_lite_subscription_for_client("c1", "cg", "bind", "COMPLETE_REMOVE", &[]),
+        0
+    );
+    assert_eq!(
+        store.lite_subscriptions("cg", "bind"),
+        vec!["x".to_string(), "y".to_string()]
+    );
+    assert_eq!(store.lite_subscription_count(), 2);
+    assert_eq!(
+        store.sync_lite_subscription_for_client("c2", "cg", "bind", "COMPLETE_REMOVE", &[]),
+        0
+    );
+    assert!(store.lite_subscriptions("cg", "bind").is_empty());
+    assert_eq!(store.lite_subscription_count(), 0);
+
     let _ = std::fs::remove_dir_all(&dir);
 }

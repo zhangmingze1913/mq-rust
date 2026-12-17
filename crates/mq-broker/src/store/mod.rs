@@ -665,6 +665,8 @@ mod tests;
 
 /// Broker store: topics/queues, CommitLog, ConsumeQueue, indexes and offsets.
 /// Broker 存储：topic/queue 元数据、CommitLog、ConsumeQueue、索引与消费位点。
+type LiteClientSubscription = (String, String, std::collections::BTreeSet<String>);
+
 pub struct BrokerStore {
     topics: RwLock<HashMap<String, Arc<RwLock<TopicState>>>>,
     /// Per-topic permission bits (R799): 4 = read, 6 = read+write.
@@ -711,6 +713,8 @@ pub struct BrokerStore {
     subscriptions: RwLock<HashMap<(String, String), (String, String)>>,
     /// Lite push consumer subscriptions: (group, bind topic) -> lite topics.
     lite_subscriptions: RwLock<HashMap<(String, String), std::collections::BTreeSet<String>>>,
+    /// Per-client lite subscriptions: clientId -> (group, bind topic, lite topics).
+    lite_client_subscriptions: RwLock<HashMap<String, LiteClientSubscription>>,
     delayed: RwLock<HashMap<String, (StoredMessage, i64)>>,
     /// msg ids whose SCHEDULE_TOPIC_XXXX copy must be ignored on recovery.
     schedule_recalled: RwLock<std::collections::HashSet<String>>,
@@ -838,6 +842,7 @@ impl BrokerStore {
 
             subscriptions: RwLock::new(HashMap::new()),
             lite_subscriptions: RwLock::new(HashMap::new()),
+            lite_client_subscriptions: RwLock::new(HashMap::new()),
             delayed: RwLock::new(HashMap::new()),
             schedule_recalled: RwLock::new(std::collections::HashSet::new()),
             cq: RwLock::new(HashMap::new()),
@@ -1270,6 +1275,7 @@ impl BrokerStore {
 
             subscriptions: RwLock::new(HashMap::new()),
             lite_subscriptions: RwLock::new(HashMap::new()),
+            lite_client_subscriptions: RwLock::new(HashMap::new()),
             delayed: RwLock::new(HashMap::new()),
             schedule_recalled: RwLock::new(std::collections::HashSet::new()),
             cq: RwLock::new(HashMap::new()),
