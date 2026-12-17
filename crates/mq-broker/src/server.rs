@@ -1598,6 +1598,22 @@ fn handle_lite_subscription_ctl(
             )
             .with_remark("Consumer group is not allowed to consume."));
         }
+        if action == "PARTIAL_ADD" {
+            let max_subscriptions = std::env::var("MQ_LITE_MAX_SUBSCRIPTIONS")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .filter(|limit| *limit > 0)
+                .unwrap_or(100_000);
+            if config.store.lite_subscription_count() >= max_subscriptions {
+                return Ok(RemotingCommand::response(
+                    response_code::LITE_SUBSCRIPTION_QUOTA_EXCEEDED,
+                    opaque,
+                )
+                .with_remark(format!(
+                    "lite subscription quota exceeded {max_subscriptions}"
+                )));
+            }
+        }
         let result = match action.as_str() {
             "PARTIAL_ADD" => topics
                 .iter()

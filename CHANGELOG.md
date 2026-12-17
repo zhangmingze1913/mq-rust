@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.30 — 2026-12-17 (tag `v2.19.30`)
+
+- broker 级 lite active 引用配额：gRPC/Remoting 的 PARTIAL_ADD 达到
+  MQ_LITE_MAX_SUBSCRIPTIONS（默认 100000）时返回 LITE_SUBSCRIPTION_QUOTA_EXCEEDED。
+
 ## 2.19.29 — 2026-12-17 (tag `v2.19.29`)
 
 - Remoting LITE_SUBSCRIPTION_CTL 对齐 5.5.1：consume.enable=false 返回

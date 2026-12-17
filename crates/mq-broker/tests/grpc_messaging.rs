@@ -2670,7 +2670,13 @@ fn grpc_admin_subscription_and_time_span() {
 fn grpc_recall_delay_message_and_sync_lite_subscription() {
     let dir = temp_dir("grpc-recall-lite");
     std::fs::create_dir_all(&dir).unwrap();
-    let (mut child, remoting, grpc) = spawn_broker_retry(&dir, &[("MQ_LITE_CLIENT_QUOTA", "2")]);
+    let (mut child, remoting, grpc) = spawn_broker_retry(
+        &dir,
+        &[
+            ("MQ_LITE_CLIENT_QUOTA", "2"),
+            ("MQ_LITE_MAX_SUBSCRIPTIONS", "2"),
+        ],
+    );
     update_group_attributes(remoting, "lite-group", serde_json::json!({"lite.bind.topic": "bind-topic"}));
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -2919,6 +2925,47 @@ fn grpc_recall_delay_message_and_sync_lite_subscription() {
         .into_inner();
     assert_eq!(
         over_quota.status.as_ref().unwrap().code,
+        Code::LiteSubscriptionQuotaExceeded as i32
+    );
+
+    let filled = runtime
+        .block_on(client.sync_lite_subscription(SyncLiteSubscriptionRequest {
+            action: mq_broker::grpc::messaging::LiteSubscriptionAction::PartialAdd as i32,
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "bind-topic".into(),
+            }),
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "lite-group".into(),
+            }),
+            lite_topic_set: vec!["lite-a".into(), "lite-b".into()],
+            version: None,
+            offset_option: None,
+        }))
+        .expect("fill global quota")
+        .into_inner();
+    assert_eq!(filled.status.as_ref().unwrap().code, Code::Ok as i32);
+
+    let global_over = runtime
+        .block_on(client.sync_lite_subscription(SyncLiteSubscriptionRequest {
+            action: mq_broker::grpc::messaging::LiteSubscriptionAction::PartialAdd as i32,
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "bind-topic".into(),
+            }),
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "lite-global-group".into(),
+            }),
+            lite_topic_set: vec!["lite-c".into()],
+            version: None,
+            offset_option: None,
+        }))
+        .expect("global override quota")
+        .into_inner();
+    assert_eq!(
+        global_over.status.as_ref().unwrap().code,
         Code::LiteSubscriptionQuotaExceeded as i32
     );
 

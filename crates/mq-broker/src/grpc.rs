@@ -2254,6 +2254,23 @@ impl MessagingService for MessagingSvc {
                 }
             }
         }
+        // 5.5.1 LiteSubscriptionRegistryImpl.addPartialSubscription checks the
+        // broker-wide active reference count before adding.
+        if action == "PARTIAL_ADD" {
+            let max_subscriptions = std::env::var("MQ_LITE_MAX_SUBSCRIPTIONS")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .filter(|limit| *limit > 0)
+                .unwrap_or(100_000);
+            if self.store.lite_subscription_count() >= max_subscriptions {
+                return Ok(Response::new(messaging::SyncLiteSubscriptionResponse {
+                    status: Some(grpc_status(
+                        messaging::Code::LiteSubscriptionQuotaExceeded,
+                        format!("lite subscription quota exceeded {max_subscriptions}"),
+                    )),
+                }));
+            }
+        }
         let lite_topic_set = request.lite_topic_set.clone();
         let offset_option = request.offset_option;
         let bound =

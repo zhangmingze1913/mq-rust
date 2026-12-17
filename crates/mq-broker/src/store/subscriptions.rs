@@ -119,6 +119,16 @@ impl BrokerStore {
             .collect()
     }
 
+    /// Number of active `(group, bindTopic, liteTopic)` references.
+    pub fn lite_subscription_count(&self) -> usize {
+        self.lite_subscriptions
+            .read()
+            .unwrap()
+            .values()
+            .map(|set| set.len())
+            .sum()
+    }
+
     pub fn register_consumer_model(&self, group: &str, model: &str) {
         if !group.is_empty() && !model.is_empty() {
             self.consumer_models

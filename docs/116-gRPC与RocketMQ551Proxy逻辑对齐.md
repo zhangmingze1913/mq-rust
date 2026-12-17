@@ -124,6 +124,11 @@
     LiteSubscriptionCtlProcessor：PARTIAL_ADD/COMPLETE_ADD 遇 consume.enable=false
     返回 ILLEGAL_OPERATION(604) 与提示；配额超限返回
     LITE_SUBSCRIPTION_QUOTA_EXCEEDED(2018)（协议新增 604/2018 响应码常量）。
+    **2.19.30 增强**：新增 store 级 `lite_subscription_count()`；gRPC 与 Remoting
+    LITE_SUBSCRIPTION_CTL 的 PARTIAL_ADD 在 active 引用数达到
+    `MQ_LITE_MAX_SUBSCRIPTIONS`（默认 100000）时返回
+    LITE_SUBSCRIPTION_QUOTA_EXCEEDED。计数维度为 (group, bindTopic, liteTopic)，
+    与 5.5.1 的 (client, liteTopic) 近似但非完全相同。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。
