@@ -224,6 +224,10 @@
     **2.19.57 增强**：MessagingAdminSvc 与 MessagingSvc 共享 client_settings；
     admin ListConsumerConnection 的 gRPC 客户端 language/version 取 user_agent，
     client_tracked 测试改为验证 RUST/5.0.0。
+    **2.19.58 增强**：InvisibleTime 校验文案对齐 5.5.1 GrpcValidator：
+    receive 小于 10s → "the invisibleTime is too small. min is 10000"，大于 12h →
+    "the invisibleTime is too large. max is 43200000"；ChangeInvisibleDuration 允许
+    最小值 0（负值 → "too small. min is 0"），最大值文案相同。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

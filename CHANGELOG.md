@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.58 — 2026-12-17 (tag `v2.19.58`)
+
+- InvisibleTime 校验文案/负值判定对齐 5.5.1。
+
 ## 2.19.57 — 2026-12-17 (tag `v2.19.57`)
 
 - gRPC 消费者连接的 language/version 取 Telemetry Settings user_agent。

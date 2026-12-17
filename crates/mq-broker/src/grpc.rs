@@ -673,8 +673,11 @@ fn grpc_validate_filter(filter: Option<&messaging::FilterExpression>) -> Option<
 /// 5.5.1 receive: invisible time must be within [10s, 12h].
 fn grpc_validate_receive_invisible(duration: &Option<prost_types::Duration>) -> Option<String> {
     let ms = duration.as_ref().map(proto_duration_ms).unwrap_or(0);
-    if !(10_000..=43_200_000).contains(&ms) {
-        return Some("the invisibleTime is illegal (min 10000ms, max 43200000ms)".into());
+    if ms < 10_000 {
+        return Some("the invisibleTime is too small. min is 10000".into());
+    }
+    if ms > 43_200_000 {
+        return Some("the invisibleTime is too large. max is 43200000".into());
     }
     None
 }
@@ -2716,13 +2719,21 @@ impl MessagingService for MessagingSvc {
             }));
         }
         if let Some(duration) = &request.invisible_duration {
-            let ms = duration.seconds.max(0) * 1_000
-                + i64::from(duration.nanos.max(0)) / 1_000_000;
-            if !(0..=43_200_000).contains(&ms) {
+            let ms = duration.seconds * 1_000 + i64::from(duration.nanos) / 1_000_000;
+            if ms < 0 {
                 return Ok(Response::new(messaging::ChangeInvisibleDurationResponse {
                     status: Some(grpc_status(
                         messaging::Code::IllegalInvisibleTime,
-                        "the invisibleTime is illegal (max 43200000ms)",
+                        "the invisibleTime is too small. min is 0",
+                    )),
+                    receipt_handle: request.receipt_handle,
+                }));
+            }
+            if ms > 43_200_000 {
+                return Ok(Response::new(messaging::ChangeInvisibleDurationResponse {
+                    status: Some(grpc_status(
+                        messaging::Code::IllegalInvisibleTime,
+                        "the invisibleTime is too large. max is 43200000",
                     )),
                     receipt_handle: request.receipt_handle,
                 }));
