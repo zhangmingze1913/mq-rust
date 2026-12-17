@@ -111,6 +111,10 @@
     **2.19.26 增强**：SyncLiteSubscription 对齐 5.5.1 ClientProcessor 的配额校验：
     liteTopicSet 大小超过 group quota + 300 时返回 LITE_SUBSCRIPTION_QUOTA_EXCEEDED；
     group quota 默认 2000（MQ_LITE_CLIENT_QUOTA 可覆盖）。
+    **2.19.27 增强**：订阅组属性持久化到 admin_meta（GET_ALL_SUBSCRIPTION_GROUP_CONFIG
+    透出 attributes 与 consumeEnable）；SyncLiteSubscription 校验组配置的
+    `lite.bind.topic`，不匹配返回 ILLEGAL_TOPIC（未配置时保留多 bind topic 兼容）；
+    测试通过 admin 225 配置该属性并验证错误绑定被拒绝。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

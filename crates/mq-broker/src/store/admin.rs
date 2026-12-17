@@ -67,8 +67,41 @@ impl BrokerStore {
         self.persist_admin_meta();
     }
 
+    /// Replace the stored attributes for a subscription group.
+    pub fn set_group_attributes(&self, group: &str, attributes: HashMap<String, String>) {
+        self.extra_groups.write().unwrap().insert(group.to_string());
+        if attributes.is_empty() {
+            self.group_attributes.write().unwrap().remove(group);
+        } else {
+            self.group_attributes
+                .write()
+                .unwrap()
+                .insert(group.to_string(), attributes);
+        }
+        self.persist_admin_meta();
+    }
+
+    pub fn group_attributes(&self, group: &str) -> HashMap<String, String> {
+        self.group_attributes
+            .read()
+            .unwrap()
+            .get(group)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn group_attribute(&self, group: &str, key: &str) -> Option<String> {
+        self.group_attributes
+            .read()
+            .unwrap()
+            .get(group)
+            .and_then(|attributes| attributes.get(key))
+            .cloned()
+    }
+
     pub fn delete_subscription_group(&self, group: &str) {
         self.extra_groups.write().unwrap().remove(group);
+        self.group_attributes.write().unwrap().remove(group);
         self.consumers.write().unwrap().remove(group);
         self.subscriptions
             .write()
@@ -104,12 +137,14 @@ impl BrokerStore {
             .collect();
         let static_mappings = self.static_mappings.read().unwrap().clone();
         let topic_message_types = self.topic_message_types.read().unwrap().clone();
+        let group_attributes = self.group_attributes.read().unwrap().clone();
         let body = serde_json::json!({
             "topics": self.topic_names(),
             "groups": self.subscription_groups(),
             "forbidden": forbidden,
             "staticMappings": static_mappings,
             "topicMessageTypes": topic_message_types,
+            "groupAttributes": group_attributes,
         });
         if let Ok(bytes) = serde_json::to_vec(&body) {
             let _ = std::fs::write(path, bytes);
@@ -166,6 +201,22 @@ impl BrokerStore {
             for (topic, message_type) in types {
                 if let Some(message_type) = message_type.as_str() {
                     table.insert(topic.clone(), message_type.to_string());
+                }
+            }
+        }
+        if let Some(groups) = value.get("groupAttributes").and_then(|v| v.as_object()) {
+            let mut table = self.group_attributes.write().unwrap();
+            for (group, attributes) in groups {
+                if let Some(attributes) = attributes.as_object() {
+                    let parsed: HashMap<String, String> = attributes
+                        .iter()
+                        .filter_map(|(key, value)| {
+                            value.as_str().map(|value| (key.clone(), value.to_string()))
+                        })
+                        .collect();
+                    if !parsed.is_empty() {
+                        table.insert(group.clone(), parsed);
+                    }
                 }
             }
         }

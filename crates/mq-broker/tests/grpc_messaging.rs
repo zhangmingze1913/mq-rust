@@ -147,6 +147,38 @@ fn register_settings(
     assert_eq!(reply.status.as_ref().unwrap().code, Code::Ok as i32);
 }
 
+fn update_group_attributes(remoting: u16, group: &str, attributes: serde_json::Value) {
+    use std::io::{Read, Write};
+    let mut stream =
+        std::net::TcpStream::connect(("127.0.0.1", remoting)).expect("connect remoting");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut command = mq_protocol::RemotingCommand::request(225, 78);
+    let payload = serde_json::json!({
+        "groupConfigList": [{
+            "groupName": group,
+            "attributes": attributes,
+        }],
+    });
+    command.body = bytes::Bytes::from(serde_json::to_vec(&payload).unwrap());
+    stream.write_all(&command.encode().unwrap()).unwrap();
+    let mut buf = bytes::BytesMut::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = stream.read(&mut chunk).expect("read response");
+        assert!(n > 0, "broker closed the connection");
+        buf.extend_from_slice(&chunk[..n]);
+        while let Some(frame) = mq_protocol::decode_frame(&mut buf).unwrap() {
+            let response = mq_protocol::RemotingCommand::decode(frame).unwrap();
+            if response.is_response() && response.opaque == 78 {
+                assert_eq!(response.code, mq_protocol::response_code::SUCCESS);
+                return;
+            }
+        }
+    }
+}
+
 fn spawn_broker_retry(dir: &std::path::Path, extra_env: &[(&str, &str)]) -> (Child, u16, u16) {
     for _ in 0..5 {
         let remoting = free_port();
@@ -2549,7 +2581,8 @@ fn grpc_admin_subscription_and_time_span() {
 fn grpc_recall_delay_message_and_sync_lite_subscription() {
     let dir = temp_dir("grpc-recall-lite");
     std::fs::create_dir_all(&dir).unwrap();
-    let (mut child, _remoting, grpc) = spawn_broker_retry(&dir, &[("MQ_LITE_CLIENT_QUOTA", "2")]);
+    let (mut child, remoting, grpc) = spawn_broker_retry(&dir, &[("MQ_LITE_CLIENT_QUOTA", "2")]);
+    update_group_attributes(remoting, "lite-group", serde_json::json!({"lite.bind.topic": "bind-topic"}));
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -2753,6 +2786,28 @@ fn grpc_recall_delay_message_and_sync_lite_subscription() {
     assert_eq!(
         bad_lite.status.as_ref().unwrap().code,
         Code::IllegalLiteTopic as i32
+    );
+
+    let wrong_bind = runtime
+        .block_on(client.sync_lite_subscription(SyncLiteSubscriptionRequest {
+            action: mq_broker::grpc::messaging::LiteSubscriptionAction::PartialAdd as i32,
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "other-bind-topic".into(),
+            }),
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "lite-group".into(),
+            }),
+            lite_topic_set: vec!["lite-a".into()],
+            version: None,
+            offset_option: None,
+        }))
+        .expect("sync wrong bind topic")
+        .into_inner();
+    assert_eq!(
+        wrong_bind.status.as_ref().unwrap().code,
+        Code::IllegalTopic as i32
     );
 
     let many_lite: Vec<String> = (0..303).map(|index| format!("lite-{index}")).collect();

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.27 — 2026-12-17 (tag `v2.19.27`)
+
+- 订阅组属性持久化（admin_meta/groupAttributes），admin 225/201 支持 attributes、
+  consumeEnable、liteBindTopic；SyncLiteSubscription 校验 lite.bind.topic。
+
 ## 2.19.26 — 2026-12-17 (tag `v2.19.26`)
 
 - gRPC SyncLiteSubscription 增加 group quota + 300 校验，超限返回

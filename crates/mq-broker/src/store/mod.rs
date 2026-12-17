@@ -690,6 +690,9 @@ pub struct BrokerStore {
     producers: RwLock<HashMap<String, HashMap<String, Instant>>>,
     producer_addrs: RwLock<HashMap<String, String>>,
     extra_groups: RwLock<std::collections::HashSet<String>>,
+    /// Subscription-group attributes (`lite.bind.topic`, `consume.enable`, ...),
+    /// persisted in admin_meta.
+    group_attributes: RwLock<HashMap<String, HashMap<String, String>>>,
     /// Subscription-group topic read forbiddance (`readable=false`), in-memory.
     forbidden: RwLock<HashMap<(String, String), bool>>,
     /// Static-topic queue mappings (`hostedQueues` JSON), persisted in admin_meta.
@@ -819,6 +822,7 @@ impl BrokerStore {
             producers: RwLock::new(HashMap::new()),
             producer_addrs: RwLock::new(HashMap::new()),
             extra_groups: RwLock::new(std::collections::HashSet::new()),
+            group_attributes: RwLock::new(HashMap::new()),
             forbidden: RwLock::new(HashMap::new()),
             static_mappings: RwLock::new(HashMap::new()),
             half: RwLock::new(HashMap::new()),
@@ -1228,6 +1232,7 @@ impl BrokerStore {
             producers: RwLock::new(HashMap::new()),
             producer_addrs: RwLock::new(HashMap::new()),
             extra_groups: RwLock::new(std::collections::HashSet::new()),
+            group_attributes: RwLock::new(HashMap::new()),
             forbidden: RwLock::new(HashMap::new()),
             static_mappings: RwLock::new(HashMap::new()),
             half: RwLock::new(HashMap::new()),

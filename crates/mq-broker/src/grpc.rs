@@ -2179,6 +2179,20 @@ impl MessagingService for MessagingSvc {
                 status: Some(grpc_status(messaging::Code::IllegalConsumerGroup, error)),
             }));
         }
+        // 5.5.1 ClientProcessor.validateLiteBindTopic: a configured lite group
+        // may only sync subscriptions for its bound topic.
+        if let Some(expected) = self.store.group_attribute(&group, "lite.bind.topic") {
+            if !expected.is_empty() && expected != bind_topic {
+                return Ok(Response::new(messaging::SyncLiteSubscriptionResponse {
+                    status: Some(grpc_status(
+                        messaging::Code::IllegalTopic,
+                        format!(
+                            "lite group {group} is expected to bind topic {expected}, but actual is {bind_topic}"
+                        ),
+                    )),
+                }));
+            }
+        }
         // 5.5.1 ClientProcessor.validateLiteSubscriptionQuota: the request's
         // lite topic set may exceed the group quota by at most 300.
         let group_quota = std::env::var("MQ_LITE_CLIENT_QUOTA")

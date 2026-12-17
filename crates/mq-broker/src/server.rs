@@ -5828,6 +5828,35 @@ async fn handle_command(
                             if let Some(group) = item["groupName"].as_str() {
                                 if !group.is_empty() {
                                     config.store.create_subscription_group(group);
+                                    let mut attributes = std::collections::HashMap::new();
+                                    if let Some(map) = item.get("attributes").and_then(|v| v.as_object())
+                                    {
+                                        for (key, value) in map {
+                                            let text = match value {
+                                                serde_json::Value::String(text) => Some(text.clone()),
+                                                serde_json::Value::Bool(flag) => Some(flag.to_string()),
+                                                serde_json::Value::Number(number) => {
+                                                    Some(number.to_string())
+                                                }
+                                                _ => None,
+                                            };
+                                            if let Some(text) = text {
+                                                attributes.insert(key.clone(), text);
+                                            }
+                                        }
+                                    }
+                                    if let Some(flag) = item.get("consumeEnable").and_then(|v| v.as_bool())
+                                    {
+                                        attributes.insert("consume.enable".into(), flag.to_string());
+                                    }
+                                    if let Some(topic) =
+                                        item.get("liteBindTopic").and_then(|v| v.as_str())
+                                    {
+                                        attributes.insert("lite.bind.topic".into(), topic.to_string());
+                                    }
+                                    if !attributes.is_empty() {
+                                        config.store.set_group_attributes(group, attributes);
+                                    }
                                     changed = true;
                                 }
                             }
@@ -6042,17 +6071,23 @@ async fn handle_command(
         201 => {
             let mut table = serde_json::Map::new();
             for group in config.store.subscription_groups() {
+                let attributes = config.store.group_attributes(&group);
+                let consume_enable = attributes
+                    .get("consume.enable")
+                    .map(|value| value != "false")
+                    .unwrap_or(true);
                 table.insert(
                     group.clone(),
                     serde_json::json!({
                         "groupName": group,
-                        "consumeEnable": true,
+                        "consumeEnable": consume_enable,
                         "consumeFromMinEnable": false,
                         "consumeBroadcastEnable": true,
                         "retryMaxTimes": 16,
                         "retryQueueNums": 1,
                         "brokerId": 0,
-                        "whichBrokerWhenConsumeSlowly": 1
+                        "whichBrokerWhenConsumeSlowly": 1,
+                        "attributes": attributes,
                     }),
                 );
             }
