@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.31 — 2026-12-17 (tag `v2.19.31`)
+
+- 移除进程级 group-only lite 注册表，Remoting/gRPC lite 订阅全部走 store；
+- 写入批处理实验未证明收益，已回退并记录到 docs/117。
+
 ## 2.19.30 — 2026-12-17 (tag `v2.19.30`)
 
 - broker 级 lite active 引用配额：gRPC/Remoting 的 PARTIAL_ADD 达到

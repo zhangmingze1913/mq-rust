@@ -1383,21 +1383,6 @@ fn pull_response(
     resp
 }
 
-/// Process-wide lite subscription registry (5.x LiteTopic).
-/// 进程级 lite 订阅注册表（5.x LiteTopic）。
-fn lite_subscriptions() -> &'static mq_lite::LiteSubscriptionRegistry {
-    static REGISTRY: std::sync::OnceLock<mq_lite::LiteSubscriptionRegistry> =
-        std::sync::OnceLock::new();
-    REGISTRY.get_or_init(|| {
-        let quota = std::env::var("MQ_LITE_MAX_SUBSCRIPTIONS")
-            .ok()
-            .and_then(|value| value.parse::<usize>().ok())
-            .filter(|limit| *limit > 0)
-            .unwrap_or(100_000);
-        mq_lite::LiteSubscriptionRegistry::new(quota)
-    })
-}
-
 /// Send CONTROLLER_REGISTER_BROKER(1003) to a Remoting controller.
 /// 向 Remoting controller 发送 1003 注册。
 fn register_with_remoting_controller(addr: &str, cluster: &str, broker_name: &str) -> bool {
@@ -1567,7 +1552,6 @@ fn handle_lite_subscription_ctl(
                 .with_remark("subscriptionSet is required"),
         );
     };
-    let registry = lite_subscriptions();
     for item in subscriptions {
         let group = item
             .get("group")
@@ -1614,41 +1598,13 @@ fn handle_lite_subscription_ctl(
                 )));
             }
         }
-        let result = match action.as_str() {
-            "PARTIAL_ADD" => topics
-                .iter()
-                .try_for_each(|topic| registry.subscribe(group, topic).map(|_| ())),
-            "PARTIAL_REMOVE" => {
-                for topic in &topics {
-                    registry.unsubscribe(group, topic);
-                }
-                Ok(())
-            }
-            "COMPLETE_ADD" => {
-                registry.unsubscribe_all(group);
-                topics
-                    .iter()
-                    .try_for_each(|topic| registry.subscribe(group, topic).map(|_| ()))
-            }
-            "COMPLETE_REMOVE" => {
-                registry.unsubscribe_all(group);
-                Ok(())
-            }
-            other => {
-                return Ok(
-                    RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
-                        .with_remark(format!("unknown lite action: {other}")),
-                )
-            }
-        };
-        if let Err(err) = result {
-            let code = if matches!(err, mq_lite::LiteError::QuotaExceeded { .. }) {
-                response_code::LITE_SUBSCRIPTION_QUOTA_EXCEEDED
-            } else {
-                response_code::SYSTEM_ERROR
-            };
+        if !matches!(
+            action.as_str(),
+            "PARTIAL_ADD" | "PARTIAL_REMOVE" | "COMPLETE_ADD" | "COMPLETE_REMOVE"
+        ) {
             return Ok(
-                RemotingCommand::response(code, opaque).with_remark(err.to_string()),
+                RemotingCommand::response(response_code::SYSTEM_ERROR, opaque)
+                    .with_remark(format!("unknown lite action: {action}")),
             );
         }
         let bind_topic = item

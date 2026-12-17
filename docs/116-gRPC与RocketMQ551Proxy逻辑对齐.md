@@ -129,6 +129,9 @@
     `MQ_LITE_MAX_SUBSCRIPTIONS`（默认 100000）时返回
     LITE_SUBSCRIPTION_QUOTA_EXCEEDED。计数维度为 (group, bindTopic, liteTopic)，
     与 5.5.1 的 (client, liteTopic) 近似但非完全相同。
+    **2.19.31 增强**：移除进程级 group-only LiteSubscriptionRegistry；Remoting
+    LITE_SUBSCRIPTION_CTL 的 action 应用全部由 store 的 (group, bindTopic) 订阅完成，
+    配额统一使用 store 的 active 计数 + consume.enable 检查。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。
@@ -181,8 +184,8 @@
   （5.5.1 一致）；`MQ_DEFAULT_TOPIC_MESSAGE_TYPE` 可回退 MIXED；
 - PRIORITY/LITE 类型与字段已支持；PRIORITY 按 5.5.1 broker queueId 映射；gRPC
   lite 消费者已使用 `%LMQ%$<bindTopic>$<liteTopic>` 多分发与每 lite topic 独立组偏移；
-- 旧 group-only lite 注册表仅用于配额/事件账本；POP_LITE/ACK_LITE 必须提供 bind
-  topic（缺失时返回 SYSTEM_ERROR）；信息接口与消费主路径均读取 store；
+- Remoting lite ctl 与 gRPC 均使用 store 的 (group, bindTopic) 订阅，已无 group-only
+  注册表；POP_LITE/ACK_LITE 必须提供 bind topic（缺失返回 SYSTEM_ERROR）；
 - SendMessage 校验失败与写入失败均返回顶层 Status、entries 为空（5.5.1 一致）；
 - broker 仅记录/回传 GZIP 标记，不做解压/重压缩（与 5.5.1 proxy 一致）；
 - Heartbeat 已要求 Telemetry Settings；producer 的 topic 注册仅用于连接列表展示，
