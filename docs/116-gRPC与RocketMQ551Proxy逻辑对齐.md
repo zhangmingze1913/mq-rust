@@ -154,6 +154,9 @@
     **2.19.37 增强**：gRPC Heartbeat(PRODUCER) 将 Settings.publishing.topics 按
     topic 名注册为 producer group（5.5.1 registerProducer），NotifyClientTermination
     调用 store.unregister_client 注销 producer/consumer 记录。
+    **2.19.38 增强**：EndTransaction 对齐 5.5.1：先校验 topic
+    （ILLEGAL_TOPIC），再要求 transaction_id 非空
+    （INVALID_TRANSACTION_ID "transaction id cannot be empty"）；message_id 可为空。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

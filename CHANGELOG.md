@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.38 — 2026-12-17 (tag `v2.19.38`)
+
+- EndTransaction 对齐 5.5.1：校验 topic，要求 transaction_id 非空
+  （INVALID_TRANSACTION_ID），message_id 可为空。
+
 ## 2.19.37 — 2026-12-17 (tag `v2.19.37`)
 
 - gRPC Heartbeat(PRODUCER) 按 topic 名注册 producer；NotifyClientTermination 注销

@@ -2856,11 +2856,24 @@ impl MessagingService for MessagingSvc {
         request: Request<messaging::EndTransactionRequest>,
     ) -> Result<Response<messaging::EndTransactionResponse>, Status> {
         let request = request.into_inner();
-        if request.message_id.is_empty() && request.transaction_id.is_empty() {
+        let request_topic = request
+            .topic
+            .as_ref()
+            .map(|topic| topic.name.as_str())
+            .unwrap_or_default();
+        if let Some(error) = grpc_validate_topic(request_topic) {
             return Ok(Response::new(messaging::EndTransactionResponse {
                 status: Some(grpc_status(
-                    messaging::Code::BadRequest,
-                    "message_id or transaction_id is required",
+                    messaging::Code::IllegalTopic,
+                    error,
+                )),
+            }));
+        }
+        if request.transaction_id.trim().is_empty() {
+            return Ok(Response::new(messaging::EndTransactionResponse {
+                status: Some(grpc_status(
+                    messaging::Code::InvalidTransactionId,
+                    "transaction id cannot be empty",
                 )),
             }));
         }
