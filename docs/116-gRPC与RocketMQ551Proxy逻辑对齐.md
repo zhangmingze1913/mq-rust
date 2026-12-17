@@ -210,6 +210,10 @@
     对应 5.5.1 convertToPermission/queueData.getPerm；默认 perm=6 时仍为 READ_WRITE。
     **2.19.53 增强**：admin ListSubscription 的 online 标志同时考虑 Remoting
     consumer_ids（store.consumer_ids），Remoting 消费者在线时订阅信息不再显示离线。
+    **2.19.54 增强**：admin ListConsumerConnection 合并 Remoting consumer：按
+    store.consumer_ids(group) 追加 Remoting 客户端连接，egress_ip 取 consumer_addr
+    的 host 部分，message_model 取广播/集群配置，按 clientId 去重；version 留空、
+    language=UNKNOWN（Remoting 未记录语言）。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

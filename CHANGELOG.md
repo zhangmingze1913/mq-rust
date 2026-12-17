@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.54 — 2026-12-17 (tag `v2.19.54`)
+
+- admin ListConsumerConnection 合并 Remoting 消费者连接。
+
 ## 2.19.53 — 2026-12-17 (tag `v2.19.53`)
 
 - admin ListSubscription online 计入 Remoting consumer_ids。

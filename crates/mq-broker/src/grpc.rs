@@ -3635,7 +3635,7 @@ impl MqAdmin for MessagingAdminSvc {
         let request = request.into_inner();
         let group = request.group.map(|group| group.name).unwrap_or_default();
         prune_clients(&self.clients);
-        let clients = self
+        let mut clients: Vec<messaging::ClientInfo> = self
             .clients
             .lock()
             .unwrap()
@@ -3650,6 +3650,39 @@ impl MqAdmin for MessagingAdminSvc {
                 message_model: messaging::MessageModel::Clustering as i32,
             })
             .collect();
+        let mut known: std::collections::HashSet<String> = clients
+            .iter()
+            .map(|client| client.client_id.clone())
+            .collect();
+        let groups: Vec<String> = if group.is_empty() {
+            self.store.subscription_groups()
+        } else {
+            vec![group]
+        };
+        for remoting_group in groups {
+            for client_id in self.store.consumer_ids(&remoting_group) {
+                if !known.insert(client_id.clone()) {
+                    continue;
+                }
+                let addr = self.store.consumer_addr(&client_id);
+                let egress_ip = addr
+                    .rsplit_once(':')
+                    .map(|(host, _)| host.to_string())
+                    .unwrap_or(addr);
+                clients.push(messaging::ClientInfo {
+                    client_id,
+                    version: String::new(),
+                    language: "UNKNOWN".to_string(),
+                    hostname: String::new(),
+                    egress_ip,
+                    message_model: if self.store.is_broadcast_consumer(&remoting_group) {
+                        messaging::MessageModel::Broadcasting as i32
+                    } else {
+                        messaging::MessageModel::Clustering as i32
+                    },
+                });
+            }
+        }
         Ok(Response::new(messaging::ListConsumerConnectionResponse {
             status: Some(status_ok()),
             client_info: clients,
