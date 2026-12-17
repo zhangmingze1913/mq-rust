@@ -208,6 +208,8 @@
     **2.19.52 增强**：gRPC QueryRoute/QueryAssignment 的 MessageQueue.permission
     由 topic perm 位推导（4=read、2=write；6→READ_WRITE、4→READ、2→WRITE、0→NONE），
     对应 5.5.1 convertToPermission/queueData.getPerm；默认 perm=6 时仍为 READ_WRITE。
+    **2.19.53 增强**：admin ListSubscription 的 online 标志同时考虑 Remoting
+    consumer_ids（store.consumer_ids），Remoting 消费者在线时订阅信息不再显示离线。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

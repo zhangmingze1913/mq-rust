@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.53 — 2026-12-17 (tag `v2.19.53`)
+
+- admin ListSubscription online 计入 Remoting consumer_ids。
+
 ## 2.19.52 — 2026-12-17 (tag `v2.19.52`)
 
 - gRPC 路由/分配队列权限按 topic perm 位映射（READ/WRITE/READ_WRITE/NONE）。

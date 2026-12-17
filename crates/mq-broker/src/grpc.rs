@@ -3452,7 +3452,8 @@ impl MqAdmin for MessagingAdminSvc {
                     && (topic_filter.is_empty() || *topic == topic_filter)
             })
             .map(|(group, topic, sub, expression_type)| {
-                let online = online_groups.contains(&group);
+                let online = online_groups.contains(&group)
+                    || !self.store.consumer_ids(&group).is_empty();
                 messaging::SubscriptionInfo {
                     group: Some(messaging::Resource {
                         resource_namespace: String::new(),
