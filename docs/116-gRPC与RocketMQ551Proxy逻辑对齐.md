@@ -228,6 +228,10 @@
     receive 小于 10s → "the invisibleTime is too small. min is 10000"，大于 12h →
     "the invisibleTime is too large. max is 43200000"；ChangeInvisibleDuration 允许
     最小值 0（负值 → "too small. min is 0"），最大值文案相同。
+    **2.19.59 增强**：Receive 过滤表达式对齐 5.5.1 FilterAPI.build：
+    TAG 不再拒绝单竖线/空片段/控制字符（按 `||` 分割、trim、丢弃空片段后匹配）；
+    仅 SQL 空表达式返回 ILLEGAL_FILTER_EXPRESSION "Expression can't be null! SQL92"；
+    空串与精确 "*" 视为 SUB_ALL，匹配时不再 trim 整个表达式（保留 5.5.1 空格语义）。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

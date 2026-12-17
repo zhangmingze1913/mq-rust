@@ -336,7 +336,7 @@ fn matches_grpc_filter(filter: Option<&messaging::FilterExpression>, properties:
     let Some(filter) = filter else {
         return true;
     };
-    let expression = filter.expression.trim();
+    let expression = filter.expression.as_str();
     if expression.is_empty() || expression == "*" {
         return true;
     }
@@ -347,6 +347,7 @@ fn matches_grpc_filter(filter: Option<&messaging::FilterExpression>, properties:
     expression
         .split("||")
         .map(str::trim)
+        .filter(|candidate| !candidate.is_empty())
         .any(|candidate| candidate == tag)
 }
 
@@ -649,23 +650,10 @@ fn grpc_validate_send_message(
 
 fn grpc_validate_filter(filter: Option<&messaging::FilterExpression>) -> Option<String> {
     let filter = filter?;
-    let expression = filter.expression.trim();
-    if expression.is_empty() {
-        return None;
-    }
-    if grpc_has_control(expression) {
-        return Some("filter expression contains control character".into());
-    }
-    if filter.r#type == messaging::FilterType::Tag as i32 {
-        if expression == "*" {
-            return None;
-        }
-        for part in expression.split("||") {
-            let part = part.trim();
-            if part.is_empty() || part.contains('|') {
-                return Some("tag filter expression is illegal".into());
-            }
-        }
+    // 5.5.1 FilterAPI.build: TAG accepts any string (splitting on `||` and
+    // dropping empty parts); SQL rejects only an empty expression.
+    if filter.r#type == messaging::FilterType::Sql as i32 && filter.expression.is_empty() {
+        return Some("Expression can't be null! SQL92".into());
     }
     None
 }
