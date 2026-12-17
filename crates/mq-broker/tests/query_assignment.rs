@@ -71,7 +71,7 @@ fn query_assignment_returns_topic_queues() {
             .arg("--store-root")
             .arg(&dir)
             .arg("--queues")
-            .arg("1")
+            .arg("4")
             .arg("--admin-listen")
             .arg(format!("127.0.0.1:{}", free_port()))
             .arg("--metrics-listen")
@@ -109,7 +109,12 @@ fn query_assignment_returns_topic_queues() {
     assert_eq!(reply.code, response_code::SUCCESS);
     let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
     let assignments = body["messageQueueAssignments"].as_array().unwrap();
-    assert_eq!(assignments.len(), 1, "{body}");
+    assert_eq!(assignments.len(), 4, "{body}");
+    let ids: Vec<i64> = assignments
+        .iter()
+        .map(|assignment| assignment["messageQueue"]["queueId"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, vec![0, 1, 2, 3]);
     assert_eq!(assignments[0]["messageQueue"]["topic"], "assign-topic");
     assert_eq!(assignments[0]["messageQueue"]["brokerName"], "broker-a");
     assert_eq!(assignments[0]["mode"], "PULL");
@@ -139,6 +144,53 @@ fn query_assignment_returns_topic_queues() {
     assert_eq!(pop_assignments.len(), 1, "{pop_body}");
     assert_eq!(pop_assignments[0]["messageQueue"]["queueId"], -1);
     assert_eq!(pop_assignments[0]["mode"], "POP");
+
+    // Two registered consumers split the four queues with strategy AVG.
+    for (client_id, opaque) in [("cid-1", 6), ("cid-2", 7)] {
+        let mut beat = RemotingCommand::request(request_code::HEART_BEAT, opaque);
+        beat.put_ext("clientID", client_id);
+        beat.body = serde_json::json!({
+            "clientID": client_id,
+            "consumerDataSet": [{
+                "groupName": "g-lb",
+                "consumeType": "CONSUME_PASSIVELY",
+                "messageModel": "CLUSTERING",
+                "consumeFromWhere": "CONSUME_FROM_LAST_OFFSET",
+                "subscriptionDataSet": [],
+                "unitMode": false,
+            }],
+        })
+        .to_string()
+        .into_bytes()
+        .into();
+        assert_eq!(call(&mut stream, beat).code, response_code::SUCCESS);
+    }
+    for (client_id, opaque, expected) in [
+        ("cid-1", 8, vec![0, 1]),
+        ("cid-2", 9, vec![2, 3]),
+    ] {
+        let mut query = RemotingCommand::request(request_code::QUERY_ASSIGNMENT, opaque);
+        query.body = serde_json::json!({
+            "topic": "assign-topic",
+            "consumerGroup": "g-lb",
+            "clientId": client_id,
+            "messageModel": "CLUSTERING",
+            "strategyName": "AVG",
+        })
+        .to_string()
+        .into_bytes()
+        .into();
+        let reply = call(&mut stream, query);
+        assert_eq!(reply.code, response_code::SUCCESS);
+        let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+        let ids: Vec<i64> = body["messageQueueAssignments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|assignment| assignment["messageQueue"]["queueId"].as_i64().unwrap())
+            .collect();
+        assert_eq!(ids, expected, "{body}");
+    }
 
     let mut retry = RemotingCommand::request(request_code::QUERY_ASSIGNMENT, 2);
     retry.body = br#"{"topic":"%RETRY%g","consumerGroup":"g","clientId":"c"}"#

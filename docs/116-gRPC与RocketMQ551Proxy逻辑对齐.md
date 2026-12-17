@@ -167,6 +167,10 @@
     QueryAssignmentProcessor：按持久化的 SET_MESSAGE_REQUEST_MODE(topic, group) 返回模式；
     未配置时默认 PULL（5.5.1 BrokerConfig.defaultMessageRequestMode）；%RETRY% 始终
     PULL；POP 模式返回单个 queueId=-1 assignment（allocate4Pop 的集合折叠）。
+    **2.19.42 增强**：Remoting QUERY_ASSIGNMENT CLUSTERING 负载均衡对齐 5.5.1
+    QueryAssignmentProcessor：按 store 中该 group 的 consumerIds 排序，AVG /
+    AVG_BY_CIRCLE 分配队列；BROADCASTING 返回全部队列；未知/空 strategy 空分配。
+    测试用 2 个 heartbeat 注册的 consumer 验证 AVG 将 4 队列均分为 0/1 与 2/3。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

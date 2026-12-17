@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.42 — 2026-12-17 (tag `v2.19.42`)
+
+- Remoting QUERY_ASSIGNMENT 支持 CLUSTERING 的 AVG / AVG_BY_CIRCLE 多客户端
+  负载均衡分配；BROADCASTING 返回全部队列。
+
 ## 2.19.41 — 2026-12-17 (tag `v2.19.41`)
 
 - Remoting QUERY_ASSIGNMENT 遵循持久化 SET_MESSAGE_REQUEST_MODE；默认 PULL，

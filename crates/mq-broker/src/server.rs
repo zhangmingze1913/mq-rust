@@ -5758,7 +5758,7 @@ async fn handle_command(
             let requested_mode = message_request_modes()
                 .lock()
                 .expect("request mode lock")
-                .get(&(topic.clone(), group))
+                .get(&(topic.clone(), group.clone()))
                 .and_then(|entry| entry.get("mode").and_then(|value| value.as_str()))
                 .map(str::to_string);
             // 5.5.1: retry topics are always PULL; otherwise use the persisted
@@ -5786,12 +5786,63 @@ async fn handle_command(
                 .filter(|ids: &Vec<i64>| !ids.is_empty())
                 .unwrap_or_else(|| (0..config.store.queue_nums() as i64).collect());
             queue_ids.sort_unstable();
-            if mode == "POP" {
+            let message_model = field("messageModel");
+            let client_id = field("clientId");
+            let strategy = field("strategyName");
+            let assigned_ids: Vec<i64> = if message_model == "BROADCASTING" {
+                queue_ids
+            } else if mode == "POP" {
                 // 5.5.1 allocate4Pop returns queueId=-1 per queue, which
                 // collapses to one POP assignment per broker in the Set.
-                queue_ids = vec![-1];
-            }
-            let assignments: Vec<serde_json::Value> = queue_ids
+                vec![-1]
+            } else if message_model == "CLUSTERING" && !group.is_empty() && !client_id.is_empty() {
+                // 5.5.1 QueryAssignmentProcessor CLUSTERING load balancing:
+                // AVG / AVG_BY_CIRCLE with cidAll sorted.
+                let mut cids = config.store.consumer_ids(&group);
+                if !client_id.is_empty() && !cids.contains(&client_id) {
+                    cids.push(client_id.clone());
+                }
+                cids.sort();
+                cids.dedup();
+                let index = cids.iter().position(|cid| cid == &client_id);
+                match index {
+                    Some(index) if !cids.is_empty() => {
+                        let count = cids.len();
+                        let total = queue_ids.len();
+                        if strategy == "AVG_BY_CIRCLE" {
+                            queue_ids
+                                .iter()
+                                .enumerate()
+                                .filter(|(slot, _)| slot % count == index)
+                                .map(|(_, queue_id)| *queue_id)
+                                .collect()
+                        } else if strategy.is_empty() || strategy == "AVG" {
+                            let remainder = total % count;
+                            let average = if total <= count {
+                                1
+                            } else if remainder > 0 && index < remainder {
+                                total / count + 1
+                            } else {
+                                total / count
+                            };
+                            let start = if remainder > 0 && index < remainder {
+                                index * average
+                            } else {
+                                index * average + remainder
+                            }
+                            .min(total);
+                            let range = average.min(total.saturating_sub(start));
+                            queue_ids[start..start + range].to_vec()
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    _ => Vec::new(),
+                }
+            } else {
+                queue_ids
+            };
+            let assignments: Vec<serde_json::Value> = assigned_ids
                 .into_iter()
                 .map(|queue_id| {
                     serde_json::json!({
