@@ -194,6 +194,9 @@
     data in settings"）；publishing 逐 topic 校验并注册 producer；subscription 校验
     group 并把 subscriptions 写入 store（供 admin ListSubscription）；校验失败的
     Settings 以 INVALID_ARGUMENT "process client telemetryCommand failed. ..." 结束流。
+    **2.19.48 增强**：gRPC 消费者终止时，若同组无其他 gRPC 消费者且 Remoting
+    consumers 为空，则清理 store 中该组订阅（store.clear_group_subscriptions），
+    避免 ListSubscription 残留离线订阅。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

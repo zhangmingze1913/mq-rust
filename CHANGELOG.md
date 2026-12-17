@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.48 — 2026-12-17 (tag `v2.19.48`)
+
+- 最后一个消费者终止时清理公告订阅；磁盘恢复后性能复测 async 23,234 / sync 9,886。
+
 ## 2.19.47 — 2026-12-17 (tag `v2.19.47`)
 
 - Telemetry Settings 对齐 5.5.1：要求 pub_sub、校验 topic/group、注册 producer 与

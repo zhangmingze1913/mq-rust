@@ -33,6 +33,15 @@ impl BrokerStore {
             .remove(&(group.to_string(), topic.to_string()))
     }
 
+    /// Drop all subscribed topics of a group (used when the last gRPC
+    /// consumer of the group terminates).
+    pub fn clear_group_subscriptions(&self, group: &str) {
+        self.subscriptions
+            .write()
+            .unwrap()
+            .retain(|(existing_group, _), _| existing_group != group);
+    }
+
     /// Apply a lite push-consumer subscription action, mirroring upstream
     /// `LiteSubscriptionAction` (PARTIAL_ADD/REMOVE, COMPLETE_ADD/REMOVE).
     /// Returns the number of lite topics now bound.

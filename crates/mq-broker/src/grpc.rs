@@ -2971,6 +2971,17 @@ impl MessagingService for MessagingSvc {
                     )),
                 }));
             }
+            let other_consumers = self.clients.lock().unwrap().iter().any(|entry| {
+                entry.client_id != client_id
+                    && entry.group == group
+                    && (entry.client_type == messaging::ClientType::PushConsumer as i32
+                        || entry.client_type == messaging::ClientType::SimpleConsumer as i32
+                        || entry.client_type == messaging::ClientType::LitePushConsumer as i32
+                        || entry.client_type == messaging::ClientType::LiteSimpleConsumer as i32)
+            });
+            if !other_consumers && self.store.consumer_ids(group).is_empty() {
+                self.store.clear_group_subscriptions(group);
+            }
         } else if client_type != messaging::ClientType::Producer as i32 {
             return Ok(Response::new(messaging::NotifyClientTerminationResponse {
                 status: Some(grpc_status(
