@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.33 — 2026-12-17 (tag `v2.19.33`)
+
+- ChangeInvisibleDuration 对已 ACK/未知租约返回 INTERNAL_SERVER_ERROR，不再复活
+  invisible 状态。
+
 ## 2.19.32 — 2026-12-17 (tag `v2.19.32`)
 
 - gRPC AckMessage 顶层 status 对齐 5.5.1：按 entry code 得到单 code /

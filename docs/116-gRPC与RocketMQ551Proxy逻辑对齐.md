@@ -136,6 +136,9 @@
     AckMessageActivity.setAckResponseStatus：entries 为空返回
     INTERNAL_SERVER_ERROR；所有 entry code 相同则顶层为该 code；不同则返回
     MULTIPLE_RESULTS。测试断言无效 receipt handle 同时反映在 entry 与顶层。
+    **2.19.33 增强**：ChangeInvisibleDuration 对已确认/不存在 POP 租约的 receipt
+    handle 不再复活 invisible 状态，返回 INTERNAL_SERVER_ERROR
+    "changeInvisibleDuration failed: status is abnormal"（5.5.1 行为）。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

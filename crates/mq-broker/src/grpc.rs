@@ -2621,13 +2621,17 @@ impl MessagingService for MessagingSvc {
             }) {
                 entry.visible_at = deadline;
             } else {
-                invisible.push(InvisibleEntry {
-                    group,
-                    topic,
-                    queue_id,
-                    offset,
-                    visible_at: deadline,
-                });
+                // 5.5.1 changeInvisibleDuration returns INTERNAL_SERVER_ERROR
+                // when the POP lease / receipt handle is no longer active.
+                return Ok(Response::new(
+                    messaging::ChangeInvisibleDurationResponse {
+                        status: Some(grpc_status(
+                            messaging::Code::InternalServerError,
+                            "changeInvisibleDuration failed: status is abnormal",
+                        )),
+                        receipt_handle: request.receipt_handle,
+                    },
+                ));
             }
         }
         // A retried message becomes deliverable without a new append, so wake
