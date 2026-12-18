@@ -15,6 +15,7 @@ use mq_broker::grpc::messaging::{
     ChangeInvisibleDurationRequest, ChangeLogLevelRequest, ClientType, Code,
     DeleteSubscriptionRequest, DescribeGroupAccumulationRequest, DescribeSubscriptionRequest,
     DescribeTopicStatusRequest, EndTransactionRequest, ForwardMessageToDeadLetterQueueRequest,
+    FilterExpression, FilterType,
     GetConsumerRunningInfoRequest, GetOffsetRequest, GetProxyRuntimeStatsRequest,
     GetTopicRouteRequest, HeartbeatRequest, ListConsumerConnectionRequest, ListMessageRequest,
     ListSubscriptionRequest, Message, MessageQueue, MessageType, NotifyClientTerminationRequest,
@@ -4615,6 +4616,10 @@ fn grpc_validation_codes_match_rocketmq_5_5_1() {
         response.status.as_ref().unwrap().code,
         Code::IllegalMessageTag as i32
     );
+    assert_eq!(
+        response.status.as_ref().unwrap().message,
+        "tag cannot contain '|'"
+    );
 
     // Delay beyond one day -> ILLEGAL_DELIVERY_TIME.
     let now_ms = mq_common::now_ms();
@@ -4677,10 +4682,49 @@ fn grpc_validation_codes_match_rocketmq_5_5_1() {
     while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
         if let Some(Content::Status(status)) = frame.content {
             assert_eq!(status.code, Code::IllegalInvisibleTime as i32);
+            assert_eq!(status.message, "the invisibleTime is too small. min is 10000");
             saw_invisible_code = true;
         }
     }
     assert!(saw_invisible_code, "expected ILLEGAL_INVISIBLE_TIME status");
+
+    // Receive invisible time above the 5.5.1 maximum (12h).
+    let mut stream = runtime
+        .block_on(client.receive_message(receive("grpc-valid-group", 13 * 3600)))
+        .expect("receive long invisible")
+        .into_inner();
+    let mut saw_invisible_large = false;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Status(status)) = frame.content {
+            assert_eq!(status.code, Code::IllegalInvisibleTime as i32);
+            assert_eq!(
+                status.message,
+                "the invisibleTime is too large. max is 43200000"
+            );
+            saw_invisible_large = true;
+        }
+    }
+    assert!(saw_invisible_large, "expected large ILLEGAL_INVISIBLE_TIME");
+
+    // 5.5.1 FilterAPI: SQL with an empty expression is rejected.
+    let mut sql_empty = receive("grpc-valid-group", 60);
+    sql_empty.filter_expression = Some(FilterExpression {
+        r#type: FilterType::Sql as i32,
+        expression: String::new(),
+    });
+    let mut stream = runtime
+        .block_on(client.receive_message(sql_empty))
+        .expect("receive sql empty")
+        .into_inner();
+    let mut saw_filter_error = false;
+    while let Some(frame) = runtime.block_on(stream.message()).expect("stream") {
+        if let Some(Content::Status(status)) = frame.content {
+            assert_eq!(status.code, Code::IllegalFilterExpression as i32);
+            assert_eq!(status.message, "Expression can't be null! SQL92");
+            saw_filter_error = true;
+        }
+    }
+    assert!(saw_filter_error, "expected ILLEGAL_FILTER_EXPRESSION");
 
     // System consumer group -> ILLEGAL_CONSUMER_GROUP.
     let mut stream = runtime

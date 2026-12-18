@@ -232,6 +232,9 @@
     TAG 不再拒绝单竖线/空片段/控制字符（按 `||` 分割、trim、丢弃空片段后匹配）；
     仅 SQL 空表达式返回 ILLEGAL_FILTER_EXPRESSION "Expression can't be null! SQL92"；
     空串与精确 "*" 视为 SUB_ALL，匹配时不再 trim 整个表达式（保留 5.5.1 空格语义）。
+    **2.19.63 增强**：grpc_messaging 增加精确断言：非法 tag 的
+    "tag cannot contain '|'"；InvisibleTime 过小/过大分别匹配 5.5.1 文案；
+    SQL 空过滤表达式返回 "Expression can't be null! SQL92"。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

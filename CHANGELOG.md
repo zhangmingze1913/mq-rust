@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.63 — 2026-12-18 (tag `v2.19.63`)
+
+- grpc_messaging 增加 5.5.1 精确错误文案断言（tag/InvisibleTime/SQL 空表达式）。
+
 ## 2.19.62 — 2026-12-18 (tag `v2.19.62`)
 
 - sharded commitlog 直写路径复用线程本地 frame 缓冲（append_buffered）；标准套件
