@@ -347,7 +347,6 @@ impl BrokerStore {
         self.topic_message_types.write().unwrap().remove(topic);
         self.topics.write().unwrap().remove(topic);
         self.message_indexes
-            .write()
             .by_id
             .retain(|_, (t, _, _)| t != topic);
         for dedup in &self.dedup {

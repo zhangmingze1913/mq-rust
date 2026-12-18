@@ -4,7 +4,7 @@ use super::*;
 
 impl BrokerStore {
     pub(super) fn ensure_lazy_id_index(&self) {
-        if !self.lazy || !self.message_indexes.read().by_id.is_empty() {
+        if !self.lazy || !self.message_indexes.by_id.is_empty() {
             return;
         }
         // Decode the commitlog once to map physical offset -> msg id, then walk
@@ -30,8 +30,7 @@ impl BrokerStore {
                 }
             });
         }
-        let mut indexes = self.message_indexes.write();
-        let index = &mut indexes.by_id;
+        let index = &self.message_indexes.by_id;
         for name in self.topic_names() {
             let Some(topic_lock) = self.topics.read().unwrap().get(&name).cloned() else {
                 continue;
@@ -83,7 +82,7 @@ impl BrokerStore {
         self.ensure_lazy_id_index();
         let started = Instant::now();
         let (topic, queue_id, queue_offset) =
-            self.message_indexes.read().by_id.get(msg_id).cloned()?;
+            self.message_indexes.by_id.get(msg_id)?;
         if self.lazy {
             let (messages, _, _) = self.read(&topic, queue_id, queue_offset, 1).ok()?;
             return messages.into_iter().next();
@@ -101,7 +100,7 @@ impl BrokerStore {
 
     pub fn message_meta_by_id(&self, msg_id: &str) -> Option<MessageMeta> {
         let (topic, queue_id, queue_offset) =
-            self.message_indexes.read().by_id.get(msg_id).cloned()?;
+            self.message_indexes.by_id.get(msg_id)?;
         let topic_lock = self.topics.read().unwrap().get(&topic).cloned()?;
         let topic_lock = topic_lock.read().unwrap();
         let queue = topic_lock.queues.get(queue_id as usize)?;
@@ -247,11 +246,7 @@ impl BrokerStore {
 
     pub(super) fn message_by_physical(&self, physical_offset: i64) -> Option<StoredMessage> {
         if !self.lazy
-            && !self
-                .message_indexes
-                .read()
-                .by_physical
-                .contains_key(&physical_offset)
+            && !self.message_indexes.by_physical.contains_key(&physical_offset)
         {
             // Single SEND appends skip the by_physical map to keep the hot path
             // small; resolve rare physical-offset lookups from the in-memory
@@ -274,11 +269,7 @@ impl BrokerStore {
             return found;
         }
         if self.lazy
-            || !self
-                .message_indexes
-                .read()
-                .by_physical
-                .contains_key(&physical_offset)
+            || !self.message_indexes.by_physical.contains_key(&physical_offset)
         {
             // No physical index in lazy mode: scan the CQ tables for the entry
             // that points at this commitlog offset, then read it on demand.
@@ -324,12 +315,8 @@ impl BrokerStore {
             }
             return None;
         }
-        let (topic, queue_id, queue_offset) = self
-            .message_indexes
-            .read()
-            .by_physical
-            .get(&physical_offset)
-            .cloned()?;
+        let (topic, queue_id, queue_offset) =
+            self.message_indexes.by_physical.get(&physical_offset)?;
         let topic = self.topics.read().unwrap().get(&topic).cloned()?;
         let topic = topic.read().unwrap();
         let queue = topic.queues.get(queue_id as usize)?;
@@ -491,7 +478,7 @@ impl BrokerStore {
 
     pub fn find_by_msg_id(&self, msg_id: &str) -> Option<StoredMessage> {
         if let Some((topic, queue_id, offset)) =
-            self.message_indexes.read().by_id.get(msg_id).cloned()
+            self.message_indexes.by_id.get(msg_id)
         {
             if let Some(topic) = self.topics.read().unwrap().get(&topic).cloned() {
                 let topic = topic.read().unwrap();

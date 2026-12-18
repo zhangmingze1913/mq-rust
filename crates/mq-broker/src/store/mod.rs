@@ -671,10 +671,107 @@ thread_local! {
 
 /// Message id and physical-offset lookups share one lock: every append has to
 /// update both, so a single acquisition halves the lock traffic on the hot path.
+const INDEX_SHARDS: usize = 16;
+
+struct ShardedMap<K, V> {
+    shards: Vec<parking_lot::RwLock<HashMap<K, V>>>,
+}
+
+impl<K, V> Default for ShardedMap<K, V> {
+    fn default() -> Self {
+        Self {
+            shards: (0..INDEX_SHARDS)
+                .map(|_| parking_lot::RwLock::new(HashMap::new()))
+                .collect(),
+        }
+    }
+}
+
+impl<K: std::hash::Hash + Eq + Clone, V: Clone> ShardedMap<K, V> {
+    fn shard<Q: std::hash::Hash + ?Sized>(&self, key: &Q) -> usize {
+        use std::hash::Hasher;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut hasher);
+        (hasher.finish() as usize) % self.shards.len()
+    }
+
+    fn insert(&self, key: K, value: V) -> Option<V> {
+        self.shards[self.shard(&key)].write().insert(key, value)
+    }
+
+    fn get<Q: std::hash::Hash + Eq + ?Sized>(&self, key: &Q) -> Option<V>
+    where
+        K: std::borrow::Borrow<Q>,
+    {
+        self.shards[self.shard(key)].read().get(key).cloned()
+    }
+
+    fn contains_key(&self, key: &K) -> bool {
+        self.shards[self.shard(key)].read().contains_key(key)
+    }
+
+    fn len(&self) -> usize {
+        self.shards
+            .iter()
+            .map(|shard| shard.read().len())
+            .sum()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.shards.iter().all(|shard| shard.read().is_empty())
+    }
+
+    fn clear(&self) {
+        for shard in &self.shards {
+            shard.write().clear();
+        }
+    }
+
+    fn reserve(&self, additional: usize) {
+        let per_shard = additional.div_ceil(self.shards.len());
+        for shard in &self.shards {
+            shard.write().reserve(per_shard);
+        }
+    }
+
+    fn capacity(&self) -> usize {
+        self.shards
+            .iter()
+            .map(|shard| shard.read().capacity())
+            .sum()
+    }
+
+    fn retain(&self, mut predicate: impl FnMut(&K, &V) -> bool) {
+        for shard in &self.shards {
+            shard.write().retain(|key, value| predicate(key, value));
+        }
+    }
+
+    fn replace(&self, source: HashMap<K, V>) {
+        self.clear();
+        for (key, value) in source {
+            self.insert(key, value);
+        }
+    }
+
+    fn all(&self) -> Vec<(K, V)> {
+        let mut out = Vec::new();
+        for shard in &self.shards {
+            out.extend(
+                shard
+                    .read()
+                    .iter()
+                    .map(|(key, value)| ((*key).clone(), value.clone())),
+            );
+        }
+        out
+    }
+}
+
 #[derive(Default)]
 struct MessageIndexMaps {
-    by_id: HashMap<String, (String, i32, i64)>,
-    by_physical: HashMap<i64, (String, i32, i64)>,
+    by_id: ShardedMap<String, (String, i32, i64)>,
+    by_physical: ShardedMap<i64, (String, i32, i64)>,
 }
 
 mod admin;
@@ -742,7 +839,7 @@ pub struct BrokerStore {
     op_done: RwLock<std::collections::HashSet<String>>,
     dedup: Vec<Mutex<DedupMap>>,
     retry_counts: RwLock<HashMap<String, i32>>,
-    message_indexes: parking_lot::RwLock<MessageIndexMaps>,
+    message_indexes: MessageIndexMaps,
     time_index: parking_lot::RwLock<TimeIndex>,
     index_log: Option<Arc<Mutex<CommitLog>>>,
     index_log_tx: Option<SyncSender<Vec<Vec<u8>>>>,
@@ -877,7 +974,7 @@ impl BrokerStore {
             op_done: RwLock::new(std::collections::HashSet::new()),
             dedup: (0..16).map(|_| Mutex::new(HashMap::new())).collect(),
             retry_counts: RwLock::new(HashMap::new()),
-            message_indexes: parking_lot::RwLock::new(MessageIndexMaps::default()),
+            message_indexes: MessageIndexMaps::default(),
             time_index: parking_lot::RwLock::new(HashMap::new()),
             index_log: None,
             index_log_tx: None,
@@ -1291,7 +1388,7 @@ impl BrokerStore {
             op_done: RwLock::new(std::collections::HashSet::new()),
             dedup: (0..16).map(|_| Mutex::new(HashMap::new())).collect(),
             retry_counts: RwLock::new(HashMap::new()),
-            message_indexes: parking_lot::RwLock::new(MessageIndexMaps::default()),
+            message_indexes: MessageIndexMaps::default(),
             time_index: parking_lot::RwLock::new(HashMap::new()),
             index_log: Some(Arc::new(Mutex::new(index_log))),
             index_log_tx: None,
@@ -1403,7 +1500,7 @@ impl BrokerStore {
         // A clean log (every record decodes and no duplicate ids) already
         // matches the rebuilt map, so rewriting it at boot is pure work.
         let index_log_clean = index_records_bad == 0 && index.len() == index_records_total;
-        store.message_indexes.write().by_id = index;
+        store.message_indexes.by_id.replace(index);
         let topics: Vec<_> = store.topics.read().unwrap().values().cloned().collect();
         let mut physical = HashMap::new();
         if topics.len() > 1 {
@@ -1449,7 +1546,7 @@ impl BrokerStore {
                 }
             }
         }
-        store.message_indexes.write().by_physical = physical;
+        store.message_indexes.by_physical.replace(physical);
         for payload in offset_records {
             if let Ok((group, topic, queue_id, offset)) =
                 serde_json::from_slice::<(String, String, i32, i64)>(&payload)
@@ -1923,7 +2020,7 @@ impl BrokerStore {
                     }
                 }
                 if !updated.is_empty() {
-                    let mut indexes = self.message_indexes.write();
+                    let indexes = &self.message_indexes;
                     for (msg_id, offset) in updated {
                         indexes
                             .by_id
@@ -2460,12 +2557,10 @@ impl BrokerStore {
                 log.truncate()?;
                 let entries: Vec<_> = self
                     .message_indexes
-                    .read()
                     .by_id
-                    .iter()
-                    .map(|(id, (topic, queue, offset))| {
-                        (id.clone(), topic.clone(), *queue, *offset)
-                    })
+                    .all()
+                    .into_iter()
+                    .map(|(id, (topic, queue, offset))| (id, topic, queue, offset))
                     .collect();
                 for entry in entries {
                     let payload = encode_index_record(&entry.0, &entry.1, entry.2, entry.3);

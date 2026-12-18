@@ -118,7 +118,7 @@ impl BrokerStore {
         let maps_started = Instant::now();
         {
             let lock_started = Instant::now();
-            let mut indexes = self.message_indexes.write();
+            let indexes = &self.message_indexes;
             INDEX_MAP_LOCK_US.fetch_add(
                 lock_started.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
@@ -389,7 +389,7 @@ impl BrokerStore {
         }
         if record_indexes {
             let maps_started = Instant::now();
-            let mut indexes = self.message_indexes.write();
+            let indexes = &self.message_indexes;
             indexes.by_id.insert(
                 msg.msg_id.clone(),
                 (msg.topic.clone(), msg.queue_id, msg.queue_offset),

@@ -227,3 +227,18 @@ mq-rs 在吞吐与稳定性上不低于官方 5.5.1。
   相比 2.19.64 的 index_file 13.0µs、index_log 9.4µs 下降；
 - 标准套件：async 21,079 / **24,691** / 24,963（中位 **24,691**，单轮仍有 >25k
   记录），sync 9,814 / 9,021 / 10,178（中位 **9,814**），failed=0（宿主波动明显）。
+
+## 18. 2.19.66 消息索引分片（async 中位超过 25k）
+
+- `MessageIndexMaps.by_id/by_physical` 从单个 `RwLock<HashMap>` 改为 16 分片
+  `ShardedMap`（每片独立 `parking_lot::RwLock`），发送热路径只锁一个 by_id 分片；
+- 启动构建/替换索引改为 `replace`，查询按 key hash 定位分片；物理偏移查询语义
+  与 2.19.64 的 last-match 回退保持一致；
+- 验证：workspace **470 passed / 0 failed**，clippy 通过；Java gRPC 矩阵
+  5.2.2 **8/8**、5.0.5 **8/8**；
+- 单轮 async 55k：**28,090 TPS**，append 平均 **79.2µs**（register 47.9µs；
+  index_maps **6.4µs**，较 2.19.65 的 16.8µs 明显下降）；
+- 标准套件（release，8 线程，1024B，queues 4）：
+  - async **25,694 / 26,567 / 25,523**（中位 **25,694**，全部单轮 >25k）；
+  - sync **11,792 / 11,541 / 9,579**（中位 **11,541**，中位 >10k）；
+  - failed=0。
