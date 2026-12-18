@@ -91,6 +91,50 @@ fn lite_subscription_actions() {
     assert!(store.lite_subscriptions("cg", "bind").is_empty());
     assert_eq!(store.lite_subscription_count(), 0);
 
+    // Same client switching bind topic: topics live under the requested bind,
+    // while the client's group identity stays the first group; COMPLETE_REMOVE
+    // clears every bind of the client.
+    assert_eq!(
+        store.sync_lite_subscription_for_client(
+            "switch-client",
+            "switch-group",
+            "bind-a",
+            "PARTIAL_ADD",
+            &topics(&["a"])
+        ),
+        1
+    );
+    assert_eq!(
+        store.sync_lite_subscription_for_client(
+            "switch-client",
+            "switch-group",
+            "bind-b",
+            "PARTIAL_ADD",
+            &topics(&["b"])
+        ),
+        2
+    );
+    assert_eq!(
+        store.lite_subscriptions("switch-group", "bind-a"),
+        vec!["a".to_string()]
+    );
+    assert_eq!(
+        store.lite_subscriptions("switch-group", "bind-b"),
+        vec!["b".to_string()]
+    );
+    assert_eq!(
+        store.sync_lite_subscription_for_client(
+            "switch-client",
+            "switch-group",
+            "bind-b",
+            "COMPLETE_REMOVE",
+            &[]
+        ),
+        0
+    );
+    assert!(store.lite_subscriptions("switch-group", "bind-a").is_empty());
+    assert!(store.lite_subscriptions("switch-group", "bind-b").is_empty());
+
     // gRPC client-owned subscriptions: removing one owner keeps the topic for
     // the other, removing the last owner drops it.
     store.set_client_subscriptions(

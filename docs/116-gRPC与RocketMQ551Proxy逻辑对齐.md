@@ -238,6 +238,10 @@
     **2.19.72 增强**：EndTransaction UNKNOWN resolution 对齐 5.5.1：half 存在时
     按 one-way NOT_TYPE 语义返回 OK 且保持 pending，不存在时返回 NOT_FOUND；
     不再直接返回 BAD_REQUEST。
+    **2.19.73 增强**：Lite client 订阅按 bind topic 分别保存 lite 集合并保持
+    首次 group 身份；切换 bind 时新 lite 归入请求 bind，组级并集重建；
+    COMPLETE_REMOVE 清理该 client 所有 bind，COMPLETE_ADD 替换整个 client 集合，
+    对齐 5.5.1 client2Subscription / lmqName 语义。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

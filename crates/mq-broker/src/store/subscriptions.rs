@@ -1,6 +1,7 @@
 //! Subscription, consumer and producer registries.
 
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 impl BrokerStore {
     pub fn register_subscription(
@@ -191,59 +192,76 @@ impl BrokerStore {
         };
         let mut clients = self.lite_client_subscriptions.write().unwrap();
         let mut subscriptions = self.lite_subscriptions.write().unwrap();
-        let (effective_group, effective_bind) = clients
+        let effective_group = clients
             .get(&client_key)
-            .map(|(existing_group, existing_bind, _)| {
-                (existing_group.clone(), existing_bind.clone())
-            })
-            .unwrap_or_else(|| (group.to_string(), bind_topic.to_string()));
-        let old: std::collections::BTreeSet<String> = clients
-            .get(&client_key)
-            .map(|(_, _, topics)| topics.clone())
-            .unwrap_or_default();
-        let mut new = old.clone();
+            .map(|(existing_group, _)| existing_group.clone())
+            .unwrap_or_else(|| group.to_string());
         match action {
-            "PARTIAL_ADD" => new.extend(lite_topics.iter().cloned()),
+            "PARTIAL_ADD" => {
+                let entry = clients
+                    .entry(client_key.clone())
+                    .or_insert_with(|| (effective_group.clone(), BTreeMap::new()));
+                entry
+                    .1
+                    .entry(bind_topic.to_string())
+                    .or_default()
+                    .extend(lite_topics.iter().cloned());
+            }
             "PARTIAL_REMOVE" => {
-                for topic in lite_topics {
-                    new.remove(topic);
+                if let Some((_, binds)) = clients.get_mut(&client_key) {
+                    if let Some(set) = binds.get_mut(bind_topic) {
+                        for topic in lite_topics {
+                            set.remove(topic);
+                        }
+                        if set.is_empty() {
+                            binds.remove(bind_topic);
+                        }
+                    }
                 }
             }
             "COMPLETE_ADD" => {
-                new.clear();
-                new.extend(lite_topics.iter().cloned());
+                let entry = clients
+                    .entry(client_key.clone())
+                    .or_insert_with(|| (effective_group.clone(), BTreeMap::new()));
+                entry.1.clear();
+                entry
+                    .1
+                    .entry(bind_topic.to_string())
+                    .or_default()
+                    .extend(lite_topics.iter().cloned());
             }
-            "COMPLETE_REMOVE" => new.clear(),
+            "COMPLETE_REMOVE" => {
+                clients.remove(&client_key);
+            }
             _ => {}
         }
-        if action == "COMPLETE_REMOVE" {
-            clients.remove(&client_key);
-        } else {
-            clients.insert(
-                client_key.clone(),
-                (effective_group.clone(), effective_bind.clone(), new.clone()),
-            );
-        }
-        let group_key = (effective_group.clone(), effective_bind);
-        let group_entry = subscriptions.entry(group_key.clone()).or_default();
-        for topic in old.difference(&new) {
-            let still_used = clients.values().any(|(existing_group, existing_bind, topics)| {
-                existing_group == &effective_group
-                    && existing_bind == &group_key.1
-                    && topics.contains(topic)
-            });
-            if !still_used {
-                group_entry.remove(topic);
+        // Rebuild this group's bind -> lite union from per-client per-bind
+        // ownership. This makes group/bind switches behave like 5.5.1 lmqName
+        // sets (the client's group stays the first group, topics are tracked
+        // under the requested bind topic) and makes COMPLETE_REMOVE clean every
+        // bind without touching other clients.
+        let mut group_binds: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (existing_group, binds) in clients.values() {
+            if existing_group != &effective_group {
+                continue;
+            }
+            for (bind, topics) in binds {
+                group_binds
+                    .entry(bind.clone())
+                    .or_default()
+                    .extend(topics.iter().cloned());
             }
         }
-        for topic in new.difference(&old) {
-            group_entry.insert(topic.clone());
+        subscriptions.retain(|(existing_group, _), _| existing_group != &effective_group);
+        for (bind, topics) in group_binds {
+            if !topics.is_empty() {
+                subscriptions.insert((effective_group.clone(), bind), topics);
+            }
         }
-        let len = new.len();
-        if group_entry.is_empty() {
-            subscriptions.remove(&group_key);
-        }
-        len
+        clients
+            .get(&client_key)
+            .map(|(_, binds)| binds.values().map(|set| set.len()).sum())
+            .unwrap_or(0)
     }
 
     /// Union of lite topics across every bind topic for a group.
@@ -293,7 +311,7 @@ impl BrokerStore {
             .read()
             .unwrap()
             .values()
-            .map(|(_, _, topics)| topics.len())
+            .map(|(_, binds)| binds.values().map(|set| set.len()).sum::<usize>())
             .sum()
     }
 

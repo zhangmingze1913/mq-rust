@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.73 — 2026-12-19 (tag `v2.19.73`)
+
+- Lite client 订阅按 bind topic 保存并支持切换/COMPLETE_REMOVE 清理，对齐 5.5.1。
+
 ## 2.19.72 — 2026-12-19 (tag `v2.19.72`)
 
 - EndTransaction UNKNOWN resolution 对齐 5.5.1：half 存在时返回 OK 且保持 pending。

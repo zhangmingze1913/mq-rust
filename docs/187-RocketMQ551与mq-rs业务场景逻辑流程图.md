@@ -332,7 +332,7 @@ flowchart TD
 **对齐/差异注记**
 - 配额：客户端默认 2000 + 300/组，broker 活跃配额 `MQ_LITE_MAX_SUBSCRIPTIONS` 默认 100000；
 - LMQ 命名与 `%LMQ%$<bind>$<lite>` 隔离按 5.5.1；
-- 已知剩余差异：同一 client 连续切换 group/bind topic 的极端边界，mq-rs 以首次绑定为 client 身份，5.5.1 `client2Subscription` 存在混合 group/lmq 语义。
+- **对齐说明（2.19.73）**：client 以首次 group 为身份，lite topic 按请求 bind 分别保存；切换 bind 后新 lite 归入新 bind，组级并集重建；COMPLETE_REMOVE 清理该 client 所有 bind，COMPLETE_ADD 替换整个 client 集合，对应 5.5.1 `client2Subscription` / lmqName 语义。
 
 ---
 
@@ -549,9 +549,8 @@ flowchart TD
 ### 已知剩余差异/说明
 
 1. 少量顶层错误消息文案仍有措辞差异（错误码一致）；
-2. Lite 客户端连续切换 group/bind topic 的极端语义与 5.5.1 `client2Subscription` 的首次绑定行为存在细差；
-3. per-topic `readQueueNums/writeQueueNums` 仍由 broker 级 queue_nums 统一表示；
-4. 物理偏移查询在单条 SEND 后不命中内存索引时回退内存队列扫描；
-5. 官方 5.5.1 proxy 的 Java/Node/Go/C# 基线已完成；Python Receive 触发官方 proxy Settings NPE（mq-rs 30/30 正常），Rust 5.0.0 TLS 未实现。
+2. per-topic `readQueueNums/writeQueueNums` 仍由 broker 级 queue_nums 统一表示；
+3. 物理偏移查询在单条 SEND 后不命中内存索引时回退内存队列扫描；
+4. 官方 5.5.1 proxy 的 Java/Node/Go/C# 基线已完成；Python Receive 触发官方 proxy Settings NPE（mq-rs 30/30 正常），Rust 5.0.0 TLS 未实现。
 
 > 文中的流程图为逻辑级说明；性能数值与对比条件见 `docs/115`、`docs/117`、`docs/184`、`docs/186`。

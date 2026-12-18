@@ -794,7 +794,10 @@ mod tests;
 
 /// Broker store: topics/queues, CommitLog, ConsumeQueue, indexes and offsets.
 /// Broker 存储：topic/queue 元数据、CommitLog、ConsumeQueue、索引与消费位点。
-type LiteClientSubscription = (String, String, std::collections::BTreeSet<String>);
+type LiteClientSubscription = (
+    String,
+    std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+);
 type ClientSubscriptionList = Vec<(String, String)>;
 type ClientSubscriptionKey = (String, String);
 type ClientSubscriptionMap = HashMap<ClientSubscriptionKey, ClientSubscriptionList>;
