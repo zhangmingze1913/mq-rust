@@ -360,11 +360,17 @@ impl BrokerStore {
         // not be able to write entries in a different order than the offsets
         // assigned under this lock.
         if !defer_cq {
+            let cq_started = Instant::now();
             self.append_cq(&msg, encoded_len);
+            APPEND_CQ_US.fetch_add(
+                cq_started.elapsed().as_micros() as u64,
+                Ordering::Relaxed,
+            );
         }
         drop(queue);
         drop(topic);
         if record_dedup {
+            let dedup_started = Instant::now();
             let mut dedup = self.dedup[shard].lock().unwrap();
             match dedup.get_mut(msg.topic.as_str()) {
                 Some(ids) => {
@@ -376,16 +382,21 @@ impl BrokerStore {
                     dedup.insert(msg.topic.clone(), ids);
                 }
             }
+            APPEND_DEDUP_US.fetch_add(
+                dedup_started.elapsed().as_micros() as u64,
+                Ordering::Relaxed,
+            );
         }
         if record_indexes {
+            let maps_started = Instant::now();
             let mut indexes = self.message_indexes.write();
             indexes.by_id.insert(
                 msg.msg_id.clone(),
                 (msg.topic.clone(), msg.queue_id, msg.queue_offset),
             );
-            indexes.by_physical.insert(
-                msg.physical_offset,
-                (msg.topic.clone(), msg.queue_id, msg.queue_offset),
+            INDEX_MAPS_US.fetch_add(
+                maps_started.elapsed().as_micros() as u64,
+                Ordering::Relaxed,
             );
         }
         if record_indexes
@@ -394,6 +405,7 @@ impl BrokerStore {
             && !msg.topic.starts_with("RMQ_SYS_")
         {
             if let Some(index) = &self.index_file {
+                let index_started = Instant::now();
                 let timestamp = if msg.born_timestamp > 0 {
                     msg.born_timestamp
                 } else {
@@ -412,14 +424,23 @@ impl BrokerStore {
                 if let Err(err) = index.put_many(&entries) {
                     tracing::warn!(error = %err, "append index file failed");
                 }
+                INDEX_FILE_US.fetch_add(
+                    index_started.elapsed().as_micros() as u64,
+                    Ordering::Relaxed,
+                );
             }
         }
         if record_indexes {
             if let Some(log) = self.index_log.as_ref().filter(|_| self.index_log_enabled) {
+                let log_started = Instant::now();
                 let payload =
                     encode_index_record(&msg.msg_id, &msg.topic, msg.queue_id, msg.queue_offset);
                 let mut log = log.lock().unwrap();
                 let _ = log.append(&payload);
+                INDEX_LOG_US.fetch_add(
+                    log_started.elapsed().as_micros() as u64,
+                    Ordering::Relaxed,
+                );
             }
         }
         if self.replica_active.load(Ordering::Relaxed) {

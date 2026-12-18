@@ -196,3 +196,19 @@ mq-rs 在吞吐与稳定性上不低于官方 5.5.1。
   （中位 **23,234**），sync 9,488 / 9,662 / 9,794（中位 **9,662**），failed=0；
 - 单轮 async 55k 指标：send append 平均 **87.8µs**（register 46.8µs），
   较 2.19.61 干净环境同项 142µs 明显改善（宿主状态亦有改善）。
+
+## 16. 2.19.64 单条发送路径索引优化与细粒度指标
+
+- 新增单条 SEND 路径的细粒度指标（`/raft/state` 的 `append_cq_us`、
+  `append_dedup_us`，以及 index_maps/index_file/index_log 的累计值），用于定位
+  register 阶段热点；`scripts/bench-mqrust.sh` 的指标过滤已包含这些字段；
+- 单条 SEND 不再维护 `message_indexes.by_physical`（保留 by_id），减少一次全局
+  写锁下的 HashMap 插入与 String clone；罕见的物理偏移查询回退到内存队列扫描
+  （lazy 模式仍扫描 CQ）；批量路径保持原行为；
+- 验证：workspace 470 passed / 0 failed，clippy 通过；Java gRPC 矩阵 5.2.2 8/8、
+  5.0.5 8/8；
+- 标准套件（release，8 线程，1024B，queues 4）：async 24,131 / 22,810 / 26,853
+  （中位 **24,131**，单轮超 25k），sync **11,751 / 11,834 / 11,527**（中位
+  **11,751**，稳定超过 10k 且超过历史 10,947），failed=0；
+- 单轮 async 55k：25,549 TPS；append 平均 84.9µs（register 47.1µs；其中
+  index_maps 10.3µs、index_file 13.0µs、index_log 9.4µs、cq 2.6µs、dedup 1.1µs）。

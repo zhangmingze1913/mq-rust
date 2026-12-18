@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.64 — 2026-12-18 (tag `v2.19.64`)
+
+- 单条 SEND 跳过 by_physical 内存索引并增加子阶段指标；标准套件 sync 中位 11,751，
+  async 中位 24,131（单轮 26,853）。
+
 ## 2.19.63 — 2026-12-18 (tag `v2.19.63`)
 
 - grpc_messaging 增加 5.5.1 精确错误文案断言（tag/InvisibleTime/SQL 空表达式）。

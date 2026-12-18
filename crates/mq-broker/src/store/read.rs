@@ -246,7 +246,40 @@ impl BrokerStore {
     }
 
     pub(super) fn message_by_physical(&self, physical_offset: i64) -> Option<StoredMessage> {
-        if self.lazy {
+        if !self.lazy
+            && !self
+                .message_indexes
+                .read()
+                .by_physical
+                .contains_key(&physical_offset)
+        {
+            // Single SEND appends skip the by_physical map to keep the hot path
+            // small; resolve rare physical-offset lookups from the in-memory
+            // queue view.
+            let mut found = None;
+            for name in self.topic_names() {
+                let Some(topic_lock) = self.topics.read().unwrap().get(&name).cloned() else {
+                    continue;
+                };
+                let topic = topic_lock.read().unwrap();
+                for queue_lock in &topic.queues {
+                    let queue = queue_lock.read().unwrap();
+                    for msg in &queue.messages {
+                        if msg.physical_offset == physical_offset {
+                            found = Some(msg.clone());
+                        }
+                    }
+                }
+            }
+            return found;
+        }
+        if self.lazy
+            || !self
+                .message_indexes
+                .read()
+                .by_physical
+                .contains_key(&physical_offset)
+        {
             // No physical index in lazy mode: scan the CQ tables for the entry
             // that points at this commitlog offset, then read it on demand.
             let target = physical_offset.max(0) as u64;

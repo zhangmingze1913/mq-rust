@@ -113,6 +113,17 @@ static WRITER_BATCH_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 static WRITER_BATCH_JOBS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static APPEND_WRITER_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static APPEND_REGISTER_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static APPEND_CQ_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static APPEND_DEDUP_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// (CQ append, dedup insert) time accumulated by single SEND appends.
+pub fn append_subphase_stats() -> (u64, u64) {
+    use std::sync::atomic::Ordering;
+    (
+        APPEND_CQ_US.load(Ordering::Relaxed),
+        APPEND_DEDUP_US.load(Ordering::Relaxed),
+    )
+}
 
 /// (batch calls, jobs coalesced) for the commitlog writer.
 pub fn writer_batch_stats() -> (u64, u64) {
