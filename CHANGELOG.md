@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.69 — 2026-12-19 (tag `v2.19.69`)
+
+- 新增 docs/187：RocketMQ 5.5.1 与 mq-rs 13 个业务场景并列逻辑流程图。
+
 ## 2.19.68 — 2026-12-19 (tag `v2.19.68`)
 
 - 补充官方 5.5.1 proxy 对比：Java Perf5 数据、Python 客户端 Settings NPE 行为。
