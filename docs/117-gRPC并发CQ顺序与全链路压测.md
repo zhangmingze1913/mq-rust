@@ -242,3 +242,16 @@ mq-rs 在吞吐与稳定性上不低于官方 5.5.1。
   - async **25,694 / 26,567 / 25,523**（中位 **25,694**，全部单轮 >25k）；
   - sync **11,792 / 11,541 / 9,579**（中位 **11,541**，中位 >10k）；
   - failed=0。
+
+## 19. 2.19.67 官方 5.5.1 Proxy 同机 Perf5 对比
+
+- 新增 `tools/java-matrix5/run-official-perf.sh`：启动官方 5.5.1 namesrv +
+  broker + proxy（TLS test mode）、创建 topic/group，用同一 Java 5.2.2 Perf5
+  客户端发送/接收/ACK 后清理；
+- 同机同一时段 10000 条、1KB、Java 5.2.2 客户端：
+  - 官方 5.5.1 proxy：send **2,312 / 2,345 TPS**，recv **657 / 690 TPS**
+    （空轮 0、unique=expected）；
+  - mq-rs 2.19.66（Perf5 脚本）：send **4,679 TPS**，recv **1,914 TPS**；
+  - 吞吐约 **2.0× send / 2.8× recv**（仅此宿主与负载下的观测值，非官方满载调优）；
+- `scripts/clean-test-env.sh` 同步补充 pkill 官方 `ProxyStartup`，避免残留 proxy
+  占用 18081 导致新实例静默失败。

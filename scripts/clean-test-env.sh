@@ -15,7 +15,7 @@ pkill -x mq-namesrv 2>/dev/null || true
 pkill -x mq-bench 2>/dev/null || true
 pkill -x mq-loadgen 2>/dev/null || true
 # Official RocketMQ broker/namesrv started by the comparison matrices.
-pkill -f 'org.apache.rocketmq.(namesrv|broker).*Startup' 2>/dev/null || true
+pkill -f 'org.apache.rocketmq.(namesrv|broker|proxy).*Startup' 2>/dev/null || true
 
 rm -rf /tmp/mq-rust-* /tmp/bench-mqrust-* /tmp/dl-broker \
     /tmp/perf-clean-* /tmp/bench-repeat-* /tmp/bench-store* \
