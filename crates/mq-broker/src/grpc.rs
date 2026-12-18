@@ -2865,6 +2865,16 @@ impl MessagingService for MessagingSvc {
                                             if topic.name.is_empty() {
                                                 continue;
                                             }
+                                            if let Some(expression) = entry.expression.as_ref() {
+                                                if expression.r#type
+                                                    == messaging::FilterType::Sql as i32
+                                                    && expression.expression.is_empty()
+                                                {
+                                                    validation_error =
+                                                        Some("expression format is not correct".into());
+                                                    break;
+                                                }
+                                            }
                                             let (expression, expression_type) =
                                                 match entry.expression.as_ref() {
                                                     Some(expression) => (
@@ -2885,11 +2895,13 @@ impl MessagingService for MessagingSvc {
                                                 expression_type.to_string(),
                                             ));
                                         }
-                                        store.set_client_subscriptions(
-                                            &client_id,
-                                            group,
-                                            &entries,
-                                        );
+                                        if validation_error.is_none() {
+                                            store.set_client_subscriptions(
+                                                &client_id,
+                                                group,
+                                                &entries,
+                                            );
+                                        }
                                     }
                                 }
                                 None => {}

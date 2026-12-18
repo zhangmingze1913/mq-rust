@@ -295,7 +295,9 @@ flowchart TD
 **对齐/差异注记**
 - mq-rs 对 `client_type` 缺失返回 BadRequest 命令帧；5.5.1 客户端正常流程总会提供；
 - mq-rs 把订阅写入 `client_subscriptions/client_subscription_owners`，支持按 `(clientId, group)` 精确清理；Remoting HEART_BEAT 复用同一所有权机制；
-- 5.5.1 使用 ConsumerManager 管理生命周期；mq-rs 以 ClientEntry + store owner 近似，在线状态同时考虑 Remoting consumer ids。
+- 5.5.1 使用 ConsumerManager 管理生命周期；mq-rs 以 ClientEntry + store owner 近似，在线状态同时考虑 Remoting consumer ids；
+- 2.19.74 起 Telemetry subscription 的 SQL 空过滤表达式会按 5.5.1 buildSubscriptionData 返回
+  INVALID_ARGUMENT "expression format is not correct" 并结束流。
 
 ---
 

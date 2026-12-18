@@ -1190,6 +1190,49 @@ fn grpc_telemetry_and_client_termination() {
     assert_eq!(plain.fifo, Some(false));
     assert_eq!(plain.receive_batch_size, Some(32));
 
+    // 5.5.1 ClientActivity.buildSubscriptionData wraps FilterAPI.build errors
+    // with ILLEGAL_FILTER_EXPRESSION and the telemetry stream reports
+    // INVALID_ARGUMENT with the "expression format is not correct" message.
+    let invalid_filter = TelemetryCommand {
+        status: None,
+        command: Some(
+            mq_broker::grpc::messaging::telemetry_command::Command::Settings(Settings {
+                client_type: Some(ClientType::SimpleConsumer as i32),
+                pub_sub: Some(mq_broker::grpc::messaging::settings::PubSub::Subscription(
+                    mq_broker::grpc::messaging::Subscription {
+                        group: Some(Resource {
+                            resource_namespace: String::new(),
+                            name: "invalid-filter-group".into(),
+                        }),
+                        subscriptions: vec![mq_broker::grpc::messaging::SubscriptionEntry {
+                            topic: Some(Resource {
+                                resource_namespace: String::new(),
+                                name: "telemetry-topic".into(),
+                            }),
+                            expression: Some(FilterExpression {
+                                r#type: FilterType::Sql as i32,
+                                expression: String::new(),
+                            }),
+                        }],
+                        ..Default::default()
+                    },
+                )),
+                ..Default::default()
+            }),
+        ),
+    };
+    let mut invalid_stream = runtime
+        .block_on(client.telemetry(telemetry_request(vec![invalid_filter])))
+        .expect("invalid filter telemetry")
+        .into_inner();
+    let invalid_error = runtime
+        .block_on(invalid_stream.message())
+        .expect_err("invalid subscription filter must end the telemetry stream");
+    assert_eq!(invalid_error.code(), tonic::Code::InvalidArgument);
+    assert!(invalid_error
+        .message()
+        .contains("expression format is not correct"));
+
     let mut stream = runtime
         .block_on(client.telemetry(telemetry_request(vec![settings(
             ClientType::Unspecified as i32,

@@ -242,6 +242,11 @@
     首次 group 身份；切换 bind 时新 lite 归入请求 bind，组级并集重建；
     COMPLETE_REMOVE 清理该 client 所有 bind，COMPLETE_ADD 替换整个 client 集合，
     对齐 5.5.1 client2Subscription / lmqName 语义。
+    **2.19.74 增强**：Telemetry subscription 过滤表达式校验对齐 5.5.1
+    ClientActivity.buildSubscriptionData：SQL 空表达式触发
+    ILLEGAL_FILTER_EXPRESSION，并以 INVALID_ARGUMENT
+    "process client telemetryCommand failed. expression format is not correct"
+    结束流；TAG 空/普通表达式照常接受。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

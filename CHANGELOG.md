@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.74 — 2026-12-19 (tag `v2.19.74`)
+
+- Telemetry subscription 的 SQL 空过滤表达式按 5.5.1 返回 expression format is not correct。
+
 ## 2.19.73 — 2026-12-19 (tag `v2.19.73`)
 
 - Lite client 订阅按 bind topic 保存并支持切换/COMPLETE_REMOVE 清理，对齐 5.5.1。
