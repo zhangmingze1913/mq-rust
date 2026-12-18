@@ -166,3 +166,19 @@ async 21,552 / 23,663 / 23,234（中位 **23,234**），sync 9,886 / 9,602 / 11,
 单轮 async 达到 25,342 TPS；中位与 sync 第三轮（6,293）仍受宿主 CPU 波动影响。
 同机官方 5.5.1 对照见 docs/115：sync 中位 9,289，async 在 50k 突发下大量失败；
 mq-rs 在吞吐与稳定性上不低于官方 5.5.1。
+
+## 14. 2.19.61 干净环境重建与复测（2026-12-18）
+
+- `scripts/clean-test-env.sh --deep`：清理残留 mq-broker/mq-namesrv/mq-bench/
+  mq-loadgen 与官方 RocketMQ 进程、测试临时目录、Cargo target（136GB）、tools
+  构建输出、node_modules、Go build cache；清理后 brokers=0 / namesrv=0 /
+  tmp_dirs=0；
+- 干净 target 重建后 workspace：**470 passed / 0 failed**，clippy 通过；
+- 干净环境标准套件（release，8 线程，1024B，queues 4）：
+  - async 18,889 / 24,166 / 21,249（中位 **21,249**）；
+  - sync 9,074 / 9,470 / 9,438（中位 **9,438**）；
+  - failed=0；
+- 同时段单轮 async 55k 指标：send append 平均 142µs（其中 register 53µs），
+  宿主负载明显高于历史 2.19.21（append 87µs）。
+- 结论：干净环境消除了构建/数据残留，但宿主 CPU 负载仍是异步中位未稳定过 25k
+  的主要原因；同步吞吐与官方 5.5.1 同量级（docs/115）。

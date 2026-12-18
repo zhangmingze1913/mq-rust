@@ -118,9 +118,15 @@ fi
 overall=0
 for client in "${clients[@]}"; do
     echo "=== client: $client"
-    run_client "$client"
-    code=$?
+    client_log=$(mktemp)
+    run_client "$client" 2>&1 | tee "$client_log"
+    code=${PIPESTATUS[0]}
     echo "=== $client exit=$code"
+    if [ -n "${REPORT:-}" ]; then
+        python3 "$ROOT/tools/clients-matrix/summarize.py" \
+            "$client" "$client_log" "$COUNT" "$code" >>"$REPORT"
+    fi
+    rm -f "$client_log"
     [ $code -ne 0 ] && overall=1
 done
 exit $overall
