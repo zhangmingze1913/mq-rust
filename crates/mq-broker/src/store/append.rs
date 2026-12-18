@@ -272,7 +272,10 @@ impl BrokerStore {
                         let mut buffer = buffer.borrow_mut();
                         msg.encode_into(&mut buffer);
                         encoded_len = buffer.len();
-                        log.append(&buffer)
+                        FRAME_BUF.with(|frame| {
+                            let mut frame = frame.borrow_mut();
+                            log.append_buffered(&buffer, &mut frame)
+                        })
                     })?;
                     if self.sync_flush() {
                         log.sync()?;

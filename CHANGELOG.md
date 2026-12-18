@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.62 — 2026-12-18 (tag `v2.19.62`)
+
+- sharded commitlog 直写路径复用线程本地 frame 缓冲（append_buffered）；标准套件
+  async 中位 23,234 / sync 9,662。
+
 ## 2.19.61 — 2026-12-18 (tag `v2.19.61`)
 
 - 干净测试环境脚本 --deep；官方客户端 REPORT/compare 工具与 2.19.61 数据；干净重建验证。

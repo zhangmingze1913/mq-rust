@@ -182,3 +182,17 @@ mq-rs 在吞吐与稳定性上不低于官方 5.5.1。
   宿主负载明显高于历史 2.19.21（append 87µs）。
 - 结论：干净环境消除了构建/数据残留，但宿主 CPU 负载仍是异步中位未稳定过 25k
   的主要原因；同步吞吐与官方 5.5.1 同量级（docs/115）。
+
+## 15. 2.19.62 sharded commitlog 复用 frame 缓冲
+
+- 默认 `commitlog_shards=8` 时发送走 sharded 直写路径，之前每条消息调用
+  `CommitLog::append`，内部 `frame_record` 为新 frame 分配一个 Vec；
+- 改为线程本地 `FRAME_BUF` + `append_buffered`（与 2.19.44 writer 路径相同），
+  复用 frame 缓冲，消除每消息一次 frame 分配与复制扩容；commitlog 字节格式、
+  offset、CQ/索引写入顺序完全不变；
+- 干净环境验证：workspace 470 passed / clippy，Java gRPC 矩阵 5.2.2 8/8、
+  5.0.5 8/8；
+- 标准套件（release，8 线程，1024B，queues 4）：async 23,596 / 23,234 / 21,368
+  （中位 **23,234**），sync 9,488 / 9,662 / 9,794（中位 **9,662**），failed=0；
+- 单轮 async 55k 指标：send append 平均 **87.8µs**（register 46.8µs），
+  较 2.19.61 干净环境同项 142µs 明显改善（宿主状态亦有改善）。

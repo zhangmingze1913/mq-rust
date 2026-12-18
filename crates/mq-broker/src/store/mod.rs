@@ -638,6 +638,9 @@ thread_local! {
     static ENCODE_BUF: std::cell::RefCell<Vec<u8>> = const {
         std::cell::RefCell::new(Vec::new())
     };
+    static FRAME_BUF: std::cell::RefCell<Vec<u8>> = const {
+        std::cell::RefCell::new(Vec::new())
+    };
 }
 
 /// Message id and physical-offset lookups share one lock: every append has to
