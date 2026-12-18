@@ -212,3 +212,18 @@ mq-rs 在吞吐与稳定性上不低于官方 5.5.1。
   **11,751**，稳定超过 10k 且超过历史 10,947），failed=0；
 - 单轮 async 55k：25,549 TPS；append 平均 84.9µs（register 47.1µs；其中
   index_maps 10.3µs、index_file 13.0µs、index_log 9.4µs、cq 2.6µs、dedup 1.1µs）。
+
+## 17. 2.19.65 index_file/index_log 分配优化
+
+- index_file：无 KEYS 属性的普通消息改用 `IndexFile::put_topic_key`，不再构建
+  keys/entries 两个临时向量，只生成一次 `topic#msgId` 字符串；
+- index_log：新增 `encode_index_record_into`，单条发送复用线程本地
+  `INDEX_LOG_BUF` 与 `FRAME_BUF`，通过 `append_buffered` 写入，消除 payload/frame
+  两个 Vec 分配；索引日志字节格式与恢复逻辑不变；
+- 验证：workspace 470 passed / 0 failed，clippy 通过；Java gRPC 矩阵 5.2.2 8/8、
+  5.0.5 8/8；
+- 单轮 async 55k：**26,302 TPS**，append 平均 84.9µs（register 57.0µs；其中
+  index_maps 16.8µs、index_file 8.1µs、index_log 7.4µs、cq 3.5µs、dedup 0.7µs），
+  相比 2.19.64 的 index_file 13.0µs、index_log 9.4µs 下降；
+- 标准套件：async 21,079 / **24,691** / 24,963（中位 **24,691**，单轮仍有 >25k
+  记录），sync 9,814 / 9,021 / 10,178（中位 **9,814**），failed=0（宿主波动明显）。

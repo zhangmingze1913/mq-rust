@@ -215,6 +215,24 @@ impl IndexFile {
         Ok(())
     }
 
+    /// Insert a `topic#suffix` key without building an intermediate entries
+    /// vector; used by the single-message append hot path.
+    pub fn put_topic_key(
+        &mut self,
+        topic: &str,
+        suffix: &str,
+        phy_offset: i64,
+        timestamp_ms: i64,
+    ) -> Result<()> {
+        let mut key = String::with_capacity(topic.len() + suffix.len() + 1);
+        key.push_str(topic);
+        key.push('#');
+        key.push_str(suffix);
+        self.put_entry(&key, phy_offset, timestamp_ms)?;
+        self.write_index_header();
+        Ok(())
+    }
+
     /// Insert many keys, writing the header once at the end.
     pub fn put_many(&mut self, entries: &[(String, i64, i64)]) -> Result<()> {
         for (key, phy_offset, timestamp_ms) in entries {

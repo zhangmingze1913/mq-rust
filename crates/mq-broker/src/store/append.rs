@@ -412,17 +412,29 @@ impl BrokerStore {
                     mq_common::now_ms()
                 };
                 let mut index = index.lock().unwrap();
-                let mut key = String::with_capacity(msg.topic.len() + msg.msg_id.len() + 1);
-                let mut entries: Vec<(String, i64, i64)> = Vec::new();
-                for_each_index_key(&msg, |suffix| {
-                    key.clear();
-                    key.push_str(&msg.topic);
-                    key.push('#');
-                    key.push_str(suffix);
-                    entries.push((key.clone(), msg.physical_offset, timestamp));
-                });
-                if let Err(err) = index.put_many(&entries) {
-                    tracing::warn!(error = %err, "append index file failed");
+                if mq_protocol::message::property_value_ref(&msg.properties, "KEYS").is_none() {
+                    if let Err(err) = index.put_topic_key(
+                        &msg.topic,
+                        &msg.msg_id,
+                        msg.physical_offset,
+                        timestamp,
+                    ) {
+                        tracing::warn!(error = %err, "append index file failed");
+                    }
+                } else {
+                    let mut key =
+                        String::with_capacity(msg.topic.len() + msg.msg_id.len() + 1);
+                    let mut entries: Vec<(String, i64, i64)> = Vec::new();
+                    for_each_index_key(&msg, |suffix| {
+                        key.clear();
+                        key.push_str(&msg.topic);
+                        key.push('#');
+                        key.push_str(suffix);
+                        entries.push((key.clone(), msg.physical_offset, timestamp));
+                    });
+                    if let Err(err) = index.put_many(&entries) {
+                        tracing::warn!(error = %err, "append index file failed");
+                    }
                 }
                 INDEX_FILE_US.fetch_add(
                     index_started.elapsed().as_micros() as u64,
@@ -433,10 +445,21 @@ impl BrokerStore {
         if record_indexes {
             if let Some(log) = self.index_log.as_ref().filter(|_| self.index_log_enabled) {
                 let log_started = Instant::now();
-                let payload =
-                    encode_index_record(&msg.msg_id, &msg.topic, msg.queue_id, msg.queue_offset);
                 let mut log = log.lock().unwrap();
-                let _ = log.append(&payload);
+                let _ = INDEX_LOG_BUF.with(|payload| {
+                    let mut payload = payload.borrow_mut();
+                    encode_index_record_into(
+                        &msg.msg_id,
+                        &msg.topic,
+                        msg.queue_id,
+                        msg.queue_offset,
+                        &mut payload,
+                    );
+                    FRAME_BUF.with(|frame| {
+                        let mut frame = frame.borrow_mut();
+                        log.append_buffered(&payload, &mut frame)
+                    })
+                });
                 INDEX_LOG_US.fetch_add(
                     log_started.elapsed().as_micros() as u64,
                     Ordering::Relaxed,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.65 — 2026-12-18 (tag `v2.19.65`)
+
+- index_file/index_log 单条发送减少临时 Vec 与字符串构建；单轮 async 26,302 TPS。
+
 ## 2.19.64 — 2026-12-18 (tag `v2.19.64`)
 
 - 单条 SEND 跳过 by_physical 内存索引并增加子阶段指标；标准套件 sync 中位 11,751，

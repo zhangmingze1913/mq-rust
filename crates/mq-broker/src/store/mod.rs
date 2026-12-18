@@ -301,6 +301,19 @@ pub(crate) fn tags_code(properties: &str) -> i64 {
 
 fn encode_index_record(msg_id: &str, topic: &str, queue_id: i32, queue_offset: i64) -> Vec<u8> {
     let mut out = Vec::with_capacity(1 + 2 + msg_id.len() + 2 + topic.len() + 12);
+    encode_index_record_into(msg_id, topic, queue_id, queue_offset, &mut out);
+    out
+}
+
+fn encode_index_record_into(
+    msg_id: &str,
+    topic: &str,
+    queue_id: i32,
+    queue_offset: i64,
+    out: &mut Vec<u8>,
+) {
+    out.clear();
+    out.reserve(1 + 2 + msg_id.len() + 2 + topic.len() + 12);
     out.push(0x02);
     out.extend_from_slice(&(msg_id.len() as u16).to_be_bytes());
     out.extend_from_slice(msg_id.as_bytes());
@@ -308,7 +321,6 @@ fn encode_index_record(msg_id: &str, topic: &str, queue_id: i32, queue_offset: i
     out.extend_from_slice(topic.as_bytes());
     out.extend_from_slice(&queue_id.to_be_bytes());
     out.extend_from_slice(&queue_offset.to_be_bytes());
-    out
 }
 
 fn decode_index_record(payload: &[u8]) -> Option<(String, String, i32, i64)> {
@@ -650,6 +662,9 @@ thread_local! {
         std::cell::RefCell::new(Vec::new())
     };
     static FRAME_BUF: std::cell::RefCell<Vec<u8>> = const {
+        std::cell::RefCell::new(Vec::new())
+    };
+    static INDEX_LOG_BUF: std::cell::RefCell<Vec<u8>> = const {
         std::cell::RefCell::new(Vec::new())
     };
 }
