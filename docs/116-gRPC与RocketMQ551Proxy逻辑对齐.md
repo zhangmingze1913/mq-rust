@@ -235,6 +235,9 @@
     **2.19.63 增强**：grpc_messaging 增加精确断言：非法 tag 的
     "tag cannot contain '|'"；InvisibleTime 过小/过大分别匹配 5.5.1 文案；
     SQL 空过滤表达式返回 "Expression can't be null! SQL92"。
+    **2.19.72 增强**：EndTransaction UNKNOWN resolution 对齐 5.5.1：half 存在时
+    按 one-way NOT_TYPE 语义返回 OK 且保持 pending，不存在时返回 NOT_FOUND；
+    不再直接返回 BAD_REQUEST。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

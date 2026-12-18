@@ -202,13 +202,14 @@ flowchart TD
     M4 -->|否| M6{"resolution"}
     M6 -->|COMMIT| M7["store.commit_half；None→NOT_FOUND"]
     M6 -->|ROLLBACK| M8["store.rollback_half；false→NOT_FOUND"]
-    M6 -->|其他| M9["BAD_REQUEST: resolution must be COMMIT or ROLLBACK"]
-    M7 --> M10["设置 Status 返回"]
-    M8 --> M10
-    M9 --> M10
+    M6 -->|其他| M9{"half 是否存在?"}
+    M9 -->|是| M10["OK，half 保持 pending"]
+    M9 -->|否| M11["NOT_FOUND"]
+    M7 --> M12["设置 Status 返回"]
+    M8 --> M12
 ```
 
-**已知差异**：5.5.1 将 UNKNOWN 继续传给 broker（broker 可能不返回可读结果）；mq-rs 当前直接返回 `BAD_REQUEST`，避免客户端永久等待，业务枚举值相同。
+**对齐说明**：5.5.1 对 UNKNOWN 发送 oneway `TRANSACTION_NOT_TYPE` 并返回 OK（half message 保持 pending）；mq-rs 2.19.72 起在 half 存在时返回 OK 且不改变状态，不存在时返回 NOT_FOUND。
 
 ---
 
@@ -549,9 +550,8 @@ flowchart TD
 
 1. 少量顶层错误消息文案仍有措辞差异（错误码一致）；
 2. Lite 客户端连续切换 group/bind topic 的极端语义与 5.5.1 `client2Subscription` 的首次绑定行为存在细差；
-3. `EndTransaction` 的 UNKNOWN resolution：5.5.1 继续传 broker，mq-rs 返回 BAD_REQUEST；
-4. per-topic `readQueueNums/writeQueueNums` 仍由 broker 级 queue_nums 统一表示；
-5. 物理偏移查询在单条 SEND 后不命中内存索引时回退内存队列扫描；
-6. 官方 5.5.1 proxy 的 Go/Node/C# 逐语言基线尚未完成（Go 工具链下载受网络影响；Python 官方 proxy Receive 触发 Settings NPE，mq-rs 30/30 正常）。
+3. per-topic `readQueueNums/writeQueueNums` 仍由 broker 级 queue_nums 统一表示；
+4. 物理偏移查询在单条 SEND 后不命中内存索引时回退内存队列扫描；
+5. 官方 5.5.1 proxy 的 Java/Node/Go/C# 基线已完成；Python Receive 触发官方 proxy Settings NPE（mq-rs 30/30 正常），Rust 5.0.0 TLS 未实现。
 
 > 文中的流程图为逻辑级说明；性能数值与对比条件见 `docs/115`、`docs/117`、`docs/184`、`docs/186`。

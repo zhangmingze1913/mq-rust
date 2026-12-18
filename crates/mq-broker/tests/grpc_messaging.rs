@@ -1320,6 +1320,27 @@ fn grpc_end_transaction_commits_and_rolls_back() {
         "rolled back message must not be visible"
     );
 
+    // 5.5.1 treats UNKNOWN as one-way NOT_TYPE: return OK and leave the half
+    // message pending (it can still be committed afterwards).
+    runtime
+        .block_on(client.send_message(send("tx-msg-3", "tx-unknown")))
+        .expect("send unknown-resolution");
+    let unknown_resolution = end("tx-msg-3", TransactionResolution::Unspecified);
+    let pending = runtime
+        .block_on(client.end_transaction(unknown_resolution))
+        .expect("unknown resolution")
+        .into_inner();
+    assert_eq!(pending.status.as_ref().unwrap().code, Code::Ok as i32);
+    let commit_pending = end("tx-msg-3", TransactionResolution::Commit);
+    let committed_pending = runtime
+        .block_on(client.end_transaction(commit_pending))
+        .expect("commit pending after unknown")
+        .into_inner();
+    assert_eq!(
+        committed_pending.status.as_ref().unwrap().code,
+        Code::Ok as i32
+    );
+
     let unknown_request = end("tx-missing", TransactionResolution::Commit);
     let unknown = runtime
         .block_on(client.end_transaction(unknown_request))

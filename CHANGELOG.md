@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.72 — 2026-12-19 (tag `v2.19.72`)
+
+- EndTransaction UNKNOWN resolution 对齐 5.5.1：half 存在时返回 OK 且保持 pending。
+
 ## 2.19.71 — 2026-12-19 (tag `v2.19.71`)
 
 - 新增 tools/clients-matrix/run-official-clients.sh：官方 5.5.1 proxy 下 Node/Go/C#

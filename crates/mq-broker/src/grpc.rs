@@ -3094,10 +3094,20 @@ impl MessagingService for MessagingSvc {
                     grpc_status(messaging::Code::NotFound, "half message not found")
                 }
             }
-            _ => grpc_status(
-                messaging::Code::BadRequest,
-                "resolution must be COMMIT or ROLLBACK",
-            ),
+            _ => {
+                // 5.5.1 sends a one-way transaction request with
+                // TRANSACTION_NOT_TYPE for UNKNOWN and returns OK when the
+                // half message exists; the half message stays pending.
+                if self
+                    .store
+                    .find_half(&request.transaction_id, &request.message_id)
+                    .is_some()
+                {
+                    status_ok()
+                } else {
+                    grpc_status(messaging::Code::NotFound, "half message not found")
+                }
+            }
         };
         Ok(Response::new(messaging::EndTransactionResponse {
             status: Some(status),
