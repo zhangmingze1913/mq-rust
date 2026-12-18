@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.19.71 — 2026-12-19 (tag `v2.19.71`)
+
+- 新增 tools/clients-matrix/run-official-clients.sh：官方 5.5.1 proxy 下 Node/Go/C#
+  客户端复现脚本。
+
 ## 2.19.70 — 2026-12-19 (tag `v2.19.70`)
 
 - 官方 5.5.1 Proxy 逐语言基线：Node/Go/C# 30/30，Python receive 官方 NPE；数据写入
