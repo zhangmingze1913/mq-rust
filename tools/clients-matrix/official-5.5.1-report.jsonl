@@ -1,0 +1,6 @@
+{"client":"java","client_version":"5.2.2","backend":"rocketmq-5.5.1-proxy","workload":"perf5","count":10000,"send_tps":2312,"recv_tps":657,"passed":true,"note":"second run send 2345 recv 690"}
+{"client":"node","client_version":"1.1.0","backend":"rocketmq-5.5.1-proxy","count":30,"send_ok":30,"recv_got":30,"recv_unique":30,"recv_expected":30,"passed":true}
+{"client":"go","client_version":"5.1.4","backend":"rocketmq-5.5.1-proxy","count":30,"send_ok":30,"recv_got":30,"recv_unique":30,"recv_expected":30,"passed":true}
+{"client":"csharp","client_version":"5.2.1","backend":"rocketmq-5.5.1-proxy","count":30,"send_ok":30,"recv_got":30,"recv_unique":30,"recv_expected":30,"passed":true}
+{"client":"python","client_version":"5.1.2","backend":"rocketmq-5.5.1-proxy","count":30,"send_ok":30,"recv_got":0,"recv_unique":0,"recv_expected":30,"passed":false,"error":"InternalErrorException 50001: Cannot invoke apache.rocketmq.v2.Settings.getClientType() because settings is null"}
+{"client":"rust","client_version":"5.0.0","backend":"rocketmq-5.5.1-proxy","count":0,"passed":null,"note":"client 5.0.0 has TLS TODO; not run against official TLS proxy; mq-rs plaintext baseline 10/10"}
