@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.68 — 2026-12-19 (tag `v2.19.68`)
+
+- 补充官方 5.5.1 proxy 对比：Java Perf5 数据、Python 客户端 Settings NPE 行为。
+
 ## 2.19.67 — 2026-12-18 (tag `v2.19.67`)
 
 - 新增官方 5.5.1 Proxy Perf5 对比脚本；同机 10k 条 mq-rs send 4,679 / recv 1,914
