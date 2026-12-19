@@ -421,3 +421,15 @@ admin 配置生效。
 - 单测补充 ASCII 与中文的 hash_parts == hash(topic#suffix) 断言（35 个 store 测试通过）；
 - 本轮未声称基准提升（宿主机降速），这是每次无 KEYS SEND 消除一次 String 分配的
   结构性 CPU/内存优化。
+
+## 33. 2.19.98 分片哈希 FNV-1a 优化
+
+- `ShardedMap::shard` 与 `dedup_shard` 之前使用 `DefaultHasher`（SipHash）选分片；
+- 新增 `FastShardHasher`（FNV-1a），只用于选择分片；内层 `HashMap` 仍用标准
+  随机种子 hasher 保证碰撞安全；
+- 每次 SEND 去掉 by_id、dedup 两次分片 SipHash 计算；
+- 标准套件复测（release，8 线程，1024B，queues 4）：
+  - async **23,708 / 24,679 / 25,826**，中位 **24,679**；
+  - sync **10,050 / 9,149 / 9,398**，中位 **9,398**；
+  - failed=0；
+  这是降速区间回升后的真实复测；同一时刻宿主机状态仍会影响绝对数值。

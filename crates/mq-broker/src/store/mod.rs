@@ -684,6 +684,32 @@ thread_local! {
 /// concurrent appends and queries do not contend on one global lock.
 const INDEX_SHARDS: usize = 16;
 
+/// FNV-1a is used only to pick a map shard (the inner HashMap still uses
+/// std's randomly seeded hasher for collision resistance). Replacing SipHash
+/// here removes two 64-bit hashes per SEND (by_id and dedup shard selection).
+struct FastShardHasher(u64);
+
+impl FastShardHasher {
+    fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl std::hash::Hasher for FastShardHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut hash = self.0;
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        self.0 = hash;
+    }
+}
+
 struct ShardedMap<K, V> {
     shards: Vec<parking_lot::RwLock<HashMap<K, V>>>,
 }
@@ -701,7 +727,7 @@ impl<K, V> Default for ShardedMap<K, V> {
 impl<K: std::hash::Hash + Eq + Clone, V: Clone> ShardedMap<K, V> {
     fn shard<Q: std::hash::Hash + ?Sized>(&self, key: &Q) -> usize {
         use std::hash::Hasher;
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut hasher = FastShardHasher::new();
         key.hash(&mut hasher);
         (hasher.finish() as usize) % self.shards.len()
     }
@@ -2745,7 +2771,7 @@ fn append_property(properties: &str, key: &str, value: &str) -> String {
 
 fn dedup_shard(topic: &str, msg_id: &str) -> usize {
     use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut hasher = FastShardHasher::new();
     topic.hash(&mut hasher);
     msg_id.hash(&mut hasher);
     (hasher.finish() as usize) % 16

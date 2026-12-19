@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.98 — 2026-12-19 (tag `v2.19.98`)
+
+- ShardedMap/dedup 分片选择改为 FNV-1a，减少两次 SipHash/消息。
+
 ## 2.19.97 — 2026-12-19 (tag `v2.19.97`)
 
 - IndexFile put_topic_key 使用流式 hash，消除每条无 KEYS 消息的 key String 分配。
