@@ -44,9 +44,9 @@ foreach ($pair in @(@("README", $readme), @("20", $doc20))) {
 }
 
 if (-not $SkipDist) {
-    $zip = Join-Path $Root "dist\mq-rust-2.19.91-win64.zip"
+    $zip = Join-Path $Root "dist\mq-rust-2.19.92-win64.zip"
     if (-not (Test-Path $zip)) {
-        $errors.Add("distribution zip missing (dist/mq-rust-2.19.91-win64.zip); build it or pass -SkipDist")
+        $errors.Add("distribution zip missing (dist/mq-rust-2.19.92-win64.zip); build it or pass -SkipDist")
     } else {
         $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
         $doc21 = Read-Doc "21-*.md"
@@ -127,6 +127,13 @@ if ($doc195 -notmatch 'topic_queue_nums' -or $doc196 -notmatch 'topic_queue_nums
 }
 if ($doc187 -notmatch '\u5269\u4f59\u8bf4\u660e') {
     $errors.Add("docs/187 does not use the current residual-notes title")
+}
+$doc36 = Read-Doc "36-*.md"
+if ($doc36 -notmatch "$ExpectedTests passed") {
+    $errors.Add("docs/36 does not mention $ExpectedTests passed")
+}
+if ($doc36 -match '458 passed') {
+    $errors.Add("docs/36 still contains the stale 458 passed baseline")
 }
 
 if ($errors.Count -gt 0) {

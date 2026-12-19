@@ -356,3 +356,11 @@ admin 配置生效。
 
 本次审计还将 docs/33 的旧 416 tests 基线更新为 471。任何文档漂移将在 docs gate
 直接失败。
+
+## 27. 2.19.92 扩展文档一致性审计
+
+- docs/36（README 链接的最终验收审计）§1 当前基线更新为 471 passed / tests=471，
+  旧 416 tests 与 341 passed 同步更新；
+- docs/48、docs/50、docs/52 加入顶部快照说明：历史测试数为当时记录，当前基线以
+  README/docs20 为准；
+- docs gate 新增检查：docs/36 必须包含当前 471 passed，且不得再出现旧的 458 passed。
