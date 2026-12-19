@@ -266,7 +266,11 @@ impl BrokerStore {
                     }
                 }
             }
-            return found;
+            if found.is_some() {
+                return found;
+            }
+            // Fall through to the CQ scan when the in-memory view does not
+            // contain the message (e.g. lazy/unloaded state).
         }
         if self.lazy
             || !self.message_indexes.by_physical.contains_key(&physical_offset)

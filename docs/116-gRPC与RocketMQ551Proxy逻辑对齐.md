@@ -273,6 +273,8 @@
     TelemetryCommand 返回 Status-only（40017 CLIENT_ID_REQUIRED）并保持流打开；
     mq-proxy telemetry 转发保留或补默认 client id。至此 5.5.1 proxy gRPC 的
     32 条 GrpcProxyException/writeAndComplete 文案扫描全部匹配。
+    **2.19.88 整理**：mq-proxy send_message 复用 with_default_client_id；
+    message_by_physical 内存扫描未命中时继续 CQ 扫描（lazy/卸载边界）。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

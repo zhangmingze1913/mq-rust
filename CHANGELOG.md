@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.88 — 2026-12-19 (tag `v2.19.88`)
+
+- 物理偏移查找内存未命中继续 CQ 扫描；mq-proxy send_message 复用 client id helper。
+
 ## 2.19.87 — 2026-12-19 (tag `v2.19.87`)
 
 - Telemetry 流校验 x-mq-client-id（40017 Status-only）；5.5.1 gRPC 32 条文案全部匹配。

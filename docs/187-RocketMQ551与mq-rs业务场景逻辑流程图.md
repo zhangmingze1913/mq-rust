@@ -556,7 +556,8 @@ flowchart TD
 
 1. 5.5.1 proxy gRPC 的 32 条 GrpcProxyException/writeAndComplete 文案已全部匹配；
    非该集合或其他路径的极少数措辞仍可能不同；
-2. 物理偏移查询在单条 SEND 后不命中内存索引时回退内存队列扫描；
+2. 物理偏移查询在单条 SEND 后可回退内存队列扫描；内存未命中时现在继续 CQ 扫描，
+   避免 lazy/已卸载队列返回 None；
 3. 官方 5.5.1 proxy 的 Java/Node/Go/C# 基线已完成；Python Receive 触发官方 proxy Settings NPE（mq-rs 30/30 正常），Rust 5.0.0 TLS 未实现。
 
 > 文中的流程图为逻辑级说明；性能数值与对比条件见 `docs/115`、`docs/117`、`docs/184`、`docs/186`。
