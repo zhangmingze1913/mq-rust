@@ -44,9 +44,9 @@ foreach ($pair in @(@("README", $readme), @("20", $doc20))) {
 }
 
 if (-not $SkipDist) {
-    $zip = Join-Path $Root "dist\mq-rust-2.19.93-win64.zip"
+    $zip = Join-Path $Root "dist\mq-rust-2.19.94-win64.zip"
     if (-not (Test-Path $zip)) {
-        $errors.Add("distribution zip missing (dist/mq-rust-2.19.93-win64.zip); build it or pass -SkipDist")
+        $errors.Add("distribution zip missing (dist/mq-rust-2.19.94-win64.zip); build it or pass -SkipDist")
     } else {
         $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
         $doc21 = Read-Doc "21-*.md"
@@ -134,6 +134,16 @@ if ($doc36 -notmatch "$ExpectedTests passed") {
 }
 if ($doc36 -match '458 passed') {
     $errors.Add("docs/36 still contains the stale 458 passed baseline")
+}
+$docMap = Get-Content (Join-Path $Root "docs\README.md") -Raw -Encoding UTF8
+if ($version -and $docMap -notmatch [regex]::Escape($version)) {
+    $errors.Add("docs/README.md does not mention current version $version")
+}
+if ($docMap -notmatch '\u5f53\u524d\u4e8b\u5b9e\u6e90') {
+    $errors.Add("docs/README.md does not state the current-facts policy")
+}
+if ($doc33 -notmatch '\u5feb\u7167\u8bf4\u660e') {
+    $errors.Add("docs/33 does not carry the historical snapshot note")
 }
 
 if ($errors.Count -gt 0) {
