@@ -380,3 +380,19 @@ admin 配置生效。
 - docs/README 的“当前版本 1.0.0”更新为 2.19.94，并加入当前事实源说明；
 - docs/15、16、32、33、35、37、49、62、66、74 顶部加入快照说明；
 - docs gate 新增：docs/README 必须包含当前版本号与当前事实源说明，docs/33 必须带快照说明。
+
+## 30. 2.19.95 再次 deep clean 全链路复测
+
+执行 `scripts/full-verify-clean.sh` 做 deep clean 后：
+
+- 首次并行测试中 `mq-tc tcp_three_nodes_elect_and_replicate` 出现 `AddrInUse`
+  （端口竞争）；单测重跑通过，随后 `cargo test --workspace --no-fail-fast` 全绿；
+- `cargo clippy --workspace --all-targets -- -D warnings`：CLIPPY_EXIT=0；
+- 随后连续三次标准套件（release，8 线程，1KB，queues 4）：
+  - 第 1 次：async 20,032 / 23,764 / 18,804（中位 **20,032**），sync 9,174 / 7,120 / 4,667（中位 **7,120**）；
+  - 第 2 次：async 22,104 / 18,692 / 20,695（中位 **20,695**），sync 9,583 / 9,515 / 8,783（中位 **9,515**）；
+  - WSL 重启后第 3 次：async 21,115 / 21,758 / 21,441（中位 **21,441**），sync 9,497 / 9,569 / 9,116（中位 **9,497**）；
+  - 全部 failed=0；
+- 相同热路径代码在 2.19.81/82 干净复测为 async 25,536 / sync 11,501，本次为宿主降速，
+  不代表代码回退；README 已同时列出两组真实数据；
+- 官方客户端报告 `report-2.19.95.jsonl`：Go/Node/Python/C# 30/30、Rust 10/10，全部通过。

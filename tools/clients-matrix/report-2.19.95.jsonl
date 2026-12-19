@@ -1,0 +1,5 @@
+﻿{"client": "go", "count": 30, "exit": 0, "passed": true, "recv_expected": 30, "recv_got": 30, "recv_unique": 30, "send_failed": 0, "send_ms": 26, "send_ok": 30, "send_tps": 1153}
+{"client": "node", "count": 30, "exit": 0, "passed": true, "recv_expected": 30, "recv_got": 30, "recv_unique": 30, "send_failed": 0, "send_ms": 123, "send_ok": 30, "send_tps": 243}
+{"client": "python", "count": 30, "exit": 0, "passed": true, "recv_expected": 30, "recv_got": 30, "recv_unique": 30, "send_failed": 0, "send_ms": 68, "send_ok": 30, "send_tps": 440}
+{"client": "csharp", "count": 30, "exit": 0, "passed": true, "recv_expected": 30, "recv_got": 30, "recv_unique": 30, "send_failed": 0, "send_ms": 85, "send_ok": 30, "send_tps": 352}
+{"client": "rust", "count": 10, "exit": 0, "passed": true, "recv_expected": 10, "recv_got": 10, "recv_unique": 10, "send_failed": 0, "send_ms": 8, "send_ok": 10, "send_tps": 1250}
