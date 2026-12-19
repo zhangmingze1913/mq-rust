@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.90 — 2026-12-19 (tag `v2.19.90`)
+
+- 代码与文档一致性审计：修正过时测试数/官方基线/caller queue_nums 为 topic_queue_nums。
+
 ## 2.19.89 — 2026-12-19 (tag `v2.19.89`)
 
 - client id 强制校验后官方客户端复测：report-2.19.89 全部通过。

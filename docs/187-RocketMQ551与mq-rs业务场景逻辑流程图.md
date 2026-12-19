@@ -552,7 +552,7 @@ flowchart TD
 - **官方 5.5.1 对比**：同机 Java Perf5（mq-rs send 4,679 / recv 1,914 TPS 对官方 send 2,312–2,345 / recv 657–690 TPS）；
 - **性能**：标准套件 async 中位 25,694（三轮 25,694/26,567/25,523，单轮均 >25k）、sync 中位 11,541；单轮 async 55k 28,090 TPS。
 
-### 已知剩余差异/说明
+### 剩余说明（已无阻断性业务差异）
 
 1. 5.5.1 proxy gRPC 的 32 条 GrpcProxyException/writeAndComplete 文案已全部匹配；
    非该集合或其他路径的极少数措辞仍可能不同；

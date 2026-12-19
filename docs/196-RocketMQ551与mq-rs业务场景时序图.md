@@ -173,7 +173,7 @@ sequenceDiagram
   participant T as BrokerStore/ClientEntry
   C->>S: QueryRouteRequest/QueryAssignmentRequest
   S->>S: grpc_validate_topic/group
-  S->>T: topic_message_type/topic_perm/queue_nums/FIFO/客户端
+  S->>T: topic_message_type/topic_perm/topic_queue_nums/FIFO/客户端
   T-->>S: 队列、权限、消息类型、分配输入
   S-->>C: QueryRouteResponse/QueryAssignmentResponse
 ```

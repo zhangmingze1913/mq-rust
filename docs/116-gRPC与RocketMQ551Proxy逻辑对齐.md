@@ -321,9 +321,9 @@
 - Perf5（Java 5.2.2，TLS，1KB）：3000 条 `send` 1973 / `recv` 1510 TPS；
   10000 条 `send` 4636 / `recv` 1861 TPS，全部 `unique=expected`、
   `empty_rounds=0`；
-- workspace tests 470 passed。
+- workspace tests **471 passed**（2.19.83 新增 client id 测试）。
 
-## 4. 尚未对齐/说明
+## 4. 边界与说明（已对齐项与剩余说明）
 
 - TopicMessageType 支持主题级配置与校验；显式创建与自动创建主题均默认 NORMAL
   （5.5.1 一致）；`MQ_DEFAULT_TOPIC_MESSAGE_TYPE` 可回退 MIXED；

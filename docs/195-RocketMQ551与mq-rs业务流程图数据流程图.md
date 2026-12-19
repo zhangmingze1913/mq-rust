@@ -253,7 +253,7 @@ flowchart LR
     R3 --> R4["Response：topic/broker/queue/permission/acceptMessageTypes"]
   end
   subgraph MQR["mq-rs"]
-    M1["QueryRoute/QueryAssignmentRequest"] --> M2["store.topic_perm/topic_message_type + queue_nums"]
+    M1["QueryRoute/QueryAssignmentRequest"] --> M2["store.topic_perm/topic_message_type + topic_queue_nums"]
     M2 --> M3["queues_of：permission + accept types；ClientEntry/FIFO 属性"]
     M3 --> M4["Response：队列与 assignment；未知策略空分配"]
   end
