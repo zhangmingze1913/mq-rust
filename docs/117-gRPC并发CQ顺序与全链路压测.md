@@ -286,3 +286,17 @@ SKIP_CLEAN=1 SKIP_BENCH=1 SKIP_CLIENTS=1 scripts/full-verify-clean.sh
   `COUNT`、`RUST_COUNT`、`BENCH_PORT`；
 - 已在 WSL 以 `SKIP_CLEAN=1 SKIP_BENCH=1 SKIP_CLIENTS=1` 验证，退出码 0；
 - 完整干净环境数据沿用 2.19.75 的 deep clean 复测，或直接运行本脚本获取最新结果。
+
+## 22. 2.19.81 per-topic 队列配置热路径优化
+
+2.19.79/2.19.80 将 Remoting SEND 的 queue 范围校验改为每次读取
+`topic_queue_nums`（RwLock + HashMap），压测中 async 中位回落到 24,004。
+2.19.81 将该热路径校验恢复为无锁的物理队列池上限（`queue_nums()` 为
+AtomicI32），per-topic read/write 限制仍由 gRPC/Remoting route 与
+admin 配置生效。
+
+复测（release，8 线程，1024B）：
+
+- async **28,011 / 26,247 / 24,789**，中位 **26,247**；
+- sync 11,744 / 12,121（采集到两轮）；
+- failed=0。

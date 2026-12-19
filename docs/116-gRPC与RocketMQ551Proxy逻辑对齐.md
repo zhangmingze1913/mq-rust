@@ -253,6 +253,8 @@
     **2.19.80 增强**：gRPC/Remoting 其余按队列统计的管理路径改用 per-topic
     readQueueNums（DescribeGroupAccumulation、ResetGroupOffset、list queues、
     notification、query by timestamp、TopicStatsTable、broker runtime info 等）。
+    **2.19.81 优化**：Remoting SEND queue 范围校验恢复为无锁物理队列池上限
+    （per-topic read/write 限制由 route/admin 生效），恢复 async 中位 >25k。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

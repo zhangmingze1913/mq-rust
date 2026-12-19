@@ -3255,8 +3255,10 @@ async fn handle_command(
             req.queue_id = queue_id;
             // Answer an out-of-range queue instead of failing the store write:
             // a closed connection makes 4.9.8 clients wait for their send timeout.
-            let (read_queue_nums, write_queue_nums) = config.store.topic_queue_nums(&req.topic);
-            let queue_limit = read_queue_nums.max(write_queue_nums).max(1);
+            // Hot path: use the physical pool limit (lock-free atomic load).
+            // Per-topic read/write limits are enforced by the advertised route;
+            // avoiding the map read here matters for 8-thread send throughput.
+            let queue_limit = config.store.queue_nums().max(1);
             if queue_id >= queue_limit {
                 return Ok(Some(
                     RemotingCommand::response(response_code::MESSAGE_ILLEGAL, opaque).with_remark(

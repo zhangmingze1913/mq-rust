@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.81 — 2026-12-19 (tag `v2.19.81`)
+
+- SEND queue 热路径恢复无锁物理队列池上限；复测 async 中位 26,247。
+
 ## 2.19.80 — 2026-12-19 (tag `v2.19.80`)
 
 - gRPC/Remoting 剩余统计与管理循环改为 per-topic readQueueNums/max(read,write)。
