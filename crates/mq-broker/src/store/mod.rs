@@ -63,7 +63,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct QueueState {
     pub messages: Vec<StoredMessage>,
     pub base_offset: i64,
@@ -75,6 +75,17 @@ pub struct QueueState {
 #[derive(Debug)]
 pub struct TopicState {
     pub queues: Vec<RwLock<QueueState>>,
+}
+
+impl BrokerStore {
+    /// Build an empty topic state with `queue_count` physical queues.
+    pub(super) fn empty_topic_state(&self, queue_count: usize) -> TopicState {
+        TopicState {
+            queues: (0..queue_count)
+                .map(|_| RwLock::new(QueueState::default()))
+                .collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -669,8 +680,8 @@ thread_local! {
     };
 }
 
-/// Message id and physical-offset lookups share one lock: every append has to
-/// update both, so a single acquisition halves the lock traffic on the hot path.
+/// Message-id and physical-offset lookups are each sharded independently so
+/// concurrent appends and queries do not contend on one global lock.
 const INDEX_SHARDS: usize = 16;
 
 struct ShardedMap<K, V> {

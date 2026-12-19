@@ -34,15 +34,6 @@ impl BrokerStore {
             .remove(&(group.to_string(), topic.to_string()))
     }
 
-    /// Drop all subscribed topics of a group (used when the last gRPC
-    /// consumer of the group terminates).
-    pub fn clear_group_subscriptions(&self, group: &str) {
-        self.subscriptions
-            .write()
-            .unwrap()
-            .retain(|(existing_group, _), _| existing_group != group);
-    }
-
     /// Replace the set of (group, topic) subscriptions declared by a gRPC
     /// client (Telemetry Settings). Topics no longer declared are removed when
     /// no other gRPC client owns them and no Remoting consumer remains.

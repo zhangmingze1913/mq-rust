@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.77 — 2026-12-19 (tag `v2.19.77`)
+
+- Rust 代码整理：empty_topic_state 复用、删除未使用 clear_group_subscriptions 等。
+
 ## 2.19.76 — 2026-12-19 (tag `v2.19.76`)
 
 - 新增 docs/195 业务/数据流程图、docs/196 时序图；提取 request_client_id 辅助函数。

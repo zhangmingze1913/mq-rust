@@ -64,20 +64,11 @@ impl BrokerStore {
                 let topic = match topic {
                     Some(topic) => topic,
                     None => {
+                        let fresh = Arc::new(RwLock::new(
+                            self.empty_topic_state(self.queue_nums as usize),
+                        ));
                         let mut topics = self.topics.write().unwrap();
-                        Arc::clone(topics.entry(msg.topic.clone()).or_insert_with(|| {
-                            Arc::new(RwLock::new(TopicState {
-                                queues: (0..self.queue_nums)
-                                    .map(|_| {
-                                        RwLock::new(QueueState {
-                                            messages: Vec::new(),
-                                            base_offset: 0,
-                                            len: 0,
-                                        })
-                                    })
-                                    .collect(),
-                            }))
-                        }))
+                        Arc::clone(topics.entry(msg.topic.clone()).or_insert(fresh))
                     }
                 };
                 topic_cache.insert(msg.topic.clone(), Arc::clone(&topic));
@@ -322,20 +313,10 @@ impl BrokerStore {
             match existing {
                 Some(topic) => topic,
                 None => {
+                    let fresh =
+                        Arc::new(RwLock::new(self.empty_topic_state(self.queue_nums as usize)));
                     let mut topics = self.topics.write().unwrap();
-                    Arc::clone(topics.entry(msg.topic.clone()).or_insert_with(|| {
-                        Arc::new(RwLock::new(TopicState {
-                            queues: (0..self.queue_nums)
-                                .map(|_| {
-                                    RwLock::new(QueueState {
-                                        messages: Vec::new(),
-                                        base_offset: 0,
-                                        len: 0,
-                                    })
-                                })
-                                .collect(),
-                        }))
-                    }))
+                    Arc::clone(topics.entry(msg.topic.clone()).or_insert(fresh))
                 }
             }
         });

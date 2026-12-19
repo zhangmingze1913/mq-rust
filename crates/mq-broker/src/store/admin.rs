@@ -175,20 +175,9 @@ impl BrokerStore {
         };
         if let Some(topics) = value.get("topics").and_then(|v| v.as_array()) {
             for topic in topics.iter().filter_map(|v| v.as_str()) {
+                let fresh = Arc::new(RwLock::new(self.empty_topic_state(self.queue_nums as usize)));
                 let mut topics = self.topics.write().unwrap();
-                topics.entry(topic.to_string()).or_insert_with(|| {
-                    Arc::new(RwLock::new(TopicState {
-                        queues: (0..self.queue_nums)
-                            .map(|_| {
-                                RwLock::new(QueueState {
-                                    messages: Vec::new(),
-                                    base_offset: 0,
-                                    len: 0,
-                                })
-                            })
-                            .collect(),
-                    }))
-                });
+                topics.entry(topic.to_string()).or_insert(fresh);
             }
         }
         if let Some(pairs) = value.get("forbidden").and_then(|v| v.as_array()) {
@@ -320,24 +309,12 @@ impl BrokerStore {
     }
 
     pub fn create_topic(&self, topic: &str) {
+        let fresh = Arc::new(RwLock::new(self.empty_topic_state(self.queue_nums as usize)));
         let mut topics = self.topics.write().unwrap();
         if topics.contains_key(topic) {
             return;
         }
-        topics.insert(
-            topic.to_string(),
-            Arc::new(RwLock::new(TopicState {
-                queues: (0..self.queue_nums)
-                    .map(|_| {
-                        RwLock::new(QueueState {
-                            messages: Vec::new(),
-                            base_offset: 0,
-                            len: 0,
-                        })
-                    })
-                    .collect(),
-            })),
-        );
+        topics.insert(topic.to_string(), fresh);
         drop(topics);
         self.persist_admin_meta();
     }
