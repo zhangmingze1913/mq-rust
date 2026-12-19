@@ -342,3 +342,17 @@ admin 配置生效。
 - docs/117 开头注明历史测试计数为历史快照，当前为 471 tests；
 - 代码无改动，docs gate 通过（tests=471）。
 
+## 26. 2.19.91 文档门禁自动校验代码/文档一致性
+
+`scripts/check-docs.ps1` 新增代码/文档一致性检查：
+
+- README/docs20 必须包含 Cargo.toml 当前版本，且存在对应 release notes；
+- docs/114 必须引用官方 proxy 结果文件；
+- docs/116 必须包含当前测试数，且不得保留旧的“尚未对齐”章节名；
+- docs/187/195/196 分别必须恰好 26 张 Mermaid 图；
+- docs/195/196 不得再写 broker-global `+ queue_nums` / `queue_nums/FIFO`，必须包含
+  `topic_queue_nums`；
+- docs/187 必须使用“剩余说明”标题。
+
+本次审计还将 docs/33 的旧 416 tests 基线更新为 471。任何文档漂移将在 docs gate
+直接失败。
