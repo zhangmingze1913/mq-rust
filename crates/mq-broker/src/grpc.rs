@@ -388,6 +388,16 @@ fn grpc_status(code: messaging::Code, message: impl Into<String>) -> messaging::
     }
 }
 
+/// Read the optional `x-mq-client-id` metadata used by the gRPC proxy.
+fn request_client_id<T>(request: &Request<T>) -> String {
+    request
+        .metadata()
+        .get("x-mq-client-id")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_string()
+}
+
 fn status_ok() -> messaging::Status {
     grpc_status(messaging::Code::Ok, "")
 }
@@ -1518,12 +1528,7 @@ impl MessagingService for MessagingSvc {
                 self.authorize_group(&request, topic, group, "READ")?;
             }
         }
-        let client_id = request
-            .metadata()
-            .get("x-mq-client-id")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_string();
+        let client_id = request_client_id(&request);
         let client_version = request
             .metadata()
             .get("x-mq-client-version")
@@ -2301,12 +2306,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::SyncLiteSubscriptionRequest>,
     ) -> Result<Response<messaging::SyncLiteSubscriptionResponse>, Status> {
-        let client_id = request
-            .metadata()
-            .get("x-mq-client-id")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_string();
+        let client_id = request_client_id(&request);
         let request = request.into_inner();
         let group = request.group.map(|group| group.name).unwrap_or_default();
         let bind_topic = request.topic.map(|topic| topic.name).unwrap_or_default();
@@ -2506,12 +2506,7 @@ impl MessagingService for MessagingSvc {
         request: Request<messaging::QueryAssignmentRequest>,
     ) -> Result<Response<messaging::QueryAssignmentResponse>, Status> {
         tracing::debug!("grpc QueryAssignment");
-        let client_id = request
-            .metadata()
-            .get("x-mq-client-id")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_string();
+        let client_id = request_client_id(&request);
         let request = request.into_inner();
         let topic = request.topic.map(|topic| topic.name).unwrap_or_default();
         let group = request.group.map(|group| group.name).unwrap_or_default();
@@ -2787,12 +2782,7 @@ impl MessagingService for MessagingSvc {
         tracing::debug!("grpc Telemetry");
         // Acknowledge every client command and keep the session open: the 5.x
         // SDK treats a closed telemetry stream as a broken session.
-        let client_id = request
-            .metadata()
-            .get("x-mq-client-id")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_string();
+        let client_id = request_client_id(&request);
         let remote_addr = request
             .remote_addr()
             .map(|addr| addr.to_string())

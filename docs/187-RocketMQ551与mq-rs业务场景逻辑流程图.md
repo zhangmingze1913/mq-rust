@@ -4,6 +4,8 @@
 > 对照源码：`rocketmq-all-5.5.1/proxy/.../grpc/v2`、broker/store、remoting；  
 > mq-rs：`crates/mq-broker/src/grpc.rs`、`server.rs`、`store/`、`crates/mq-store/src/`。  
 > 每个场景给出 RocketMQ 5.5.1 与 mq-rs 两侧流程；虚线/注记标出实现位置和已知差异。  
+> 同场景业务/数据流程图见 [docs/195](195-RocketMQ551与mq-rs业务流程图数据流程图.md)，
+> 时序图见 [docs/196](196-RocketMQ551与mq-rs业务场景时序图.md)。  
 > 流程图描述“当前版本”的行为，业务错误码、响应字段以对应 RPC 的 proto 为准。
 
 ## 0. 场景索引
