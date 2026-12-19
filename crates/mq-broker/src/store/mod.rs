@@ -929,14 +929,14 @@ pub struct BrokerStore {
     static_mappings: RwLock<HashMap<String, serde_json::Value>>,
     half: RwLock<HashMap<String, HalfEntry>>,
     op_done: RwLock<std::collections::HashSet<String>>,
-    dedup: Vec<Mutex<DedupMap>>,
+    dedup: Vec<parking_lot::Mutex<DedupMap>>,
     retry_counts: RwLock<HashMap<String, i32>>,
     message_indexes: MessageIndexMaps,
     time_index: parking_lot::RwLock<TimeIndex>,
     index_log: Option<Arc<Mutex<CommitLog>>>,
     index_log_tx: Option<SyncSender<Vec<Vec<u8>>>>,
     index_log_enabled: bool,
-    index_file: Option<Mutex<IndexFile>>,
+    index_file: Option<parking_lot::Mutex<IndexFile>>,
 
     subscriptions: RwLock<HashMap<(String, String), (String, String)>>,
     /// Lite push consumer subscriptions: (group, bind topic) -> lite topics.
@@ -1073,7 +1073,7 @@ impl BrokerStore {
             static_mappings: RwLock::new(HashMap::new()),
             half: RwLock::new(HashMap::new()),
             op_done: RwLock::new(std::collections::HashSet::new()),
-            dedup: (0..16).map(|_| Mutex::new(DedupMap::default())).collect(),
+            dedup: (0..16).map(|_| parking_lot::Mutex::new(DedupMap::default())).collect(),
             retry_counts: RwLock::new(HashMap::new()),
             message_indexes: MessageIndexMaps::default(),
             time_index: parking_lot::RwLock::new(HashMap::new()),
@@ -1507,7 +1507,7 @@ impl BrokerStore {
             static_mappings: RwLock::new(HashMap::new()),
             half: RwLock::new(HashMap::new()),
             op_done: RwLock::new(std::collections::HashSet::new()),
-            dedup: (0..16).map(|_| Mutex::new(DedupMap::default())).collect(),
+            dedup: (0..16).map(|_| parking_lot::Mutex::new(DedupMap::default())).collect(),
             retry_counts: RwLock::new(HashMap::new()),
             message_indexes: MessageIndexMaps::default(),
             time_index: parking_lot::RwLock::new(HashMap::new()),
@@ -1529,7 +1529,7 @@ impl BrokerStore {
                 } else {
                     root.join("indexfile")
                 };
-                Some(Mutex::new(IndexFile::open_with_capacity(
+                Some(parking_lot::Mutex::new(IndexFile::open_with_capacity(
                     index_path,
                     index_slots,
                     index_entries,
@@ -2772,7 +2772,7 @@ impl BrokerStore {
             }
         }
         if let Some(index) = &self.index_file {
-            index.lock().unwrap().flush()?;
+            index.lock().flush()?;
         }
         Ok(())
     }

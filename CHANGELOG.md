@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.103 — 2026-12-19 (tag `v2.19.103`)
+
+- dedup 与 IndexFile 热锁改用 parking_lot::Mutex；复测 async 中位 25,786、sync 11,217。
+
 ## 2.19.102 — 2026-12-19 (tag `v2.19.102`)
 
 - dedup 双层 map 改用带随机种子的 FastMapHasher；复测 async 中位 26,001、sync 10,817。

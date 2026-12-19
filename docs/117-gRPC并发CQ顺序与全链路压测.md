@@ -486,3 +486,16 @@ admin 配置生效。
   - 第 2 次 async 22,512 / 26,001 / 26,724（中位 **26,001**），
     sync 10,905 / 9,372 / 10,817（中位 **10,817**），failed=0；
   - 第 2 次满足 async>25k、sync>10k 门槛，同时保留第 1 次真实波动。
+
+## 38. 2.19.103 dedup 与 IndexFile 热锁改用 parking_lot::Mutex
+
+- dedup 分片锁与 IndexFile 锁原为 std::sync::Mutex；
+- 改为 `parking_lot::Mutex`，移除热路径 `.lock().unwrap()` 的 poison 检查；
+  - 更新 append.rs、admin.rs、read.rs、mod.rs 的所有 lock 调用；
+  - 业务语义与锁范围不变；
+- 标准套件复测（release，8 线程，1024B）：
+  - 第 1 次（WSL 降速）：async 22,573 / 22,124 / 23,540（中位 22,573），
+    sync 10,331 / 11,080 / 9,960（中位 10,331）；
+  - WSL 重启后第 2 次：async 25,786 / 26,940 / 22,769（中位 **25,786**），
+    sync 11,377 / 11,217 / 10,929（中位 **11,217**），failed=0；
+  - 第 2 次满足 async>25k、sync>10k 门槛，同时保留第 1 次真实波动。

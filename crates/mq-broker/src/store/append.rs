@@ -112,7 +112,7 @@ impl BrokerStore {
                 ));
         }
         for (shard, entries) in dedup_groups {
-            let mut dedup = self.dedup[shard].lock().unwrap();
+            let mut dedup = self.dedup[shard].lock();
             for (topic, msg_id, value) in entries {
                 dedup.entry(topic).or_default().insert(msg_id, value);
             }
@@ -197,7 +197,7 @@ impl BrokerStore {
                 }
             }
             if !entries.is_empty() {
-                let mut index = index.lock().unwrap();
+                let mut index = index.lock();
                 let _ = index.put_many(&entries);
             }
         }
@@ -234,7 +234,7 @@ impl BrokerStore {
         }
         let shard = dedup_shard(&msg.topic, &msg.msg_id);
         let dedup_hit = {
-            let dedup = self.dedup[shard].lock().unwrap();
+            let dedup = self.dedup[shard].lock();
             dedup
                 .get(msg.topic.as_str())
                 .and_then(|ids| ids.get(msg.msg_id.as_str()))
@@ -385,7 +385,7 @@ impl BrokerStore {
         drop(topic);
         if record_dedup {
             let dedup_started = Instant::now();
-            let mut dedup = self.dedup[shard].lock().unwrap();
+            let mut dedup = self.dedup[shard].lock();
             match dedup.get_mut(msg.topic.as_str()) {
                 Some(ids) => {
                     ids.insert(msg.msg_id.clone(), (msg.queue_id, msg.queue_offset));
@@ -425,7 +425,7 @@ impl BrokerStore {
                 } else {
                     mq_common::now_ms()
                 };
-                let mut index = index.lock().unwrap();
+                let mut index = index.lock();
                 if mq_protocol::message::property_value_ref(&msg.properties, "KEYS").is_none() {
                     if let Err(err) = index.put_topic_key(
                         &msg.topic,

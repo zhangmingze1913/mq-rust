@@ -120,7 +120,7 @@ impl BrokerStore {
     pub fn index_last_update(&self) -> (i64, i64) {
         self.index_file
             .as_ref()
-            .map(|index| index.lock().unwrap().last_update())
+            .map(|index| index.lock().last_update())
             .unwrap_or((0, 0))
     }
 
@@ -139,7 +139,7 @@ impl BrokerStore {
         };
         let hits = {
             let started = Instant::now();
-            let hits = index.lock().unwrap().get(&format!("{topic}#{key}"), max)?;
+            let hits = index.lock().get(&format!("{topic}#{key}"), max)?;
             record_index_query(started.elapsed().as_micros() as u64);
             hits
         };
@@ -171,7 +171,7 @@ impl BrokerStore {
         };
         let hits = {
             let started = Instant::now();
-            let hits = index.lock().unwrap().query_by_time(from_ms, to_ms, max)?;
+            let hits = index.lock().query_by_time(from_ms, to_ms, max)?;
             record_index_query(started.elapsed().as_micros() as u64);
             hits
         };
