@@ -41,6 +41,19 @@ fn rocketmq_hash(key: &str) -> i32 {
     })
 }
 
+/// Java String.hashCode over `first + '#' + second` without allocating the
+/// concatenated key. Used by the single-message index fast path where only the
+/// hash is stored in the index file.
+fn rocketmq_hash_parts(first: &str, second: &str) -> i32 {
+    first
+        .encode_utf16()
+        .chain(std::iter::once(u16::from(b'#')))
+        .chain(second.encode_utf16())
+        .fold(0i32, |hash, unit| {
+            hash.wrapping_mul(31).wrapping_add(unit as i32)
+        })
+}
+
 fn slot_for_hash(hash: i32, slot_count: u32) -> u64 {
     i64::from(hash).unsigned_abs() % u64::from(slot_count)
 }
@@ -224,11 +237,8 @@ impl IndexFile {
         phy_offset: i64,
         timestamp_ms: i64,
     ) -> Result<()> {
-        let mut key = String::with_capacity(topic.len() + suffix.len() + 1);
-        key.push_str(topic);
-        key.push('#');
-        key.push_str(suffix);
-        self.put_entry(&key, phy_offset, timestamp_ms)?;
+        let hash = rocketmq_hash_parts(topic, suffix);
+        self.put_entry_with_hash(hash, phy_offset, timestamp_ms)?;
         self.write_index_header();
         Ok(())
     }
@@ -245,6 +255,15 @@ impl IndexFile {
     }
 
     fn put_entry(&mut self, key: &str, phy_offset: i64, timestamp_ms: i64) -> Result<()> {
+        self.put_entry_with_hash(rocketmq_hash(key), phy_offset, timestamp_ms)
+    }
+
+    fn put_entry_with_hash(
+        &mut self,
+        hash: i32,
+        phy_offset: i64,
+        timestamp_ms: i64,
+    ) -> Result<()> {
         if self.index_count >= self.entry_capacity {
             return Err(MqError::Store("index file is full".into()));
         }
@@ -252,7 +271,6 @@ impl IndexFile {
             self.begin_timestamp_ms = timestamp_ms;
             self.begin_phy_offset = phy_offset;
         }
-        let hash = rocketmq_hash(key);
         let slot = slot_for_hash(hash, self.slot_count);
         let slot_pos = (HEADER_LEN + slot * SLOT_LEN) as usize;
         let next = u32::from_be_bytes(self.map[slot_pos..slot_pos + 4].try_into().unwrap());
@@ -501,6 +519,11 @@ mod tests {
     fn rocketmq_hash_matches_java_string_hash() {
         assert_eq!(rocketmq_hash("hello"), 99_162_322);
         assert_eq!(rocketmq_hash(""), 0);
+        assert_eq!(rocketmq_hash_parts("topic", "K1"), rocketmq_hash("topic#K1"));
+        assert_eq!(
+            rocketmq_hash_parts("主题", "消息"),
+            rocketmq_hash("主题#消息")
+        );
         assert_eq!(slot_for_hash(99_162_322, 5_000_000), 4_162_322);
         assert_eq!(slot_for_hash(-1, 5_000_000), 1);
     }

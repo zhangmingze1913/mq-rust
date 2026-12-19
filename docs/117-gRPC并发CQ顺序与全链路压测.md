@@ -408,3 +408,16 @@ admin 配置生效。
 - 单测 cq_concurrent_appends 更新嵌套访问，94 个 store/库测试通过；
 - 本轮标准套件 async 中位 18,741（宿主持续降速，前次 20k–21k）；热路径的
   分配减少为结构性优化，后续低负载复测确认收益。
+
+## 32. 2.19.97 IndexFile 单条索引 key 零分配哈希
+
+- 单条 SEND（无 KEYS）调用 `IndexFile::put_topic_key(topic, msg_id, ...)`；
+  旧实现会为每条消息构造 `topic#msg_id` String 再算 hash，但 IndexFile 只保存
+  hash，不保存 key 字符串；
+- 新增 `rocketmq_hash_parts(topic, suffix)`：按 Java String.hashCode 规则流式计算
+  `topic + '#' + suffix` 的 UTF-16 hash，不分配拼接字符串；
+- `put_entry` 抽出 `put_entry_with_hash` 共用写入逻辑；`put_many`/普通 `put`
+  仍按原路径工作，索引文件格式与查询结果不变；
+- 单测补充 ASCII 与中文的 hash_parts == hash(topic#suffix) 断言（35 个 store 测试通过）；
+- 本轮未声称基准提升（宿主机降速），这是每次无 KEYS SEND 消除一次 String 分配的
+  结构性 CPU/内存优化。

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.97 — 2026-12-19 (tag `v2.19.97`)
+
+- IndexFile put_topic_key 使用流式 hash，消除每条无 KEYS 消息的 key String 分配。
+
 ## 2.19.96 — 2026-12-19 (tag `v2.19.96`)
 
 - CQ 缓存嵌套索引：append 热路径不再为每条消息克隆 topic String。
