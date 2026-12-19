@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.84 — 2026-12-19 (tag `v2.19.84`)
+
+- QueryRoute/QueryAssignment 增加 x-mq-client-id 强制校验；mq-proxy query_assignment 补默认 id。
+
 ## 2.19.83 — 2026-12-19 (tag `v2.19.83`)
 
 - gRPC SendMessage 校验 x-mq-client-id 非空，返回 CLIENT_ID_REQUIRED；471 tests。

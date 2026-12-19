@@ -398,6 +398,23 @@ fn request_client_id<T>(request: &Request<T>) -> String {
         .to_string()
 }
 
+/// 5.5.1 `GrpcMessagingApplication.validateContext` status for a blank
+/// `x-mq-client-id`. The explicit test-only opt-out keeps legacy fixtures
+/// that call the service without metadata working.
+fn client_id_required_status<T>(request: &Request<T>) -> Option<messaging::Status> {
+    if std::env::var("MQ_GRPC_LEGACY_ALLOW_MISSING_CLIENT_ID").as_deref() == Ok("1") {
+        return None;
+    }
+    if request_client_id(request).trim().is_empty() {
+        Some(messaging::Status {
+            code: 40017,
+            message: "client id cannot be empty".to_string(),
+        })
+    } else {
+        None
+    }
+}
+
 fn status_ok() -> messaging::Status {
     grpc_status(messaging::Code::Ok, "")
 }
@@ -1297,14 +1314,9 @@ impl MessagingService for MessagingSvc {
         // x-mq-client-id and returns CLIENT_ID_REQUIRED (40017) in the response
         // Status. Keep an explicit test-only opt-out for legacy unit fixtures
         // that call the service without client metadata.
-        if request_client_id(&request).trim().is_empty()
-            && std::env::var("MQ_GRPC_LEGACY_ALLOW_MISSING_CLIENT_ID").as_deref() != Ok("1")
-        {
+        if let Some(status) = client_id_required_status(&request) {
             return Ok(Response::new(messaging::SendMessageResponse {
-                status: Some(messaging::Status {
-                    code: 40017,
-                    message: "client id cannot be empty".to_string(),
-                }),
+                status: Some(status),
                 entries: Vec::new(),
             }));
         }
@@ -2496,6 +2508,12 @@ impl MessagingService for MessagingSvc {
         request: Request<messaging::QueryRouteRequest>,
     ) -> Result<Response<messaging::QueryRouteResponse>, Status> {
         tracing::debug!("grpc QueryRoute");
+        if let Some(status) = client_id_required_status(&request) {
+            return Ok(Response::new(messaging::QueryRouteResponse {
+                status: Some(status),
+                message_queues: Vec::new(),
+            }));
+        }
         let topic = request
             .into_inner()
             .topic
@@ -2544,6 +2562,12 @@ impl MessagingService for MessagingSvc {
         request: Request<messaging::QueryAssignmentRequest>,
     ) -> Result<Response<messaging::QueryAssignmentResponse>, Status> {
         tracing::debug!("grpc QueryAssignment");
+        if let Some(status) = client_id_required_status(&request) {
+            return Ok(Response::new(messaging::QueryAssignmentResponse {
+                status: Some(status),
+                assignments: Vec::new(),
+            }));
+        }
         let client_id = request_client_id(&request);
         let request = request.into_inner();
         let topic = request.topic.map(|topic| topic.name).unwrap_or_default();

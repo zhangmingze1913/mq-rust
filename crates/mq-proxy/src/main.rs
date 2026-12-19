@@ -65,6 +65,25 @@ static LOG_RELOAD: OnceLock<reload::Handle<EnvFilter, Registry>> = OnceLock::new
 type Client = Arc<MessagingServiceClient<Channel>>;
 type StreamOf<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
+/// Generate a non-blank `x-mq-client-id` for internal forwarding when the
+/// caller omitted it (5.5.1 proxy always forwards a client id).
+fn with_default_client_id<T>(mut request: Request<T>) -> Request<T> {
+    let missing = request
+        .metadata()
+        .get("x-mq-client-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .unwrap_or_default()
+        .is_empty();
+    if missing {
+        request.metadata_mut().insert(
+            "x-mq-client-id",
+            "mq-rs-proxy".parse().expect("valid ascii metadata"),
+        );
+    }
+    request
+}
+
 /// CLI options for the proxy process.
 /// Proxy 进程的命令行参数。
 #[derive(Debug, Parser)]
@@ -763,7 +782,7 @@ impl MessagingService for Proxy {
         request: Request<QueryAssignmentRequest>,
     ) -> Result<Response<QueryAssignmentResponse>, Status> {
         let mut client = (*self.client).clone();
-        client.query_assignment(request).await
+        client.query_assignment(with_default_client_id(request)).await
     }
 
     async fn heartbeat(

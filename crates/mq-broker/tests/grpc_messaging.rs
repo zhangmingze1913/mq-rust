@@ -6711,6 +6711,36 @@ fn grpc_send_message_requires_client_id_metadata() {
     assert_eq!(status.message, "client id cannot be empty");
     assert!(response.entries.is_empty());
 
+    let route = runtime
+        .block_on(client.query_route(QueryRouteRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "client-id-required-topic".into(),
+            }),
+            endpoints: None,
+        }))
+        .expect("QueryRouteResponse")
+        .into_inner();
+    assert_eq!(route.status.expect("route status").code, 40017);
+    assert!(route.message_queues.is_empty());
+
+    let assignment = runtime
+        .block_on(client.query_assignment(QueryAssignmentRequest {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "client-id-required-topic".into(),
+            }),
+            group: Some(Resource {
+                resource_namespace: String::new(),
+                name: "client-id-required-group".into(),
+            }),
+            endpoints: None,
+        }))
+        .expect("QueryAssignmentResponse")
+        .into_inner();
+    assert_eq!(assignment.status.expect("assignment status").code, 40017);
+    assert!(assignment.assignments.is_empty());
+
     let _ = child.kill();
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);
