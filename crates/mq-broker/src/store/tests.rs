@@ -105,7 +105,8 @@ fn concurrent_appends_keep_cq_in_offset_order() {
     }
     let cq_map = store.cq.read().unwrap();
     let cq = cq_map
-        .get(&("cq-concurrent".to_string(), 0))
+        .get("cq-concurrent")
+        .and_then(|queues| queues.get(&0))
         .unwrap()
         .lock()
         .unwrap();

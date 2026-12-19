@@ -396,3 +396,15 @@ admin 配置生效。
 - 相同热路径代码在 2.19.81/82 干净复测为 async 25,536 / sync 11,501，本次为宿主降速，
   不代表代码回退；README 已同时列出两组真实数据；
 - 官方客户端报告 `report-2.19.95.jsonl`：Go/Node/Python/C# 30/30、Rust 10/10，全部通过。
+
+## 31. 2.19.96 CQ 缓存表嵌套索引优化
+
+- `BrokerStore.cq` 由 `HashMap<(String, i32), Mutex<ConsumeQueue>>` 改为
+  `HashMap<String, HashMap<i32, Mutex<ConsumeQueue>>>`；
+- 热路径 `append_cq` 现在可以直接用 `&str` 查找 topic、再按 queue_id 查找，
+  每次 append 不再 clone topic String 构造 tuple key；
+- 保留原全局 RwLock 读锁 + 每队列 Mutex 的并发粒度；删除 topic、压缩/截断 CQ、
+  retention drop、flush、首物理偏移查找等全部调用点同步适配；
+- 单测 cq_concurrent_appends 更新嵌套访问，94 个 store/库测试通过；
+- 本轮标准套件 async 中位 18,741（宿主持续降速，前次 20k–21k）；热路径的
+  分配减少为结构性优化，后续低负载复测确认收益。

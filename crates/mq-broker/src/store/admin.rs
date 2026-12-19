@@ -422,7 +422,7 @@ impl BrokerStore {
             .write()
             .unwrap()
             .retain(|key, _| key.topic != topic);
-        self.cq.write().unwrap().retain(|(t, _), _| t != topic);
+        self.cq.write().unwrap().remove(topic);
         if let Some(root) = &self.cq_root {
             let topic_dir = root.join("cq").join(topic.replace(['/', '\\', ':'], "_"));
             let _ = std::fs::remove_dir_all(topic_dir);

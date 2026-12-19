@@ -876,7 +876,7 @@ pub struct BrokerStore {
     delayed: RwLock<HashMap<String, (StoredMessage, i64)>>,
     /// msg ids whose SCHEDULE_TOPIC_XXXX copy must be ignored on recovery.
     schedule_recalled: RwLock<std::collections::HashSet<String>>,
-    cq: RwLock<HashMap<(String, i32), Mutex<ConsumeQueue>>>,
+    cq: RwLock<HashMap<String, HashMap<i32, Mutex<ConsumeQueue>>>>,
     cq_root: Option<PathBuf>,
     cq_segment_entries: AtomicU64,
     /// RocketMQ names CQ segments by byte offset; enabled with the RocketMQ
@@ -1083,9 +1083,12 @@ impl BrokerStore {
     /// 删除 commitlog 位点越界的 CQ 尾部条目；用于压缩。
     pub fn compact_cq_tail(&self, topic: &str, queue_id: i32) -> mq_common::Result<(u64, u64)> {
         let map = self.cq.read().unwrap();
-        let cq = map.get(&(topic.to_string(), queue_id)).ok_or_else(|| {
-            mq_common::MqError::Store(format!("no consume queue for {topic}@{queue_id}"))
-        })?;
+        let cq = map
+            .get(topic)
+            .and_then(|queues| queues.get(&queue_id))
+            .ok_or_else(|| {
+                mq_common::MqError::Store(format!("no consume queue for {topic}@{queue_id}"))
+            })?;
         let mut cq = cq.lock().unwrap();
         let before = cq.len();
         let entries = cq.read(0, before.min(1_000_000) as usize)?;
@@ -1110,7 +1113,17 @@ impl BrokerStore {
     /// Compact every known consume queue, returning the total removed entries.
     /// 压缩全部已知 ConsumeQueue，返回删除条目总数。
     pub fn compact_all_cqs(&self) -> mq_common::Result<u64> {
-        let keys: Vec<(String, i32)> = self.cq.read().unwrap().keys().cloned().collect();
+        let keys: Vec<(String, i32)> = self
+            .cq
+            .read()
+            .unwrap()
+            .iter()
+            .flat_map(|(topic, queues)| {
+                queues
+                    .keys()
+                    .map(move |queue_id| (topic.clone(), *queue_id))
+            })
+            .collect();
         let mut removed = 0u64;
         for (topic, queue_id) in keys {
             let (before, after) = self.compact_cq_tail(&topic, queue_id)?;
@@ -1128,9 +1141,12 @@ impl BrokerStore {
         keep: u64,
     ) -> mq_common::Result<(u64, u64)> {
         let map = self.cq.read().unwrap();
-        let cq = map.get(&(topic.to_string(), queue_id)).ok_or_else(|| {
-            mq_common::MqError::Store(format!("no consume queue for {topic}@{queue_id}"))
-        })?;
+        let cq = map
+            .get(topic)
+            .and_then(|queues| queues.get(&queue_id))
+            .ok_or_else(|| {
+                mq_common::MqError::Store(format!("no consume queue for {topic}@{queue_id}"))
+            })?;
         let mut cq = cq.lock().unwrap();
         let before = cq.len();
         cq.truncate_to(keep)?;
@@ -1928,18 +1944,18 @@ impl BrokerStore {
             return Ok(false);
         };
         let segment = self.cq_segment_entries.load(Ordering::Relaxed).max(1);
-        let key = (topic.to_string(), queue_id);
         let mut map = self.cq.write().unwrap();
-        if !map.contains_key(&key) {
+        let queues = map.entry(topic.to_string()).or_default();
+        if !queues.contains_key(&queue_id) {
             match ConsumeQueue::open_with_segment_naming(&path, segment, self.cq_byte_offset_names)
             {
                 Ok(cq) => {
-                    map.insert(key.clone(), Mutex::new(cq));
+                    queues.insert(queue_id, Mutex::new(cq));
                 }
                 Err(_) => return Ok(false),
             }
         }
-        let handle = map.get(&key).unwrap();
+        let handle = queues.get(&queue_id).unwrap();
         let mut cq = handle.lock().unwrap();
         if cq.len() as usize != old_len {
             return Ok(false);
@@ -2060,8 +2076,13 @@ impl BrokerStore {
 
     /// First commitlog offset referenced by a queue's CQ (lazy trimming).
     fn first_cq_physical(&self, topic: &str, queue_id: i32) -> Option<u64> {
-        let key = (topic.to_string(), queue_id);
-        if let Some(handle) = self.cq.read().unwrap().get(&key) {
+        if let Some(handle) = self
+            .cq
+            .read()
+            .unwrap()
+            .get(topic)
+            .and_then(|queues| queues.get(&queue_id))
+        {
             let mut cq = handle.lock().unwrap();
             let entries = cq.read(0, 1).ok()?;
             return entries
@@ -2660,8 +2681,10 @@ impl BrokerStore {
         }
         // ConsumeQueue and IndexFile were never fsynced before R575: a SYNC
         // flush ack could still lose the dispatch/index data on power loss.
-        for queue in self.cq.read().unwrap().values() {
-            queue.lock().unwrap().sync()?;
+        for queues in self.cq.read().unwrap().values() {
+            for queue in queues.values() {
+                queue.lock().unwrap().sync()?;
+            }
         }
         if let Some(index) = &self.index_file {
             index.lock().unwrap().flush()?;

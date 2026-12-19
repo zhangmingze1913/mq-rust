@@ -471,21 +471,24 @@ impl BrokerStore {
     /// index log is one record per message, so the first lookup pays a scan and
     /// later lookups reuse the map.
     pub(super) fn append_cq(&self, msg: &StoredMessage, encoded_len: usize) {
-        // One key allocation per append; the CQ path (and its topic-dir
-        // escaping) is only needed when the handle is not cached yet.
-        let key = (msg.topic.clone(), msg.queue_id);
+        // Nested maps allow a borrowed topic lookup: the hot path allocates no
+        // String key (the CQ path and escaping are only needed on cache miss).
         // Fast path: the handle is already cached, so a read lock plus the
         // per-queue mutex is enough. Holding the global write lock for the file
         // write serialised every append in the broker.
         {
             let map = self.cq.read().unwrap();
-            if let Some(cq) = map.get(&key) {
+            if let Some(cq) = map
+                .get(msg.topic.as_str())
+                .and_then(|queues| queues.get(&msg.queue_id))
+            {
                 Self::append_cq_entry(cq, msg, encoded_len);
                 return;
             }
         }
         let mut map = self.cq.write().unwrap();
-        if !map.contains_key(&key) {
+        let queues = map.entry(msg.topic.clone()).or_default();
+        if !queues.contains_key(&msg.queue_id) {
             let Some(path) = self.cq_path(&msg.topic, msg.queue_id) else {
                 return;
             };
@@ -495,7 +498,7 @@ impl BrokerStore {
                 self.cq_byte_offset_names,
             ) {
                 Ok(cq) => {
-                    map.insert(key.clone(), Mutex::new(cq));
+                    queues.insert(msg.queue_id, Mutex::new(cq));
                 }
                 Err(err) => {
                     tracing::warn!(error = %err, "open consume queue failed");
@@ -503,7 +506,7 @@ impl BrokerStore {
                 }
             }
         }
-        if let Some(cq) = map.get(&key) {
+        if let Some(cq) = queues.get(&msg.queue_id) {
             Self::append_cq_entry(cq, msg, encoded_len);
         }
     }
