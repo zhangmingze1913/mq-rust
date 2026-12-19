@@ -710,15 +710,57 @@ impl std::hash::Hasher for FastShardHasher {
     }
 }
 
+/// Process-randomly-seeded FNV-1a for the inner maps of ShardedMap. The shard
+/// index only affects lock striping, but the inner map still needs a seed so
+/// network-supplied message ids cannot be pre-hashed into collision chains.
+struct FastMapHasher {
+    hash: u64,
+}
+
+impl Default for FastMapHasher {
+    fn default() -> Self {
+        static SEED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        let seed = *SEED.get_or_init(|| {
+            use std::hash::{BuildHasher, Hasher};
+            std::collections::hash_map::RandomState::new()
+                .build_hasher()
+                .finish()
+        });
+        Self {
+            hash: seed ^ 0xcbf2_9ce4_8422_2325,
+        }
+    }
+}
+
+impl std::hash::Hasher for FastMapHasher {
+    fn finish(&self) -> u64 {
+        self.hash
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut hash = self.hash;
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        self.hash = hash;
+    }
+}
+
+type ShardedHashMap<K, V> =
+    HashMap<K, V, std::hash::BuildHasherDefault<FastMapHasher>>;
+
 struct ShardedMap<K, V> {
-    shards: Vec<parking_lot::RwLock<HashMap<K, V>>>,
+    shards: Vec<parking_lot::RwLock<ShardedHashMap<K, V>>>,
 }
 
 impl<K, V> Default for ShardedMap<K, V> {
     fn default() -> Self {
         Self {
             shards: (0..INDEX_SHARDS)
-                .map(|_| parking_lot::RwLock::new(HashMap::new()))
+                .map(|_| {
+                    parking_lot::RwLock::new(ShardedHashMap::with_hasher(Default::default()))
+                })
                 .collect(),
         }
     }

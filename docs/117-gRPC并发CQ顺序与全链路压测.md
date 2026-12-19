@@ -444,3 +444,17 @@ admin 配置生效。
   - admin 创建/删除 topic 时递增 `topics_generation`，缓存自动失效，删除后不会用旧状态；
 - 标准套件复测：async 21,654 / 23,753 / 23,474（中位 **23,474**），sync 11,669 /
   11,186 / 10,460（中位 **11,186**），failed=0；宿主机降速区间内仍存在波动。
+
+## 35. 2.19.100 ShardedMap 内层 HashMap 快速哈希
+
+- 上一轮只优化了选分片；内层 `HashMap` 仍用 SipHash，对每个 msg_id/physical_offset
+  查找与插入计算；
+- 新增 `FastMapHasher`（用 `RandomState` 生成一次进程级随机种子混合 FNV-1a）：
+  - ShardedMap 的每个分片 HashMap 改用 `BuildHasherDefault<FastMapHasher>`；
+  - 保留随机种子，避免网络输入的 msg_id 被预计算碰撞链造成 HashDoS；
+- 标准套件复测（release，8 线程，1024B）：
+  - async **24,073 / 27,655 / 24,295**，中位 **24,295**；
+  - sync **10,076 / 10,576 / 10,488**，中位 **10,488**；
+  - failed=0；
+- 哈希布局变化仅影响分片内桶顺序，不改变索引查询、去重、持久化或响应语义；
+  94 个库测试通过。
