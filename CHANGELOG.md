@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.89 — 2026-12-19 (tag `v2.19.89`)
+
+- client id 强制校验后官方客户端复测：report-2.19.89 全部通过。
+
 ## 2.19.88 — 2026-12-19 (tag `v2.19.88`)
 
 - 物理偏移查找内存未命中继续 CQ 扫描；mq-proxy send_message 复用 client id helper。

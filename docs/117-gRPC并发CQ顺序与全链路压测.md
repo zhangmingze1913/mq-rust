@@ -316,3 +316,15 @@ admin 配置生效。
   - Go 5.1.4、Node 1.1.0、Python、C# 均 send/recv 30/30；
   - Rust 5.0.0（PLAINTEXT）10/10；
   - 全部 passed=true。
+
+## 24. 2.19.89 client id 强制校验后的官方客户端复测
+
+2.19.83-2.19.87 为全部主要 gRPC RPC 增加 x-mq-client-id 强制校验后，
+使用 2.19.88 代码重新运行官方多语言客户端：
+
+- Go 5.1.4：30/30；
+- Node 1.1.0：30/30；
+- Python：30/30；
+- C#：30/30；
+- Rust 5.0.0（PLAINTEXT）：10/10；
+- 报告：`tools/clients-matrix/report-2.19.89.jsonl`，全部 passed=true、exit=0。
