@@ -300,3 +300,19 @@ admin 配置生效。
 - async **28,011 / 26,247 / 24,789**，中位 **26,247**；
 - sync 11,744 / 12,121（采集到两轮）；
 - failed=0。
+
+## 23. 2.19.82 最新代码干净环境一键全链路复测（2026-12-19）
+
+执行 `scripts/full-verify-clean.sh`（deep clean + fmt + workspace tests + clippy +
+标准压测 + 官方多语言客户端 + Rust 客户端）：
+
+- clean-test-env `--deep` 清理完成；
+- `TESTS_EXIT=0`、`CLIPPY_EXIT=0`、`FULL_VERIFY_EXIT=0`；
+- 标准套件（release，8 线程，1024B，queues 4）：
+  - async **25,536 / 18,525 / 26,810**（中位 **25,536**；第二轮受宿主波动）；
+  - sync **11,501 / 11,217 / 11,758**（中位 **11,501**）；
+  - failed=0；
+- 官方客户端新报告 `tools/clients-matrix/report-2.19.82.jsonl`：
+  - Go 5.1.4、Node 1.1.0、Python、C# 均 send/recv 30/30；
+  - Rust 5.0.0（PLAINTEXT）10/10；
+  - 全部 passed=true。
