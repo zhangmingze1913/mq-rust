@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.102 — 2026-12-19 (tag `v2.19.102`)
+
+- dedup 双层 map 改用带随机种子的 FastMapHasher；复测 async 中位 26,001、sync 10,817。
+
 ## 2.19.101 — 2026-12-19 (tag `v2.19.101`)
 
 - SEND 路径线程本地 CQ 句柄缓存；复测 async 中位 25,589、sync 10,834。

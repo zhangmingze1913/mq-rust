@@ -95,7 +95,9 @@ struct OffsetKey {
     queue_id: i32,
 }
 
-type DedupMap = HashMap<String, HashMap<String, (i32, i64)>>;
+type FastStringMap<V> =
+    HashMap<String, V, std::hash::BuildHasherDefault<FastMapHasher>>;
+type DedupMap = FastStringMap<FastStringMap<(i32, i64)>>;
 type DedupGroups = HashMap<usize, Vec<(String, String, (i32, i64))>>;
 type IndexDecodePart = (Vec<(String, String, i32, i64)>, usize);
 type PhysicalEntries = Vec<(i64, (String, i32, i64))>;
@@ -1071,7 +1073,7 @@ impl BrokerStore {
             static_mappings: RwLock::new(HashMap::new()),
             half: RwLock::new(HashMap::new()),
             op_done: RwLock::new(std::collections::HashSet::new()),
-            dedup: (0..16).map(|_| Mutex::new(HashMap::new())).collect(),
+            dedup: (0..16).map(|_| Mutex::new(DedupMap::default())).collect(),
             retry_counts: RwLock::new(HashMap::new()),
             message_indexes: MessageIndexMaps::default(),
             time_index: parking_lot::RwLock::new(HashMap::new()),
@@ -1505,7 +1507,7 @@ impl BrokerStore {
             static_mappings: RwLock::new(HashMap::new()),
             half: RwLock::new(HashMap::new()),
             op_done: RwLock::new(std::collections::HashSet::new()),
-            dedup: (0..16).map(|_| Mutex::new(HashMap::new())).collect(),
+            dedup: (0..16).map(|_| Mutex::new(DedupMap::default())).collect(),
             retry_counts: RwLock::new(HashMap::new()),
             message_indexes: MessageIndexMaps::default(),
             time_index: parking_lot::RwLock::new(HashMap::new()),

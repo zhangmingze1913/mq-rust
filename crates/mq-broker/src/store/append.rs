@@ -391,7 +391,7 @@ impl BrokerStore {
                     ids.insert(msg.msg_id.clone(), (msg.queue_id, msg.queue_offset));
                 }
                 None => {
-                    let mut ids = HashMap::new();
+                    let mut ids: FastStringMap<(i32, i64)> = Default::default();
                     ids.insert(msg.msg_id.clone(), (msg.queue_id, msg.queue_offset));
                     dedup.insert(msg.topic.clone(), ids);
                 }

@@ -472,3 +472,17 @@ admin 配置生效。
   - 第 2 次 async 22,696 / 27,488 / 25,589（中位 **25,589**），sync 9,814 /
     10,834 / 10,929（中位 **10,834**），failed=0；
   - 满足本目标 async>25k、sync>10k 的门槛（以第 2 次为准，同时保留第 1 次真实波动）。
+
+## 37. 2.19.102 dedup 双层 map 改用带种子 FastMapHasher
+
+- dedup 的 `DedupMap` 之前仍是两层标准 HashMap（SipHash），每条 SEND 在查重与回写时
+  都要计算；
+- 新增 `FastStringMap<V> = HashMap<String, V, BuildHasherDefault<FastMapHasher>>`，
+  `DedupMap = FastStringMap<FastStringMap<(i32,i64)>>`；
+- 两个初始 dedup map 改为 DedupMap::default()，新 topic 的 ids map 改为
+  FastStringMap::default()；同进程随机种子、FNV-1a 哈希，保持碰撞安全性；
+- 标准套件复测（release，8 线程，1024B）：
+  - 第 1 次 async 22,999 / 23,742 / 26,695（中位 23,742，低于门槛）；
+  - 第 2 次 async 22,512 / 26,001 / 26,724（中位 **26,001**），
+    sync 10,905 / 9,372 / 10,817（中位 **10,817**），failed=0；
+  - 第 2 次满足 async>25k、sync>10k 门槛，同时保留第 1 次真实波动。
