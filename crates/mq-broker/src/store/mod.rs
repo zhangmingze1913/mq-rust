@@ -40,7 +40,7 @@ impl From<StoredMessage> for MessageMeta {
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 
 thread_local! {
     /// Set while `open_lazy` runs on this thread; the open path then skips the
@@ -819,11 +819,15 @@ pub struct BrokerStore {
     topics: RwLock<HashMap<String, Arc<RwLock<TopicState>>>>,
     /// Per-topic permission bits (R799): 4 = read, 6 = read+write.
     topic_perms: RwLock<HashMap<String, u8>>,
+    /// Per-topic 5.5.1 `(readQueueNums, writeQueueNums)`; absent = base default.
+    topic_queue_nums: RwLock<HashMap<String, (i32, i32)>>,
     /// Per-topic message type (NORMAL/FIFO/DELAY/TRANSACTION/MIXED), default MIXED.
     topic_message_types: RwLock<HashMap<String, String>>,
     offsets: RwLock<HashMap<OffsetKey, i64>>,
     offset_log: Option<Mutex<CommitLog>>,
-    queue_nums: i32,
+    base_queue_nums: i32,
+    /// Physical queue count, grown when a topic declares more queues than base.
+    physical_queue_nums: AtomicI32,
     next_physical: AtomicI64,
     append_count: AtomicI64,
     retained_dropped: AtomicU64,
@@ -960,10 +964,12 @@ impl BrokerStore {
         Self {
             topics: RwLock::new(HashMap::new()),
             topic_perms: RwLock::new(HashMap::new()),
+            topic_queue_nums: RwLock::new(HashMap::new()),
             topic_message_types: RwLock::new(HashMap::new()),
             offsets: RwLock::new(HashMap::new()),
             offset_log: None,
-            queue_nums: queue_nums.max(1),
+            base_queue_nums: queue_nums.max(1),
+            physical_queue_nums: AtomicI32::new(queue_nums.max(1)),
             next_physical: AtomicI64::new(0),
             append_count: AtomicI64::new(0),
             retained_dropped: AtomicU64::new(0),
@@ -1374,10 +1380,12 @@ impl BrokerStore {
         let mut store = Self {
             topics: RwLock::new(HashMap::new()),
             topic_perms: RwLock::new(HashMap::new()),
+            topic_queue_nums: RwLock::new(HashMap::new()),
             topic_message_types: RwLock::new(HashMap::new()),
             offsets: RwLock::new(HashMap::new()),
             offset_log: Some(Mutex::new(offset_log)),
-            queue_nums: queue_nums.max(1),
+            base_queue_nums: queue_nums.max(1),
+            physical_queue_nums: AtomicI32::new(queue_nums.max(1)),
             next_physical: AtomicI64::new(0),
             append_count: AtomicI64::new(0),
             retained_dropped: AtomicU64::new(0),
@@ -1631,6 +1639,7 @@ impl BrokerStore {
         }
         store.load_retention();
         store.load_topic_perms();
+        store.load_topic_queue_nums();
         store.load_admin_meta();
         store.load_abort_marker();
         store.load_schedule_recalled();
@@ -1767,7 +1776,7 @@ impl BrokerStore {
     }
 
     pub fn queue_nums(&self) -> i32 {
-        self.queue_nums
+        self.physical_queue_nums.load(Ordering::Relaxed)
     }
 
     /// Drop the oldest messages so each queue holds at most `max_messages`.
@@ -2283,8 +2292,8 @@ impl BrokerStore {
                 continue;
             }
             let topic = topic_entry.file_name().to_string_lossy().to_string();
-            let mut queues = Vec::with_capacity(self.queue_nums.max(0) as usize);
-            for queue_id in 0..self.queue_nums {
+        let mut queues = Vec::with_capacity(self.queue_nums().max(0) as usize);
+        for queue_id in 0..self.queue_nums() {
                 let queue_dir = path.join(queue_id.to_string());
                 // A CQ entry is 20 bytes (i64 offset + i32 size + i64 tag hash);
                 // deriving the length from file sizes avoids opening and

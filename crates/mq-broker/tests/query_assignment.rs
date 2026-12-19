@@ -127,6 +127,41 @@ fn query_assignment_returns_topic_queues() {
         .into();
     assert_eq!(call(&mut stream, create).code, response_code::SUCCESS);
 
+    // Per-topic readQueueNums/writeQueueNums are persisted and used by
+    // QueryAssignment instead of the broker-level queue count.
+    let mut small = RemotingCommand::request(17, 31);
+    small.put_ext("topic", "assign-small-topic");
+    small.put_ext("perm", "6");
+    small.body = br#"{"topicName":"assign-small-topic","readQueueNums":2,"writeQueueNums":3,"perm":6}"#
+        .to_vec()
+        .into();
+    assert_eq!(call(&mut stream, small).code, response_code::SUCCESS);
+    let mut small_assignment = RemotingCommand::request(request_code::QUERY_ASSIGNMENT, 32);
+    small_assignment.body =
+        br#"{"topic":"assign-small-topic","consumerGroup":"g","clientId":"c","messageModel":"CLUSTERING"}"#
+            .to_vec()
+            .into();
+    let small_reply = call(&mut stream, small_assignment);
+    assert_eq!(small_reply.code, response_code::SUCCESS);
+    let small_body: serde_json::Value = serde_json::from_slice(&small_reply.body).unwrap();
+    let small_ids: Vec<i64> = small_body["messageQueueAssignments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|assignment| assignment["messageQueue"]["queueId"].as_i64().unwrap())
+        .collect();
+    assert_eq!(small_ids, vec![0, 1], "{small_body}");
+    let all = call(&mut stream, RemotingCommand::request(21, 33));
+    let all_body: serde_json::Value = serde_json::from_slice(&all.body).unwrap();
+    assert_eq!(
+        all_body["topicConfigTable"]["assign-small-topic"]["readQueueNums"].as_i64(),
+        Some(2)
+    );
+    assert_eq!(
+        all_body["topicConfigTable"]["assign-small-topic"]["writeQueueNums"].as_i64(),
+        Some(3)
+    );
+
     let mut create_group = RemotingCommand::request(225, 30);
     create_group.body = br#"{"groupConfigList":[{"groupName":"g"}]}"#
         .to_vec()

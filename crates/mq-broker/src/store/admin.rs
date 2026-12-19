@@ -175,7 +175,7 @@ impl BrokerStore {
         };
         if let Some(topics) = value.get("topics").and_then(|v| v.as_array()) {
             for topic in topics.iter().filter_map(|v| v.as_str()) {
-                let fresh = Arc::new(RwLock::new(self.empty_topic_state(self.queue_nums as usize)));
+                let fresh = Arc::new(RwLock::new(self.empty_topic_state(self.queue_nums() as usize)));
                 let mut topics = self.topics.write().unwrap();
                 topics.entry(topic.to_string()).or_insert(fresh);
             }
@@ -277,6 +277,89 @@ impl BrokerStore {
         self.persist_topic_perms(&snapshot);
     }
 
+    /// Per-topic 5.5.1 `(readQueueNums, writeQueueNums)`.
+    pub fn topic_queue_nums(&self, topic: &str) -> (i32, i32) {
+        self.topic_queue_nums
+            .read()
+            .unwrap()
+            .get(topic)
+            .copied()
+            .unwrap_or((self.base_queue_nums, self.base_queue_nums))
+    }
+
+    /// Persist per-topic queue counts and grow the physical queue pool when
+    /// needed. Extra physical queues stay hidden from `queues_of` routes.
+    pub fn set_topic_queue_nums(&self, topic: &str, read_queue_nums: i32, write_queue_nums: i32) {
+        let read = read_queue_nums.clamp(1, 1024);
+        let write = write_queue_nums.clamp(1, 1024);
+        let snapshot = {
+            let mut table = self.topic_queue_nums.write().unwrap();
+            table.insert(topic.to_string(), (read, write));
+            table.clone()
+        };
+        self.grow_physical_queues(read.max(write));
+        self.persist_topic_queue_nums(&snapshot);
+    }
+
+    fn grow_physical_queues(&self, wanted: i32) {
+        let current = self.physical_queue_nums.load(Ordering::Relaxed);
+        if wanted <= current {
+            return;
+        }
+        self.physical_queue_nums.store(wanted, Ordering::Relaxed);
+        for topic in self.topics.read().unwrap().values() {
+            let mut state = topic.write().unwrap();
+            state.queues.resize_with(wanted as usize, || {
+                RwLock::new(QueueState::default())
+            });
+        }
+    }
+
+    pub(super) fn topic_queue_nums_path(&self) -> Option<std::path::PathBuf> {
+        if self.root.as_os_str().is_empty() {
+            None
+        } else {
+            Some(self.root.join("topic_queue_nums.json"))
+        }
+    }
+
+    pub(super) fn persist_topic_queue_nums(&self, table: &HashMap<String, (i32, i32)>) {
+        let Some(path) = self.topic_queue_nums_path() else {
+            return;
+        };
+        if let Ok(bytes) = serde_json::to_vec(table) {
+            let _ = std::fs::write(path, bytes);
+        }
+    }
+
+    /// Restore per-topic queue counts before `load_admin_meta` creates topics.
+    pub(super) fn load_topic_queue_nums(&self) {
+        let Some(path) = self.topic_queue_nums_path() else {
+            return;
+        };
+        let Ok(bytes) = std::fs::read(path) else {
+            return;
+        };
+        let Ok(table) = serde_json::from_slice::<HashMap<String, (i32, i32)>>(&bytes) else {
+            return;
+        };
+        let mut max_queues = self.base_queue_nums;
+        let normalized: HashMap<String, (i32, i32)> = table
+            .into_iter()
+            .map(|(topic, (read, write))| {
+                let read = read.clamp(1, 1024);
+                let write = write.clamp(1, 1024);
+                max_queues = max_queues.max(read).max(write);
+                (topic, (read, write))
+            })
+            .collect();
+        self.topic_queue_nums
+            .write()
+            .unwrap()
+            .extend(normalized);
+        self.grow_physical_queues(max_queues);
+    }
+
     pub(super) fn topic_perms_path(&self) -> Option<std::path::PathBuf> {
         if self.root.as_os_str().is_empty() {
             None
@@ -309,7 +392,7 @@ impl BrokerStore {
     }
 
     pub fn create_topic(&self, topic: &str) {
-        let fresh = Arc::new(RwLock::new(self.empty_topic_state(self.queue_nums as usize)));
+        let fresh = Arc::new(RwLock::new(self.empty_topic_state(self.queue_nums() as usize)));
         let mut topics = self.topics.write().unwrap();
         if topics.contains_key(topic) {
             return;
@@ -321,6 +404,12 @@ impl BrokerStore {
 
     pub fn delete_topic(&self, topic: &str) {
         self.topic_perms.write().unwrap().remove(topic);
+        let queue_snapshot = {
+            let mut table = self.topic_queue_nums.write().unwrap();
+            table.remove(topic);
+            table.clone()
+        };
+        self.persist_topic_queue_nums(&queue_snapshot);
         self.topic_message_types.write().unwrap().remove(topic);
         self.topics.write().unwrap().remove(topic);
         self.message_indexes

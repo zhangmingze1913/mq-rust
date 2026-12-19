@@ -259,7 +259,9 @@ flowchart LR
   end
 ```
 
-**已知差异**：mq-rs 仍用 broker 级 queue_nums，未分别持久化 per-topic read/write queue 数量。
+**对齐说明（2.19.79）**：mq-rs 持久化 per-topic `readQueueNums/writeQueueNums`；
+gRPC QueryRoute/QueryAssignment 与 Remoting QueryAssignment 均按 5.5.1 的权限分组顺序
+（read-only → write-only → read-write → none）生成队列；admin topic 配置返回 per-topic 数量。
 
 ---
 

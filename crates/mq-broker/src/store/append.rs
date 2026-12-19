@@ -65,7 +65,7 @@ impl BrokerStore {
                     Some(topic) => topic,
                     None => {
                         let fresh = Arc::new(RwLock::new(
-                            self.empty_topic_state(self.queue_nums as usize),
+                            self.empty_topic_state(self.queue_nums() as usize),
                         ));
                         let mut topics = self.topics.write().unwrap();
                         Arc::clone(topics.entry(msg.topic.clone()).or_insert(fresh))
@@ -314,7 +314,7 @@ impl BrokerStore {
                 Some(topic) => topic,
                 None => {
                     let fresh =
-                        Arc::new(RwLock::new(self.empty_topic_state(self.queue_nums as usize)));
+                        Arc::new(RwLock::new(self.empty_topic_state(self.queue_nums() as usize)));
                     let mut topics = self.topics.write().unwrap();
                     Arc::clone(topics.entry(msg.topic.clone()).or_insert(fresh))
                 }

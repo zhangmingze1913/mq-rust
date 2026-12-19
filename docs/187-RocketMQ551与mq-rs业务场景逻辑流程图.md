@@ -251,7 +251,9 @@ flowchart TD
 **对齐/差异注记**
 - 权限位映射与 5.5.1 `RouteActivity.convertToPermission` 一致（6→READ_WRITE、4→READ、2→WRITE、0→NONE）；
 - MIXED 的 accept types 与 5.5.1 相同，仅包含 NORMAL/FIFO/DELAY/TRANSACTION；
-- 当前队列数量仍使用 broker 级 `queue_nums`，未分别持久化 per-topic `readQueueNums/writeQueueNums`（已知剩余差异）。
+- **对齐说明（2.19.79）**：per-topic `readQueueNums/writeQueueNums` 持久化到 `topic_queue_nums.json`；
+  gRPC QueryRoute/QueryAssignment 与 Remoting QueryAssignment 按 5.5.1 权限顺序和 read/write 数量生成队列；
+  admin topic 配置返回 per-topic 数量；当某个 topic 需要更多队列时物理队列池按需扩展。
 
 ---
 
@@ -553,8 +555,7 @@ flowchart TD
 ### 已知剩余差异/说明
 
 1. 少量顶层错误消息文案仍有措辞差异（错误码一致）；
-2. per-topic `readQueueNums/writeQueueNums` 仍由 broker 级 queue_nums 统一表示；
-3. 物理偏移查询在单条 SEND 后不命中内存索引时回退内存队列扫描；
-4. 官方 5.5.1 proxy 的 Java/Node/Go/C# 基线已完成；Python Receive 触发官方 proxy Settings NPE（mq-rs 30/30 正常），Rust 5.0.0 TLS 未实现。
+2. 物理偏移查询在单条 SEND 后不命中内存索引时回退内存队列扫描；
+3. 官方 5.5.1 proxy 的 Java/Node/Go/C# 基线已完成；Python Receive 触发官方 proxy Settings NPE（mq-rs 30/30 正常），Rust 5.0.0 TLS 未实现。
 
 > 文中的流程图为逻辑级说明；性能数值与对比条件见 `docs/115`、`docs/117`、`docs/184`、`docs/186`。

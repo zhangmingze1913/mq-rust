@@ -247,6 +247,9 @@
     ILLEGAL_FILTER_EXPRESSION，并以 INVALID_ARGUMENT
     "process client telemetryCommand failed. expression format is not correct"
     结束流；TAG 空/普通表达式照常接受。
+    **2.19.79 增强**：per-topic `readQueueNums/writeQueueNums` 持久化并用于
+    gRPC QueryRoute/QueryAssignment（5.5.1 权限分组顺序与 read/write 数量）；
+    物理队列池按需扩展，admin topic 配置读取真实数量。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

@@ -2565,15 +2565,15 @@ fn topic_config_table(
         Some(list) if !list.is_empty() => list.to_vec(),
         _ => config.store.topic_names(),
     };
-    let queues = config.store.queue_nums();
     let mut table = serde_json::Map::new();
     for topic in names {
+        let (read_queue_nums, write_queue_nums) = config.store.topic_queue_nums(&topic);
         table.insert(
             topic.clone(),
             serde_json::json!({
                 "topicName": topic,
-                "readQueueNums": queues,
-                "writeQueueNums": queues,
+                "readQueueNums": read_queue_nums,
+                "writeQueueNums": write_queue_nums,
                 "perm": config.store.topic_perm(&topic),
                 "topicSysFlag": 0,
                 "topicFilterType": "SINGLE_TAG",
@@ -3255,13 +3255,15 @@ async fn handle_command(
             req.queue_id = queue_id;
             // Answer an out-of-range queue instead of failing the store write:
             // a closed connection makes 4.9.8 clients wait for their send timeout.
-            if queue_id >= config.store.queue_nums() {
+            let (read_queue_nums, write_queue_nums) = config.store.topic_queue_nums(&req.topic);
+            let queue_limit = read_queue_nums.max(write_queue_nums).max(1);
+            if queue_id >= queue_limit {
                 return Ok(Some(
                     RemotingCommand::response(response_code::MESSAGE_ILLEGAL, opaque).with_remark(
                         format!(
                             "queue id {queue_id} out of range for topic {} (queues={})",
                             req.topic,
-                            config.store.queue_nums()
+                            queue_limit
                         ),
                     ),
                 ));
@@ -3308,7 +3310,12 @@ async fn handle_command(
                 )
                 .and_then(|value| value.parse::<i32>().ok())
                 {
-                    msg.queue_id = priority.clamp(0, config.store.queue_nums().max(1) - 1);
+                    let (read_queue_nums, write_queue_nums) =
+                        config.store.topic_queue_nums(&msg.topic);
+                    msg.queue_id = priority.clamp(
+                        0,
+                        read_queue_nums.max(write_queue_nums).max(1) - 1,
+                    );
                 }
             }
             // 4.9.8 request-reply: the requester sets REPLY_TO_CLIENT; the broker
@@ -3522,7 +3529,12 @@ async fn handle_command(
                     )
                     .and_then(|value| value.parse::<i32>().ok())
                     {
-                        msg.queue_id = priority.clamp(0, config.store.queue_nums().max(1) - 1);
+                        let (read_queue_nums, write_queue_nums) =
+                            config.store.topic_queue_nums(&msg.topic);
+                        msg.queue_id = priority.clamp(
+                            0,
+                            read_queue_nums.max(write_queue_nums).max(1) - 1,
+                        );
                     }
                 }
             }
@@ -4970,11 +4982,12 @@ async fn handle_command(
                         .with_remark("topic is required"),
                 ))
             } else {
+                let (read_queue_nums, write_queue_nums) = config.store.topic_queue_nums(topic);
                 let body = serde_json::json!({
                     "topicName": topic,
-                    "readQueueNums": config.store.queue_nums(),
-                    "writeQueueNums": config.store.queue_nums(),
-                    "perm": 6,
+                    "readQueueNums": read_queue_nums,
+                    "writeQueueNums": write_queue_nums,
+                    "perm": config.store.topic_perm(topic),
                     "topicSysFlag": 0,
                     "order": false,
                 });
@@ -5843,7 +5856,9 @@ async fn handle_command(
                         })
                 })
                 .filter(|ids: &Vec<i64>| !ids.is_empty())
-                .unwrap_or_else(|| (0..config.store.queue_nums() as i64).collect());
+                .unwrap_or_else(|| {
+                    (0..config.store.topic_queue_nums(&topic).0.max(0) as i64).collect()
+                });
             queue_ids.sort_unstable();
             let message_model = field("messageModel");
             let client_id = field("clientId");
@@ -5933,6 +5948,21 @@ async fn handle_command(
                                 .or_else(|| item["topic"].as_str())
                                 .unwrap_or_default();
                             if !topic.is_empty() {
+                                let (default_read, default_write) =
+                                    config.store.topic_queue_nums(topic);
+                                let read_queue_nums = item["readQueueNums"]
+                                    .as_i64()
+                                    .map(|v| v as i32)
+                                    .unwrap_or(default_read);
+                                let write_queue_nums = item["writeQueueNums"]
+                                    .as_i64()
+                                    .map(|v| v as i32)
+                                    .unwrap_or(default_write);
+                                config.store.set_topic_queue_nums(
+                                    topic,
+                                    read_queue_nums,
+                                    write_queue_nums,
+                                );
                                 config.store.create_topic(topic);
                                 let perm = item["perm"].as_u64().unwrap_or(6) as u8;
                                 config.store.set_topic_perm(topic, perm);
@@ -6104,8 +6134,34 @@ async fn handle_command(
                         })
                 })
                 .unwrap_or_default();
+            let queue_payload = serde_json::from_slice::<serde_json::Value>(&cmd.body).ok();
+            let read_queue_nums = ext
+                .and_then(|m| m.get("readQueueNums"))
+                .and_then(|value| value.parse::<i32>().ok())
+                .or_else(|| {
+                    queue_payload
+                        .as_ref()
+                        .and_then(|v| v.get("readQueueNums"))
+                        .and_then(|v| v.as_i64())
+                        .map(|v| v as i32)
+                })
+                .unwrap_or_else(|| config.store.topic_queue_nums(topic).0);
+            let write_queue_nums = ext
+                .and_then(|m| m.get("writeQueueNums"))
+                .and_then(|value| value.parse::<i32>().ok())
+                .or_else(|| {
+                    queue_payload
+                        .as_ref()
+                        .and_then(|v| v.get("writeQueueNums"))
+                        .and_then(|v| v.as_i64())
+                        .map(|v| v as i32)
+                })
+                .unwrap_or_else(|| config.store.topic_queue_nums(topic).1);
             if !topic.is_empty() {
                 let existed = config.store.topic_exists(topic);
+                config
+                    .store
+                    .set_topic_queue_nums(topic, read_queue_nums, write_queue_nums);
                 config.store.create_topic(topic);
                 config.store.set_topic_perm(topic, perm);
                 if let Some(message_type) = parse_topic_message_type_attribute(&attributes) {

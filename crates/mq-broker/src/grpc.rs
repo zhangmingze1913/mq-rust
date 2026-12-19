@@ -1032,27 +1032,49 @@ impl MessagingSvc {
             ],
         };
         let topic_perm = self.store.topic_perm(topic);
-        let permission = if topic_perm & 4 != 0 && topic_perm & 2 != 0 {
-            messaging::Permission::ReadWrite as i32
-        } else if topic_perm & 4 != 0 {
-            messaging::Permission::Read as i32
-        } else if topic_perm & 2 != 0 {
-            messaging::Permission::Write as i32
+        let (read_queue_nums, write_queue_nums) = self.store.topic_queue_nums(topic);
+        let readable = topic_perm & 4 != 0;
+        let writable = topic_perm & 2 != 0;
+        // RouteActivity.genMessageQueueFromQueueData ordering:
+        // read-only queues, write-only queues, read-write queues, then none.
+        let (r, w, rw, n) = if readable && writable {
+            let rw = read_queue_nums.min(write_queue_nums);
+            (
+                read_queue_nums - rw,
+                write_queue_nums - rw,
+                rw,
+                0,
+            )
+        } else if writable {
+            (0, write_queue_nums, 0, 0)
+        } else if readable {
+            (read_queue_nums, 0, 0, 0)
         } else {
-            messaging::Permission::None as i32
+            (0, 0, 0, read_queue_nums.max(write_queue_nums).max(1))
         };
-        (0..self.store.queue_nums().max(1))
-            .map(|id| messaging::MessageQueue {
-                topic: Some(messaging::Resource {
-                    resource_namespace: String::new(),
-                    name: topic.to_string(),
-                }),
-                id,
-                permission,
-                broker: Some(broker.clone()),
-                accept_message_types: accept_message_types.clone(),
-            })
-            .collect()
+        let mut queues = Vec::new();
+        let mut id = 0;
+        for (count, permission) in [
+            (r, messaging::Permission::Read),
+            (w, messaging::Permission::Write),
+            (rw, messaging::Permission::ReadWrite),
+            (n, messaging::Permission::None),
+        ] {
+            for _ in 0..count.max(0) {
+                queues.push(messaging::MessageQueue {
+                    topic: Some(messaging::Resource {
+                        resource_namespace: String::new(),
+                        name: topic.to_string(),
+                    }),
+                    id,
+                    permission: permission as i32,
+                    broker: Some(broker.clone()),
+                    accept_message_types: accept_message_types.clone(),
+                });
+                id += 1;
+            }
+        }
+        queues
     }
 }
 

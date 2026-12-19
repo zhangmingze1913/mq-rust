@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.79 — 2026-12-19 (tag `v2.19.79`)
+
+- per-topic readQueueNums/writeQueueNums 持久化并用于 gRPC/Remoting assignment 与 admin 配置。
+
 ## 2.19.78 — 2026-12-19 (tag `v2.19.78`)
 
 - 新增 scripts/full-verify-clean.sh 一键干净全链路验证脚本。

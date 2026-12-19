@@ -4,7 +4,7 @@ use super::*;
 
 impl BrokerStore {
     pub fn prepare_half(&self, mut msg: StoredMessage) -> Result<StoredMessage> {
-        if msg.queue_id < 0 || msg.queue_id >= self.queue_nums {
+        if msg.queue_id < 0 || msg.queue_id >= self.queue_nums() {
             msg.queue_id = 0;
         }
         msg.queue_offset = 0;
