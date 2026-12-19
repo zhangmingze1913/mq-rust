@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.75 — 2026-12-19 (tag `v2.19.75`)
+
+- 干净环境复测：async 中位 25,227，官方客户端 report-2.19.75 全部通过。
+
 ## 2.19.74 — 2026-12-19 (tag `v2.19.74`)
 
 - Telemetry subscription 的 SQL 空过滤表达式按 5.5.1 返回 expression format is not correct。

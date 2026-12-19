@@ -255,3 +255,17 @@ mq-rs 在吞吐与稳定性上不低于官方 5.5.1。
   - 吞吐约 **2.0× send / 2.8× recv**（仅此宿主与负载下的观测值，非官方满载调优）；
 - `scripts/clean-test-env.sh` 同步补充 pkill 官方 `ProxyStartup`，避免残留 proxy
   占用 18081 导致新实例静默失败。
+
+## 20. 2.19.75 再次干净环境全链路复测（2026-12-19）
+
+- `clean-test-env.sh --deep` 清理 target、tools 构建产物、node_modules、Go build
+  cache 与残留进程/临时目录；
+- 干净重建：workspace **470 passed / 0 failed**，clippy 通过；
+- 标准套件（release，8 线程，1024B，queues 4）：
+  - async 22,779 / 25,316 / 25,227（中位 **25,227**）；
+  - sync 9,867 / 10,965 / 7,005（中位 **9,867**，第三轮受宿主波动）；
+  - failed=0；
+- 官方客户端重新生成 `tools/clients-matrix/report-2.19.75.jsonl`：
+  - Go 5.1.4、Node 1.1.0、Python、C#：send/recv 30/30；
+  - Rust 5.0.0（PLAINTEXT）：10/10；
+  - 全部 passed=true。
