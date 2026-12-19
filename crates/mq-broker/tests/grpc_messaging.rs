@@ -6741,6 +6741,18 @@ fn grpc_send_message_requires_client_id_metadata() {
     assert_eq!(assignment.status.expect("assignment status").code, 40017);
     assert!(assignment.assignments.is_empty());
 
+    let ack = runtime
+        .block_on(client.ack_message(AckMessageRequest::default()))
+        .expect("AckMessageResponse")
+        .into_inner();
+    assert_eq!(ack.status.expect("ack status").code, 40017);
+
+    let heartbeat = runtime
+        .block_on(client.heartbeat(HeartbeatRequest::default()))
+        .expect("HeartbeatResponse")
+        .into_inner();
+    assert_eq!(heartbeat.status.expect("heartbeat status").code, 40017);
+
     let _ = child.kill();
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);

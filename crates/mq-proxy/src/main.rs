@@ -753,7 +753,7 @@ impl MessagingService for Proxy {
         request: Request<AckMessageRequest>,
     ) -> Result<Response<AckMessageResponse>, Status> {
         let mut client = (*self.client).clone();
-        client.ack_message(request).await
+        client.ack_message(with_default_client_id(request)).await
     }
 
     async fn query_route(
@@ -790,7 +790,7 @@ impl MessagingService for Proxy {
         request: Request<HeartbeatRequest>,
     ) -> Result<Response<HeartbeatResponse>, Status> {
         let mut client = (*self.client).clone();
-        client.heartbeat(request).await
+        client.heartbeat(with_default_client_id(request)).await
     }
 
     async fn change_invisible_duration(
@@ -798,7 +798,7 @@ impl MessagingService for Proxy {
         request: Request<ChangeInvisibleDurationRequest>,
     ) -> Result<Response<ChangeInvisibleDurationResponse>, Status> {
         let mut client = (*self.client).clone();
-        client.change_invisible_duration(request).await
+        client.change_invisible_duration(with_default_client_id(request)).await
     }
 
     async fn telemetry(
@@ -831,7 +831,7 @@ impl MessagingService for Proxy {
         request: Request<NotifyClientTerminationRequest>,
     ) -> Result<Response<NotifyClientTerminationResponse>, Status> {
         let mut client = (*self.client).clone();
-        client.notify_client_termination(request).await
+        client.notify_client_termination(with_default_client_id(request)).await
     }
 
     async fn end_transaction(
@@ -839,7 +839,7 @@ impl MessagingService for Proxy {
         request: Request<EndTransactionRequest>,
     ) -> Result<Response<EndTransactionResponse>, Status> {
         let mut client = (*self.client).clone();
-        client.end_transaction(request).await
+        client.end_transaction(with_default_client_id(request)).await
     }
 
     async fn forward_message_to_dead_letter_queue(
@@ -847,7 +847,7 @@ impl MessagingService for Proxy {
         request: Request<ForwardMessageToDeadLetterQueueRequest>,
     ) -> Result<Response<ForwardMessageToDeadLetterQueueResponse>, Status> {
         let mut client = (*self.client).clone();
-        client.forward_message_to_dead_letter_queue(request).await
+        client.forward_message_to_dead_letter_queue(with_default_client_id(request)).await
     }
 
     async fn get_offset(
@@ -855,7 +855,7 @@ impl MessagingService for Proxy {
         request: Request<GetOffsetRequest>,
     ) -> Result<Response<GetOffsetResponse>, Status> {
         let mut client = (*self.client).clone();
-        client.get_offset(request).await
+        client.get_offset(with_default_client_id(request)).await
     }
 
     async fn update_offset(
@@ -863,7 +863,7 @@ impl MessagingService for Proxy {
         request: Request<UpdateOffsetRequest>,
     ) -> Result<Response<UpdateOffsetResponse>, Status> {
         let mut client = (*self.client).clone();
-        client.update_offset(request).await
+        client.update_offset(with_default_client_id(request)).await
     }
 
     async fn query_offset(
@@ -871,7 +871,7 @@ impl MessagingService for Proxy {
         request: Request<QueryOffsetRequest>,
     ) -> Result<Response<QueryOffsetResponse>, Status> {
         let mut client = (*self.client).clone();
-        client.query_offset(request).await
+        client.query_offset(with_default_client_id(request)).await
     }
 
     async fn pull_message(
@@ -888,7 +888,7 @@ impl MessagingService for Proxy {
         request: Request<RecallMessageRequest>,
     ) -> Result<Response<RecallMessageResponse>, Status> {
         let mut client = (*self.client).clone();
-        client.recall_message(request).await
+        client.recall_message(with_default_client_id(request)).await
     }
 
     async fn sync_lite_subscription(
@@ -896,7 +896,7 @@ impl MessagingService for Proxy {
         request: Request<SyncLiteSubscriptionRequest>,
     ) -> Result<Response<SyncLiteSubscriptionResponse>, Status> {
         let mut client = (*self.client).clone();
-        client.sync_lite_subscription(request).await
+        client.sync_lite_subscription(with_default_client_id(request)).await
     }
 }
 

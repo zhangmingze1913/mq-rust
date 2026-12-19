@@ -415,6 +415,17 @@ fn client_id_required_status<T>(request: &Request<T>) -> Option<messaging::Statu
     }
 }
 
+/// Return a 5.5.1 CLIENT_ID_REQUIRED response with an empty payload.
+macro_rules! require_client_id {
+    ($request:expr, $response:ty) => {
+        if let Some(status) = client_id_required_status(&$request) {
+            let mut response = <$response>::default();
+            response.status = Some(status);
+            return Ok(Response::new(response));
+        }
+    };
+}
+
 fn status_ok() -> messaging::Status {
     grpc_status(messaging::Code::Ok, "")
 }
@@ -1890,6 +1901,7 @@ impl MessagingService for MessagingSvc {
         request: Request<messaging::AckMessageRequest>,
     ) -> Result<Response<messaging::AckMessageResponse>, Status> {
         tracing::debug!("grpc AckMessage");
+        require_client_id!(request, messaging::AckMessageResponse);
         if self.auth.is_some() {
             let topic = request
                 .get_ref()
@@ -2022,6 +2034,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::ForwardMessageToDeadLetterQueueRequest>,
     ) -> Result<Response<messaging::ForwardMessageToDeadLetterQueueResponse>, Status> {
+        require_client_id!(request, messaging::ForwardMessageToDeadLetterQueueResponse);
         let request = request.into_inner();
         let request_group = request
             .group
@@ -2139,6 +2152,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::GetOffsetRequest>,
     ) -> Result<Response<messaging::GetOffsetResponse>, Status> {
+        require_client_id!(request, messaging::GetOffsetResponse);
         let request = request.into_inner();
         let group = request.group.map(|group| group.name).unwrap_or_default();
         let Some(queue) = request.message_queue else {
@@ -2170,6 +2184,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::UpdateOffsetRequest>,
     ) -> Result<Response<messaging::UpdateOffsetResponse>, Status> {
+        require_client_id!(request, messaging::UpdateOffsetResponse);
         if self.auth.is_some() {
             let group = request
                 .get_ref()
@@ -2218,6 +2233,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::QueryOffsetRequest>,
     ) -> Result<Response<messaging::QueryOffsetResponse>, Status> {
+        require_client_id!(request, messaging::QueryOffsetResponse);
         let request = request.into_inner();
         let Some(queue) = request.message_queue else {
             return Ok(Response::new(messaging::QueryOffsetResponse {
@@ -2316,6 +2332,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::RecallMessageRequest>,
     ) -> Result<Response<messaging::RecallMessageResponse>, Status> {
+        require_client_id!(request, messaging::RecallMessageResponse);
         let request = request.into_inner();
         let topic = request
             .topic
@@ -2356,6 +2373,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::SyncLiteSubscriptionRequest>,
     ) -> Result<Response<messaging::SyncLiteSubscriptionResponse>, Status> {
+        require_client_id!(request, messaging::SyncLiteSubscriptionResponse);
         let client_id = request_client_id(&request);
         let request = request.into_inner();
         let group = request.group.map(|group| group.name).unwrap_or_default();
@@ -2627,6 +2645,7 @@ impl MessagingService for MessagingSvc {
         request: Request<messaging::HeartbeatRequest>,
     ) -> Result<Response<messaging::HeartbeatResponse>, Status> {
         tracing::debug!("grpc Heartbeat");
+        require_client_id!(request, messaging::HeartbeatResponse);
         // 5.x clients must be able to keep alive even before their group is
         // known; register-on-first-heartbeat semantics come with QueryAssignment.
         let client_id = request
@@ -2740,6 +2759,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::ChangeInvisibleDurationRequest>,
     ) -> Result<Response<messaging::ChangeInvisibleDurationResponse>, Status> {
+        require_client_id!(request, messaging::ChangeInvisibleDurationResponse);
         let request = request.into_inner();
         let request_topic = request
             .topic
@@ -3020,6 +3040,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::NotifyClientTerminationRequest>,
     ) -> Result<Response<messaging::NotifyClientTerminationResponse>, Status> {
+        require_client_id!(request, messaging::NotifyClientTerminationResponse);
         let client_id = request
             .metadata()
             .get("x-mq-client-id")
@@ -3115,6 +3136,7 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::EndTransactionRequest>,
     ) -> Result<Response<messaging::EndTransactionResponse>, Status> {
+        require_client_id!(request, messaging::EndTransactionResponse);
         let request = request.into_inner();
         let request_topic = request
             .topic

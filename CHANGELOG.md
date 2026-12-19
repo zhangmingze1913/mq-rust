@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.85 — 2026-12-19 (tag `v2.19.85`)
+
+- 11 个 gRPC unary RPC 统一加入 x-mq-client-id 强制校验；mq-proxy 转发补默认 id。
+
 ## 2.19.84 — 2026-12-19 (tag `v2.19.84`)
 
 - QueryRoute/QueryAssignment 增加 x-mq-client-id 强制校验；mq-proxy query_assignment 补默认 id。
