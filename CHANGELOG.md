@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.78 — 2026-12-19 (tag `v2.19.78`)
+
+- 新增 scripts/full-verify-clean.sh 一键干净全链路验证脚本。
+
 ## 2.19.77 — 2026-12-19 (tag `v2.19.77`)
 
 - Rust 代码整理：empty_topic_state 复用、删除未使用 clear_group_subscriptions 等。

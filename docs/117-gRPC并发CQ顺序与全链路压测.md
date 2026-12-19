@@ -269,3 +269,20 @@ mq-rs 在吞吐与稳定性上不低于官方 5.5.1。
   - Go 5.1.4、Node 1.1.0、Python、C#：send/recv 30/30；
   - Rust 5.0.0（PLAINTEXT）：10/10；
   - 全部 passed=true。
+
+## 21. 2.19.78 一键干净全链路验证脚本
+
+新增 `scripts/full-verify-clean.sh`：
+
+```bash
+# 默认：deep clean → fmt → workspace tests → clippy → 标准压测 → 多语言客户端
+scripts/full-verify-clean.sh
+# 仅验证代码/测试（不清理、不压测、不跑客户端）
+SKIP_CLEAN=1 SKIP_BENCH=1 SKIP_CLIENTS=1 scripts/full-verify-clean.sh
+```
+
+- 输出 `TESTS_EXIT`、`CLIPPY_EXIT`、`FULL_VERIFY_EXIT` 与最后的测试/压测摘要；
+- 可选环境变量：`SKIP_CLEAN`、`SKIP_BENCH`、`SKIP_CLIENTS`、`PORT`、
+  `COUNT`、`RUST_COUNT`、`BENCH_PORT`；
+- 已在 WSL 以 `SKIP_CLEAN=1 SKIP_BENCH=1 SKIP_CLIENTS=1` 验证，退出码 0；
+- 完整干净环境数据沿用 2.19.75 的 deep clean 复测，或直接运行本脚本获取最新结果。
