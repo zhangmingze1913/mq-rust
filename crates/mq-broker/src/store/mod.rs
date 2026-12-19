@@ -948,7 +948,7 @@ pub struct BrokerStore {
     delayed: RwLock<HashMap<String, (StoredMessage, i64)>>,
     /// msg ids whose SCHEDULE_TOPIC_XXXX copy must be ignored on recovery.
     schedule_recalled: RwLock<std::collections::HashSet<String>>,
-    cq: RwLock<HashMap<String, HashMap<i32, Mutex<ConsumeQueue>>>>,
+    cq: RwLock<HashMap<String, HashMap<i32, Arc<Mutex<ConsumeQueue>>>>>,
     cq_root: Option<PathBuf>,
     cq_segment_entries: AtomicU64,
     /// RocketMQ names CQ segments by byte offset; enabled with the RocketMQ
@@ -1792,6 +1792,7 @@ impl BrokerStore {
             let _ = std::fs::remove_dir_all(root.join("cq"));
         }
         self.cq.write().unwrap().clear();
+        self.topics_generation.fetch_add(1, Ordering::Relaxed);
         self.repair_cq()
     }
 
@@ -2031,7 +2032,7 @@ impl BrokerStore {
             match ConsumeQueue::open_with_segment_naming(&path, segment, self.cq_byte_offset_names)
             {
                 Ok(cq) => {
-                    queues.insert(queue_id, Mutex::new(cq));
+                    queues.insert(queue_id, Arc::new(Mutex::new(cq)));
                 }
                 Err(_) => return Ok(false),
             }
@@ -2588,6 +2589,7 @@ impl BrokerStore {
         // Drop cached CQ handles first: a rewrite/truncate must not race with
         // an open mmap/file handle for the same segment.
         self.cq.write().unwrap().clear();
+        self.topics_generation.fetch_add(1, Ordering::Relaxed);
         let topics: Vec<_> = self
             .topics
             .read()

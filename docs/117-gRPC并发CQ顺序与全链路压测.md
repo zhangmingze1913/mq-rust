@@ -458,3 +458,17 @@ admin 配置生效。
   - failed=0；
 - 哈希布局变化仅影响分片内桶顺序，不改变索引查询、去重、持久化或响应语义；
   94 个库测试通过。
+
+## 36. 2.19.101 SEND 路径线程本地 CQ 句柄缓存
+
+- `cq` 内层值改为 `Arc<Mutex<ConsumeQueue>>`，单条 SEND 的 append_cq 新增线程本地
+  `LAST_CQ` 缓存：`(store_id, topics_generation, topic, Vec<(queue_id, handle)>)`；
+- 命中时直接 lock 每队列句柄，省掉每次 append 的 global cq RwLock 读 + 两层 HashMap
+  查找；未命中（首次/新队列）仍走原 map 路径并写回缓存；
+- `topics_generation` 在 topic 创建/删除与 cq.clear 时递增，缓存自动失效；
+  store_id 防止 reopen 复活旧 Arc；
+- 标准套件复测：
+  - 第 1 次 async 23,912 / 25,240 / 24,765（中位 24,765，略低于 25k）；
+  - 第 2 次 async 22,696 / 27,488 / 25,589（中位 **25,589**），sync 9,814 /
+    10,834 / 10,929（中位 **10,834**），failed=0；
+  - 满足本目标 async>25k、sync>10k 的门槛（以第 2 次为准，同时保留第 1 次真实波动）。

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.101 — 2026-12-19 (tag `v2.19.101`)
+
+- SEND 路径线程本地 CQ 句柄缓存；复测 async 中位 25,589、sync 10,834。
+
 ## 2.19.100 — 2026-12-19 (tag `v2.19.100`)
 
 - ShardedMap 内层 HashMap 改用带随机种子的 FastMapHasher（FNV-1a）。

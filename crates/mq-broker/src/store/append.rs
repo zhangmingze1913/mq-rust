@@ -9,6 +9,11 @@ thread_local! {
     /// Avoids a global topics RwLock read + HashMap lookup on every append.
     static LAST_TOPIC: RefCell<Option<(usize, u64, String, Arc<RwLock<TopicState>>)>> =
         const { RefCell::new(None) };
+    /// Last topic's CQ handles for the single-message SEND path. Avoids the
+    /// global cq RwLock and nested HashMap lookups on every append.
+    static LAST_CQ: RefCell<
+        Option<(usize, u64, String, Vec<(i32, Arc<Mutex<ConsumeQueue>>)>)>,
+    > = const { RefCell::new(None) };
 }
 
 impl BrokerStore {
@@ -501,6 +506,27 @@ impl BrokerStore {
     pub(super) fn append_cq(&self, msg: &StoredMessage, encoded_len: usize) {
         // Nested maps allow a borrowed topic lookup: the hot path allocates no
         // String key (the CQ path and escaping are only needed on cache miss).
+        let store_id = self.store_id as usize;
+        let generation = self.topics_generation.load(Ordering::Relaxed);
+        let cached = LAST_CQ.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .filter(|(cached_store, cached_generation, topic, _)| {
+                    *cached_store == store_id
+                        && *cached_generation == generation
+                        && topic == &msg.topic
+                })
+                .and_then(|(_, _, _, queues)| {
+                    queues
+                        .iter()
+                        .find(|(queue_id, _)| *queue_id == msg.queue_id)
+                        .map(|(_, cq)| Arc::clone(cq))
+                })
+        });
+        if let Some(cq) = cached {
+            Self::append_cq_entry(&cq, msg, encoded_len);
+            return;
+        }
         // Fast path: the handle is already cached, so a read lock plus the
         // per-queue mutex is enough. Holding the global write lock for the file
         // write serialised every append in the broker.
@@ -510,7 +536,9 @@ impl BrokerStore {
                 .get(msg.topic.as_str())
                 .and_then(|queues| queues.get(&msg.queue_id))
             {
-                Self::append_cq_entry(cq, msg, encoded_len);
+                let cq = Arc::clone(cq);
+                Self::remember_cq(store_id, generation, &msg.topic, msg.queue_id, Arc::clone(&cq));
+                Self::append_cq_entry(&cq, msg, encoded_len);
                 return;
             }
         }
@@ -526,7 +554,7 @@ impl BrokerStore {
                 self.cq_byte_offset_names,
             ) {
                 Ok(cq) => {
-                    queues.insert(msg.queue_id, Mutex::new(cq));
+                    queues.insert(msg.queue_id, Arc::new(Mutex::new(cq)));
                 }
                 Err(err) => {
                     tracing::warn!(error = %err, "open consume queue failed");
@@ -535,8 +563,35 @@ impl BrokerStore {
             }
         }
         if let Some(cq) = queues.get(&msg.queue_id) {
-            Self::append_cq_entry(cq, msg, encoded_len);
+            let cq = Arc::clone(cq);
+            Self::remember_cq(store_id, generation, &msg.topic, msg.queue_id, cq.clone());
+            Self::append_cq_entry(&cq, msg, encoded_len);
         }
+    }
+
+    fn remember_cq(
+        store_id: usize,
+        generation: u64,
+        topic: &str,
+        queue_id: i32,
+        cq: Arc<Mutex<ConsumeQueue>>,
+    ) {
+        LAST_CQ.with(|cell| {
+            let mut cell = cell.borrow_mut();
+            let same_topic = cell.as_ref().is_some_and(|(s, g, t, _)| {
+                *s == store_id && *g == generation && t == topic
+            });
+            if same_topic {
+                let queues = &mut cell.as_mut().expect("checked above").3;
+                if let Some((_, handle)) = queues.iter_mut().find(|(q, _)| *q == queue_id) {
+                    *handle = cq;
+                } else {
+                    queues.push((queue_id, cq));
+                }
+            } else {
+                *cell = Some((store_id, generation, topic.to_string(), vec![(queue_id, cq)]));
+            }
+        });
     }
 
     fn append_cq_entry(cq: &Mutex<ConsumeQueue>, msg: &StoredMessage, encoded_len: usize) {
