@@ -6783,6 +6783,18 @@ fn grpc_send_message_requires_client_id_metadata() {
         other => panic!("expected pull client-id status, got {other:?}"),
     }
 
+    let mut telemetry_stream = runtime
+        .block_on(client.telemetry(tonic::Request::new(tokio_stream::iter(vec![
+            TelemetryCommand::default(),
+        ]))))
+        .expect("Telemetry stream")
+        .into_inner();
+    let telemetry_frame = runtime
+        .block_on(telemetry_stream.message())
+        .expect("telemetry frame response")
+        .expect("telemetry frame");
+    assert_eq!(telemetry_frame.status.expect("telemetry status").code, 40017);
+
     let _ = child.kill();
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);

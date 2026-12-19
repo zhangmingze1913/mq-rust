@@ -812,6 +812,11 @@ impl MessagingService for Proxy {
         // side closes, the relay task ends and the stream completes.
         // 通过有界通道把客户端 telemetry 帧转发到上游 broker，上游响应流原样返回；
         // 任一侧关闭时中继任务结束、流正常完成。
+        let client_id = request
+            .metadata()
+            .get("x-mq-client-id")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
         let mut inbound = request.into_inner();
         let (tx, rx) = tokio::sync::mpsc::channel::<TelemetryCommand>(64);
         tokio::spawn(async move {
@@ -822,9 +827,15 @@ impl MessagingService for Proxy {
             }
         });
         let mut client = (*self.client).clone();
-        let response = client
-            .telemetry(tokio_stream::wrappers::ReceiverStream::new(rx))
-            .await?;
+        let mut forwarded = tonic::Request::new(tokio_stream::wrappers::ReceiverStream::new(rx));
+        forwarded.metadata_mut().insert(
+            "x-mq-client-id",
+            client_id
+                .unwrap_or_else(|| "mq-rs-proxy".to_string())
+                .parse()
+                .expect("valid ascii metadata"),
+        );
+        let response = client.telemetry(forwarded).await?;
         Ok(Response::new(Box::pin(response.into_inner())))
     }
 

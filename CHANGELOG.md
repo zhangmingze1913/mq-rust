@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.87 — 2026-12-19 (tag `v2.19.87`)
+
+- Telemetry 流校验 x-mq-client-id（40017 Status-only）；5.5.1 gRPC 32 条文案全部匹配。
+
 ## 2.19.86 — 2026-12-19 (tag `v2.19.86`)
 
 - ReceiveMessage/PullMessage 流式 RPC 加入 x-mq-client-id 校验（首帧 40017 Status）。

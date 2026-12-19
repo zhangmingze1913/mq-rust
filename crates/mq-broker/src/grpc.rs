@@ -2878,6 +2878,29 @@ impl MessagingService for MessagingSvc {
         request: Request<tonic::Streaming<messaging::TelemetryCommand>>,
     ) -> Result<Response<Self::TelemetryStream>, Status> {
         tracing::debug!("grpc Telemetry");
+        if let Some(status) = client_id_required_status(&request) {
+            // 5.5.1 validates the client context per TelemetryCommand and
+            // responds with a Status-only TelemetryCommand while keeping the
+            // stream open. Do the same for a missing client id.
+            let (tx, rx) = tokio::sync::mpsc::channel::<
+                Result<messaging::TelemetryCommand, Status>,
+            >(16);
+            let mut inbound = request.into_inner();
+            tokio::spawn(async move {
+                while let Ok(Some(_)) = inbound.message().await {
+                    let response = messaging::TelemetryCommand {
+                        status: Some(status.clone()),
+                        command: None,
+                    };
+                    if tx.send(Ok(response)).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            return Ok(Response::new(
+                tokio_stream::wrappers::ReceiverStream::new(rx),
+            ));
+        }
         // Acknowledge every client command and keep the session open: the 5.x
         // SDK treats a closed telemetry stream as a broken session.
         let client_id = request_client_id(&request);
