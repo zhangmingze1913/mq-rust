@@ -433,3 +433,14 @@ admin 配置生效。
   - sync **10,050 / 9,149 / 9,398**，中位 **9,398**；
   - failed=0；
   这是降速区间回升后的真实复测；同一时刻宿主机状态仍会影响绝对数值。
+
+## 34. 2.19.99 SEND 路径线程本地 topic 缓存
+
+- `register_message` 的单条 SEND 路径在每次追加时读取全局 `topics` RwLock 并做
+  topic HashMap 查找；
+- 新增线程本地 `LAST_TOPIC` 缓存 `(store_id, topics_generation, topic_name, Arc<RwLock<TopicState>>)`；
+  - 同一 store、generation 未变、topic 名相同时直接复用 Arc，省一次全局读锁与 HashMap 查找；
+  - `store_id` 防止新 store 地址复用导致旧 Arc 污染（修复测试中 reopen 场景）；
+  - admin 创建/删除 topic 时递增 `topics_generation`，缓存自动失效，删除后不会用旧状态；
+- 标准套件复测：async 21,654 / 23,753 / 23,474（中位 **23,474**），sync 11,669 /
+  11,186 / 10,460（中位 **11,186**），failed=0；宿主机降速区间内仍存在波动。

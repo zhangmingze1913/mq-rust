@@ -398,6 +398,7 @@ impl BrokerStore {
             return;
         }
         topics.insert(topic.to_string(), fresh);
+        self.topics_generation.fetch_add(1, Ordering::Relaxed);
         drop(topics);
         self.persist_admin_meta();
     }
@@ -412,6 +413,7 @@ impl BrokerStore {
         self.persist_topic_queue_nums(&queue_snapshot);
         self.topic_message_types.write().unwrap().remove(topic);
         self.topics.write().unwrap().remove(topic);
+        self.topics_generation.fetch_add(1, Ordering::Relaxed);
         self.message_indexes
             .by_id
             .retain(|_, (t, _, _)| t != topic);

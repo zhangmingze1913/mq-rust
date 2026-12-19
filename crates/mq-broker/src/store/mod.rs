@@ -843,6 +843,10 @@ type SubscriptionOwners =
 
 pub struct BrokerStore {
     topics: RwLock<HashMap<String, Arc<RwLock<TopicState>>>>,
+    store_id: u64,
+    /// Bumped when a topic is created/deleted so thread-local topic caches
+    /// cannot keep using a removed/changed topic Arc.
+    topics_generation: AtomicU64,
     /// Per-topic permission bits (R799): 4 = read, 6 = read+write.
     topic_perms: RwLock<HashMap<String, u8>>,
     /// Per-topic 5.5.1 `(readQueueNums, writeQueueNums)`; absent = base default.
@@ -986,9 +990,16 @@ pub fn timer_timeline_len() -> usize {
 }
 
 impl BrokerStore {
+    fn next_store_id() -> u64 {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+
     pub fn new(queue_nums: i32) -> Self {
         Self {
             topics: RwLock::new(HashMap::new()),
+            store_id: Self::next_store_id(),
+            topics_generation: AtomicU64::new(0),
             topic_perms: RwLock::new(HashMap::new()),
             topic_queue_nums: RwLock::new(HashMap::new()),
             topic_message_types: RwLock::new(HashMap::new()),
@@ -1421,6 +1432,8 @@ impl BrokerStore {
         let (index_slots, index_entries) = index_capacity();
         let mut store = Self {
             topics: RwLock::new(HashMap::new()),
+            store_id: Self::next_store_id(),
+            topics_generation: AtomicU64::new(0),
             topic_perms: RwLock::new(HashMap::new()),
             topic_queue_nums: RwLock::new(HashMap::new()),
             topic_message_types: RwLock::new(HashMap::new()),

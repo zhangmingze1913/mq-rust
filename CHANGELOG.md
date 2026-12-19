@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.99 — 2026-12-19 (tag `v2.19.99`)
+
+- SEND 路径线程本地 topic 缓存（store_id + generation 失效），省一次全局读锁/HashMap 查找。
+
 ## 2.19.98 — 2026-12-19 (tag `v2.19.98`)
 
 - ShardedMap/dedup 分片选择改为 FNV-1a，减少两次 SipHash/消息。

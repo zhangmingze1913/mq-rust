@@ -2,6 +2,14 @@
 //! 追加与 topic 注册路径，包括 ConsumeQueue 写入。
 
 use super::*;
+use std::cell::RefCell;
+
+thread_local! {
+    /// Last topic Arc resolved by this thread for the single-message SEND path.
+    /// Avoids a global topics RwLock read + HashMap lookup on every append.
+    static LAST_TOPIC: RefCell<Option<(usize, u64, String, Arc<RwLock<TopicState>>)>> =
+        const { RefCell::new(None) };
+}
 
 impl BrokerStore {
     pub fn append(&self, msg: StoredMessage) -> Result<StoredMessage> {
@@ -309,8 +317,23 @@ impl BrokerStore {
     ) -> Result<StoredMessage> {
         let shard = dedup_shard(&msg.topic, &msg.msg_id);
         let topic_lock = cached_topic.unwrap_or_else(|| {
+            let store_id = self.store_id as usize;
+            let generation = self.topics_generation.load(Ordering::Relaxed);
+            let cached = LAST_TOPIC.with(|cell| {
+                cell.borrow()
+                    .as_ref()
+                    .filter(|(cached_store, cached_generation, name, _)| {
+                        *cached_store == store_id
+                            && *cached_generation == generation
+                            && name == &msg.topic
+                    })
+                    .map(|(_, _, _, topic)| Arc::clone(topic))
+            });
+            if let Some(topic) = cached {
+                return topic;
+            }
             let existing = self.topics.read().unwrap().get(&msg.topic).cloned();
-            match existing {
+            let topic = match existing {
                 Some(topic) => topic,
                 None => {
                     let fresh =
@@ -318,7 +341,12 @@ impl BrokerStore {
                     let mut topics = self.topics.write().unwrap();
                     Arc::clone(topics.entry(msg.topic.clone()).or_insert(fresh))
                 }
-            }
+            };
+            LAST_TOPIC.with(|cell| {
+                *cell.borrow_mut() =
+                    Some((store_id, generation, msg.topic.clone(), Arc::clone(&topic)));
+            });
+            topic
         });
         let topic = topic_lock.read().unwrap();
         if msg.queue_id < 0 || msg.queue_id >= topic.queues.len() as i32 {
@@ -528,4 +556,5 @@ impl BrokerStore {
             }
         }
     }
+
 }
