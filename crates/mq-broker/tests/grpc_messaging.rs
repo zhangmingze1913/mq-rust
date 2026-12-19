@@ -299,6 +299,9 @@ fn spawn_broker_with_env(
     // Legacy mixed-type behavior for most gRPC tests; the topic-type test
     // overrides this to NORMAL to verify the 5.5.1 auto-create default.
     command.env("MQ_DEFAULT_TOPIC_MESSAGE_TYPE", "MIXED");
+    // Most legacy fixtures omit x-mq-client-id; strict coverage is exercised by
+    // grpc_send_message_requires_client_id_metadata which overrides this to 0.
+    command.env("MQ_GRPC_LEGACY_ALLOW_MISSING_CLIENT_ID", "1");
     for (key, value) in extra_env {
         command.env(key, value);
     }
@@ -6661,6 +6664,52 @@ fn grpc_lite_offset_option_resets_lite_offset() {
     assert_eq!(synced.status.as_ref().unwrap().code, Code::Ok as i32);
     let second = receive(&runtime, &mut client);
     assert_eq!(second.body, b"off-0");
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn grpc_send_message_requires_client_id_metadata() {
+    let dir = temp_dir("grpc-client-id-required");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut child, _remoting, grpc) = spawn_broker_retry(
+        &dir,
+        &[("MQ_GRPC_LEGACY_ALLOW_MISSING_CLIENT_ID", "0")],
+    );
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut client = runtime
+        .block_on(MessagingServiceClient::connect(format!(
+            "http://127.0.0.1:{grpc}"
+        )))
+        .expect("connect grpc");
+    let request = SendMessageRequest {
+        messages: vec![Message {
+            topic: Some(Resource {
+                resource_namespace: String::new(),
+                name: "client-id-required-topic".into(),
+            }),
+            body: b"client-id-required".to_vec(),
+            system_properties: Some(SystemProperties {
+                message_id: "client-id-required-1".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }],
+    };
+    let response = runtime
+        .block_on(client.send_message(request))
+        .expect("SendMessageResponse")
+        .into_inner();
+    let status = response.status.expect("status");
+    assert_eq!(status.code, 40017);
+    assert_eq!(status.message, "client id cannot be empty");
+    assert!(response.entries.is_empty());
 
     let _ = child.kill();
     let _ = child.wait();

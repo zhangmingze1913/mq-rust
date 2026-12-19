@@ -255,6 +255,10 @@
     notification、query by timestamp、TopicStatsTable、broker runtime info 等）。
     **2.19.81 优化**：Remoting SEND queue 范围校验恢复为无锁物理队列池上限
     （per-topic read/write 限制由 route/admin 生效），恢复 async 中位 >25k。
+    **2.19.83 增强**：gRPC SendMessage 对齐 GrpcMessagingApplication.validateContext：
+    x-mq-client-id 缺失/空白时返回 CLIENT_ID_REQUIRED (40017) 与
+    "client id cannot be empty"，entries 为空；测试夹具可通过
+    MQ_GRPC_LEGACY_ALLOW_MISSING_CLIENT_ID=1 保留旧行为，默认严格。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

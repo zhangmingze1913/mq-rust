@@ -1293,6 +1293,21 @@ impl MessagingService for MessagingSvc {
         request: Request<messaging::SendMessageRequest>,
     ) -> Result<Response<messaging::SendMessageResponse>, Status> {
         tracing::debug!("grpc SendMessage");
+        // GrpcMessagingApplication.validateContext requires a non-blank
+        // x-mq-client-id and returns CLIENT_ID_REQUIRED (40017) in the response
+        // Status. Keep an explicit test-only opt-out for legacy unit fixtures
+        // that call the service without client metadata.
+        if request_client_id(&request).trim().is_empty()
+            && std::env::var("MQ_GRPC_LEGACY_ALLOW_MISSING_CLIENT_ID").as_deref() != Ok("1")
+        {
+            return Ok(Response::new(messaging::SendMessageResponse {
+                status: Some(messaging::Status {
+                    code: 40017,
+                    message: "client id cannot be empty".to_string(),
+                }),
+                entries: Vec::new(),
+            }));
+        }
         if self.auth.is_some() {
             for message in &request.get_ref().messages {
                 let topic = message

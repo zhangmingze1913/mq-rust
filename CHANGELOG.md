@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.83 — 2026-12-19 (tag `v2.19.83`)
+
+- gRPC SendMessage 校验 x-mq-client-id 非空，返回 CLIENT_ID_REQUIRED；471 tests。
+
 ## 2.19.82 — 2026-12-19 (tag `v2.19.82`)
 
 - 最新代码 deep clean 一键全链路复测通过：async 中位 25,536，客户端报告 2.19.82 全部通过。

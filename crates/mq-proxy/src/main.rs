@@ -266,10 +266,15 @@ impl Admin for Proxy {
             body: request.body,
         };
         let mut client = (*self.client).clone();
+        let mut forwarded = Request::new(SendMessageRequest {
+            messages: vec![message],
+        });
+        forwarded.metadata_mut().insert(
+            "x-mq-client-id",
+            "mq-rs-proxy-admin".parse().expect("valid ascii metadata"),
+        );
         let response = client
-            .send_message(Request::new(SendMessageRequest {
-                messages: vec![message],
-            }))
+            .send_message(forwarded)
             .await?
             .into_inner();
         let entry = response.entries.first();
@@ -693,8 +698,24 @@ impl MessagingService for Proxy {
 
     async fn send_message(
         &self,
-        request: Request<SendMessageRequest>,
+        mut request: Request<SendMessageRequest>,
     ) -> Result<Response<SendMessageResponse>, Status> {
+        // 5.5.1 proxy forwards the client metadata and always has a non-blank
+        // client id. The local forwarding proxy generates one for legacy tests
+        // or internal callers that omit it.
+        let missing = request
+            .metadata()
+            .get("x-mq-client-id")
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .unwrap_or_default()
+            .is_empty();
+        if missing {
+            request.metadata_mut().insert(
+                "x-mq-client-id",
+                "mq-rs-proxy".parse().expect("valid ascii metadata"),
+            );
+        }
         let mut client = (*self.client).clone();
         client.send_message(request).await
     }
