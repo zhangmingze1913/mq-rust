@@ -6753,6 +6753,36 @@ fn grpc_send_message_requires_client_id_metadata() {
         .into_inner();
     assert_eq!(heartbeat.status.expect("heartbeat status").code, 40017);
 
+    let mut receive_stream = runtime
+        .block_on(client.receive_message(ReceiveMessageRequest::default()))
+        .expect("ReceiveMessageResponse stream")
+        .into_inner();
+    let receive_frame = runtime
+        .block_on(receive_stream.message())
+        .expect("receive frame response")
+        .expect("receive frame");
+    match receive_frame.content {
+        Some(mq_broker::grpc::messaging::receive_message_response::Content::Status(status)) => {
+            assert_eq!(status.code, 40017);
+        }
+        other => panic!("expected receive client-id status, got {other:?}"),
+    }
+
+    let mut pull_stream = runtime
+        .block_on(client.pull_message(PullMessageRequest::default()))
+        .expect("PullMessageResponse stream")
+        .into_inner();
+    let pull_frame = runtime
+        .block_on(pull_stream.message())
+        .expect("pull frame response")
+        .expect("pull frame");
+    match pull_frame.content {
+        Some(mq_broker::grpc::messaging::pull_message_response::Content::Status(status)) => {
+            assert_eq!(status.code, 40017);
+        }
+        other => panic!("expected pull client-id status, got {other:?}"),
+    }
+
     let _ = child.kill();
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);

@@ -1568,6 +1568,16 @@ impl MessagingService for MessagingSvc {
         request: Request<messaging::ReceiveMessageRequest>,
     ) -> Result<Response<Self::ReceiveMessageStream>, Status> {
         tracing::debug!("grpc ReceiveMessage");
+        if let Some(status) = client_id_required_status(&request) {
+            let frame = messaging::ReceiveMessageResponse {
+                content: Some(messaging::receive_message_response::Content::Status(status)),
+            };
+            return Ok(Response::new(ReceiveStream::new(
+                Arc::new(std::sync::Mutex::new(Vec::new())),
+                vec![Ok(frame)],
+                vec![None],
+            )));
+        }
         if self.auth.is_some() {
             let topic = request
                 .get_ref()
@@ -2281,6 +2291,12 @@ impl MessagingService for MessagingSvc {
         &self,
         request: Request<messaging::PullMessageRequest>,
     ) -> Result<Response<Self::PullMessageStream>, Status> {
+        if let Some(status) = client_id_required_status(&request) {
+            let frame = messaging::PullMessageResponse {
+                content: Some(messaging::pull_message_response::Content::Status(status)),
+            };
+            return Ok(Response::new(tokio_stream::iter(vec![Ok(frame)])));
+        }
         if self.auth.is_some() {
             let topic = request
                 .get_ref()

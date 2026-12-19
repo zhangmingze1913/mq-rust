@@ -744,7 +744,9 @@ impl MessagingService for Proxy {
         request: Request<ReceiveMessageRequest>,
     ) -> Result<Response<Self::ReceiveMessageStream>, Status> {
         let mut client = (*self.client).clone();
-        let response = client.receive_message(request).await?;
+        let response = client
+            .receive_message(with_default_client_id(request))
+            .await?;
         Ok(Response::new(Box::pin(response.into_inner())))
     }
 
@@ -879,7 +881,9 @@ impl MessagingService for Proxy {
         request: Request<PullMessageRequest>,
     ) -> Result<Response<Self::PullMessageStream>, Status> {
         let mut client = (*self.client).clone();
-        let response = client.pull_message(request).await?;
+        let response = client
+            .pull_message(with_default_client_id(request))
+            .await?;
         Ok(Response::new(Box::pin(response.into_inner())))
     }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.86 — 2026-12-19 (tag `v2.19.86`)
+
+- ReceiveMessage/PullMessage 流式 RPC 加入 x-mq-client-id 校验（首帧 40017 Status）。
+
 ## 2.19.85 — 2026-12-19 (tag `v2.19.85`)
 
 - 11 个 gRPC unary RPC 统一加入 x-mq-client-id 强制校验；mq-proxy 转发补默认 id。
