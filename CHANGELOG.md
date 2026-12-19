@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.80 — 2026-12-19 (tag `v2.19.80`)
+
+- gRPC/Remoting 剩余统计与管理循环改为 per-topic readQueueNums/max(read,write)。
+
 ## 2.19.79 — 2026-12-19 (tag `v2.19.79`)
 
 - per-topic readQueueNums/writeQueueNums 持久化并用于 gRPC/Remoting assignment 与 admin 配置。

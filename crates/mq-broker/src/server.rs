@@ -2171,7 +2171,7 @@ fn handle_notification(
     let queues: Vec<i32> = if requested_queue >= 0 {
         vec![requested_queue as i32]
     } else {
-        (0..config.store.queue_nums()).collect()
+        (0..config.store.topic_queue_nums(&topic).0).collect()
     };
     let has_msg = queues.iter().any(|queue_id| {
         config.store.max_offset(&topic, *queue_id)
@@ -3665,7 +3665,7 @@ async fn handle_command(
                 } else {
                     i64::MAX
                 };
-                for queue in 0..config.store.queue_nums() {
+                for queue in 0..config.store.topic_queue_nums(&req.topic).0 {
                     if msgs.len() >= max {
                         break;
                     }
@@ -4048,7 +4048,7 @@ async fn handle_command(
             let queues: Vec<i32> = if queue_id >= 0 {
                 vec![queue_id]
             } else {
-                (0..config.store.queue_nums()).collect()
+                (0..config.store.topic_queue_nums(&topic).0).collect()
             };
             // 4.9.8 resetOffsetByTime: when no explicit offset is given, resolve
             // the timestamp to the first offset at/after it per queue.
@@ -4093,7 +4093,7 @@ async fn handle_command(
             }
             let broker = serde_json::to_string(&config.broker_name).unwrap_or_default();
             let topic_json = serde_json::to_string(&topic).unwrap_or_default();
-            let queues = config.store.queue_nums();
+            let queues = config.store.topic_queue_nums(&topic).0;
             let mut entries = Vec::new();
             for queue_id in 0..queues {
                 let offset = if timestamp <= 0 {
@@ -5078,7 +5078,7 @@ async fn handle_command(
                 ))
             } else {
                 let mut spans = Vec::new();
-                for queue_id in 0..config.store.queue_nums() {
+                for queue_id in 0..config.store.topic_queue_nums(&topic).0 {
                     let min_ts = config.store.earliest_store_time(&topic, queue_id);
                     let max_offset = config.store.max_offset(&topic, queue_id);
                     let max_ts = if max_offset > 0 {
@@ -5149,9 +5149,10 @@ async fn handle_command(
                 .parse()
                 .unwrap_or(32)
                 .clamp(1, 256);
+            let (read_queue_nums, write_queue_nums) = config.store.topic_queue_nums(&topic);
             if topic.is_empty()
                 || queue_id < 0
-                || queue_id >= config.store.queue_nums()
+                || queue_id >= read_queue_nums.max(write_queue_nums).max(1)
                 || !config.store.topic_names().iter().any(|t| t == &topic)
             {
                 Ok(Some(
@@ -5406,7 +5407,7 @@ async fn handle_command(
                 {
                     continue;
                 }
-                let empty = (0..config.store.queue_nums()).all(|queue| {
+                let empty = (0..config.store.topic_queue_nums(&topic).0.max(0)).all(|queue| {
                     config.store.max_offset(&topic, queue) <= config.store.min_offset(&topic, queue)
                 });
                 if empty {
@@ -5508,7 +5509,7 @@ async fn handle_command(
             let mut total_put = 0i64;
             let mut earliest = i64::MAX;
             for topic in config.store.topic_names() {
-                for queue_id in 0..config.store.queue_nums() {
+                for queue_id in 0..config.store.topic_queue_nums(&topic).0 {
                     total_put += config.store.max_offset(&topic, queue_id)
                         - config.store.min_offset(&topic, queue_id);
                     let first = config.store.earliest_store_time(&topic, queue_id);
@@ -6318,7 +6319,7 @@ async fn handle_command(
                 ));
             }
             let mut last = 0i64;
-            for queue in 0..config.store.queue_nums() {
+            for queue in 0..config.store.topic_queue_nums(&topic).0 {
                 let offset = if timestamp > 0 {
                     config.store.offset_by_timestamp(&topic, queue, timestamp)
                 } else {
@@ -6552,7 +6553,7 @@ async fn handle_command(
             let mut entries = Vec::new();
             for topic in config.store.topic_names() {
                 let topic_json = serde_json::to_string(&topic).unwrap_or_default();
-                for queue_id in 0..config.store.queue_nums() {
+                for queue_id in 0..config.store.topic_queue_nums(&topic).0 {
                     let min = config.store.min_offset(&topic, queue_id);
                     let max = config.store.max_offset(&topic, queue_id);
                     entries.push(format!(

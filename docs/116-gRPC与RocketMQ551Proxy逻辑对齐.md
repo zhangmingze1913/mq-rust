@@ -250,6 +250,9 @@
     **2.19.79 增强**：per-topic `readQueueNums/writeQueueNums` 持久化并用于
     gRPC QueryRoute/QueryAssignment（5.5.1 权限分组顺序与 read/write 数量）；
     物理队列池按需扩展，admin topic 配置读取真实数量。
+    **2.19.80 增强**：gRPC/Remoting 其余按队列统计的管理路径改用 per-topic
+    readQueueNums（DescribeGroupAccumulation、ResetGroupOffset、list queues、
+    notification、query by timestamp、TopicStatsTable、broker runtime info 等）。
     **2.19.19 增强**：GET_LITE_GROUP_INFO / GET_BROKER_LITE_INFO /
     GET_LITE_TOPIC_INFO / GET_LITE_CLIENT_INFO 均改为读取 store 的
     `(group, bindTopic)` 订阅聚合结果，不再读取 group-only 旧注册表。

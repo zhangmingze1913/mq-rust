@@ -1417,10 +1417,11 @@ impl MessagingService for MessagingSvc {
                 properties.push_str(&format!("TIMER_DELIVER_MS\u{1}{due}\u{2}"));
             }
             let queue_id = if message_type_name == "PRIORITY" {
+                let (read_queue_nums, write_queue_nums) = self.store.topic_queue_nums(&topic);
                 system
                     .priority
                     .unwrap_or(0)
-                    .clamp(0, self.store.queue_nums().max(1) - 1)
+                    .clamp(0, read_queue_nums.max(write_queue_nums).max(1) - 1)
             } else {
                 system.queue_id.max(0)
             };
@@ -1687,7 +1688,7 @@ impl MessagingService for MessagingSvc {
                     .collect()
             }
         } else {
-            (0..self.store.queue_nums().max(1))
+            (0..self.store.topic_queue_nums(&topic).0.max(1))
                 .map(|queue_id| (topic.clone(), queue_id))
                 .collect()
         };
@@ -3428,7 +3429,7 @@ impl MqAdmin for MessagingAdminSvc {
             "DefaultCluster",
             self.advertise.to_string(),
             self.advertise.to_string(),
-            self.store.queue_nums(),
+            self.store.topic_queue_nums(&topic).0,
         );
         let json = match route.to_json() {
             Ok(bytes) => String::from_utf8_lossy(&bytes).to_string(),
@@ -3563,7 +3564,7 @@ impl MqAdmin for MessagingAdminSvc {
         let mut per_topic = std::collections::HashMap::new();
         for topic in topics {
             let mut ready = 0i64;
-            for queue_id in 0..self.store.queue_nums().max(1) {
+            for queue_id in 0..self.store.topic_queue_nums(&topic).0.max(1) {
                 let max = self.store.max_offset(&topic, queue_id);
                 let committed = self.store.query_offset(&group, &topic, queue_id);
                 ready += (max - committed).max(0);
@@ -3671,7 +3672,7 @@ impl MqAdmin for MessagingAdminSvc {
             }));
         }
         let timestamp = timestamp_ms(&request.reset_timestamp, mq_common::now_ms());
-        for queue_id in 0..self.store.queue_nums().max(1) {
+        for queue_id in 0..self.store.topic_queue_nums(&topic).0.max(1) {
             let offset = self.store.offset_by_timestamp(&topic, queue_id, timestamp);
             self.store.update_offset(&group, &topic, queue_id, offset);
         }
@@ -3823,7 +3824,7 @@ impl MqAdmin for MessagingAdminSvc {
                     consume_failed_msgs: 0,
                 },
             );
-            for queue_id in 0..self.store.queue_nums().max(1) {
+            for queue_id in 0..self.store.topic_queue_nums(topic).0.max(1) {
                 let commit_offset = self.store.query_offset(&group, topic, queue_id);
                 let min_offset = self.store.min_offset(topic, queue_id);
                 let max_offset = self.store.max_offset(topic, queue_id);
@@ -3978,9 +3979,9 @@ impl MqAdmin for MessagingAdminSvc {
                 .map(|(topic, _, _)| topic)
                 .collect();
         }
-        let queues = self.store.queue_nums().max(1);
         let mut list = Vec::new();
         for topic in topics {
+            let queues = self.store.topic_queue_nums(&topic).0.max(1);
             for queue_id in 0..queues {
                 let max = self.store.max_offset(&topic, queue_id);
                 let commit = self.store.query_offset(&group, &topic, queue_id).min(max);
