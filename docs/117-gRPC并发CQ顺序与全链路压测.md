@@ -568,3 +568,17 @@ admin 配置生效。
   - 后续宿主大幅降速的一次完整运行：async 14,505 / 18,248 / 21,340（中位 18,248），
     sync 9,732 / 9,221 / 10,137（中位 9,732），failed=0；
   - 两次均未达到新目标 async>28k / sync>13k；目标保持 active。
+
+## 44. 2.19.109 group-commit writer 合并 Job 批量写入
+
+- 现有 `--group-commit --commitlog-shards 1` 的 writer 线程原来对每个 Job 单独
+  `append_buffered`（每条 SEND 一次 pwrite）；
+- writer 收集到最多 64 个 Job 后，现在转为 `append_msgs_batch` 调用一次
+  `CommitLog::append_batch`，回复按 Job 顺序一一对应；失败仍逐条回复；
+- 该批量化仅在显式启用 group-commit（且单 shard）时生效；本轮把 CLI 默认
+  `commitlog_shards`/`group_commit` 改为 1/true 试验后发现宿主机降速下未显示收益，
+  已恢复默认 `8/false`，不改变默认路径；
+- 启用 group-commit 的试运行（宿主降速期，release，8 线程，1024B）：
+  async 22,193 / 21,692 / 15,823（中位 21,692），sync 11,223 / 11,038 / 10,672
+  （中位 11,038），failed=0；
+- 新目标 async>28k / sync>13k 仍未达到，目标保持 active。

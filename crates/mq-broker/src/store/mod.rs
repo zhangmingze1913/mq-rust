@@ -466,24 +466,15 @@ fn run_commit_writer(mut log: CommitLog, rx: Receiver<WriteCmd>) {
                 use std::sync::atomic::Ordering as AtomicOrdering;
                 WRITER_BATCH_CALLS.fetch_add(1, AtomicOrdering::Relaxed);
                 WRITER_BATCH_JOBS.fetch_add(jobs.len() as u64, AtomicOrdering::Relaxed);
-                let mut encode_buf = Vec::with_capacity(4096);
-                let mut scratch = Vec::with_capacity(4096);
+                let mut messages = Vec::with_capacity(jobs.len());
+                let mut replies = Vec::with_capacity(jobs.len());
                 for job in jobs {
-                    let mut msg = job.msg;
-                    let physical_offset = log.len() as i64;
-                    msg.physical_offset = physical_offset;
-                    msg.encode_at_into(physical_offset, &mut encode_buf);
-                    match log.append_buffered(&encode_buf, &mut scratch) {
-                        Ok(offset) => {
-                            msg.physical_offset = offset.physical_offset as i64;
-                            let _ = job.reply.send(Ok(msg));
-                        }
-                        Err(err) => {
-                            let _ = job
-                                .reply
-                                .send(Err(MqError::Store(format!("append batch: {err}"))));
-                        }
-                    }
+                    replies.push(job.reply);
+                    messages.push(job.msg);
+                }
+                let results = append_msgs_batch(&mut log, messages);
+                for (reply, result) in replies.into_iter().zip(results) {
+                    let _ = reply.send(result.map(|(msg, _)| msg));
                 }
             }
             Ok(WriteCmd::Batch { msgs, reply }) => {

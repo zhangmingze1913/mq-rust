@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.109 — 2026-12-20 (tag `v2.19.109`)
+
+- group-commit writer 合并最多 64 个 Job 一次 append_batch（显式启用时）；默认配置不变；目标 active。
+
 ## 2.19.108 — 2026-12-20 (tag `v2.19.108`)
 
 - index_log 后台 worker 聚合最多 256 条一次 append_batch，CLI 默认异步；复测 async 中位 26,001 / sync 11,409，目标 active。
