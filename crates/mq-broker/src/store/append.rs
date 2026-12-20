@@ -38,7 +38,7 @@ impl BrokerStore {
             let mut out = Vec::with_capacity(msgs.len());
             let mut lens = Vec::with_capacity(msgs.len());
             if let Some(log) = self.logs.get(shard) {
-                let mut log = log.lock().unwrap();
+                let mut log = log.lock();
                 let mut cursor = log.len();
                 let payloads: Vec<Vec<u8>> = msgs
                     .iter()
@@ -171,7 +171,7 @@ impl BrokerStore {
                 INDEX_LOG_PENDING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let _ = tx.send(payloads);
             } else if let Some(log) = self.index_log.as_ref() {
-                let mut log = log.lock().unwrap();
+                let mut log = log.lock();
                 let _ = log.append_batch(&payloads);
             }
         }
@@ -270,7 +270,7 @@ impl BrokerStore {
             } else {
                 let shard = msg.queue_id.rem_euclid(self.shards as i32) as usize;
                 if let Some(log) = self.logs.get(shard) {
-                    let mut log = log.lock().unwrap();
+                    let mut log = log.lock();
                     msg.physical_offset = log.len() as i64;
                     let offset = ENCODE_BUF.with(|buffer| {
                         let mut buffer = buffer.borrow_mut();
@@ -459,7 +459,7 @@ impl BrokerStore {
         if record_indexes {
             if let Some(log) = self.index_log.as_ref().filter(|_| self.index_log_enabled) {
                 let log_started = Instant::now();
-                let mut log = log.lock().unwrap();
+                let mut log = log.lock();
                 let _ = INDEX_LOG_BUF.with(|payload| {
                     let mut payload = payload.borrow_mut();
                     encode_index_record_into(

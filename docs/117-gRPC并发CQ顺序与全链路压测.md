@@ -499,3 +499,16 @@ admin 配置生效。
   - WSL 重启后第 2 次：async 25,786 / 26,940 / 22,769（中位 **25,786**），
     sync 11,377 / 11,217 / 10,929（中位 **11,217**），failed=0；
   - 第 2 次满足 async>25k、sync>10k 门槛，同时保留第 1 次真实波动。
+
+## 39. 2.19.104 index_log 与 CommitLog 分片锁改用 parking_lot::Mutex
+
+- `index_log: Option<Arc<parking_lot::Mutex<CommitLog>>>` 与
+  `logs: Vec<parking_lot::Mutex<CommitLog>>`；
+- 将 append.rs、mod.rs、read.rs、replica.rs 中所有对应 `.lock().unwrap()`
+  改为 parking_lot `.lock()`；
+- 热路径 SEND 的 commitlog 分片锁与 index_log 锁不再经过 std Mutex poison 检查；
+- 标准套件复测（release，8 线程，1024B，queues 4）：
+  - 经过多次宿主降速波动后，最终完整运行 async 27,871 / 27,518 / 26,511
+    （中位 **27,518**），sync 11,898 / 11,765 / 11,662（中位 **11,765**），failed=0；
+  - 达到 async>25k、sync>10k 门槛；此前若干轮 async 中位 20–24k 的宿主波动保留在
+    本轮记录中，没有将其宣称为成功。

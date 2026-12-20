@@ -905,7 +905,7 @@ pub struct BrokerStore {
     next_physical: AtomicI64,
     append_count: AtomicI64,
     retained_dropped: AtomicU64,
-    logs: Vec<Mutex<CommitLog>>,
+    logs: Vec<parking_lot::Mutex<CommitLog>>,
     writer: Option<CommitWriter>,
     shards: usize,
     half_log: Option<Mutex<CommitLog>>,
@@ -933,7 +933,7 @@ pub struct BrokerStore {
     retry_counts: RwLock<HashMap<String, i32>>,
     message_indexes: MessageIndexMaps,
     time_index: parking_lot::RwLock<TimeIndex>,
-    index_log: Option<Arc<Mutex<CommitLog>>>,
+    index_log: Option<Arc<parking_lot::Mutex<CommitLog>>>,
     index_log_tx: Option<SyncSender<Vec<Vec<u8>>>>,
     index_log_enabled: bool,
     index_file: Option<parking_lot::Mutex<IndexFile>>,
@@ -1177,7 +1177,7 @@ impl BrokerStore {
         let log_len = self
             .logs
             .get(shard)
-            .map(|log| log.lock().unwrap().len())
+            .map(|log| log.lock().len())
             .unwrap_or(0);
         let keep = entries
             .iter()
@@ -1426,7 +1426,7 @@ impl BrokerStore {
             })?;
             for entry in opened.into_iter().flatten() {
                 let (log, mut recovered) = entry;
-                logs.push(Mutex::new(log));
+        logs.push(parking_lot::Mutex::new(log));
                 records.append(&mut recovered);
             }
         }
@@ -1511,7 +1511,7 @@ impl BrokerStore {
             retry_counts: RwLock::new(HashMap::new()),
             message_indexes: MessageIndexMaps::default(),
             time_index: parking_lot::RwLock::new(HashMap::new()),
-            index_log: Some(Arc::new(Mutex::new(index_log))),
+            index_log: Some(Arc::new(parking_lot::Mutex::new(index_log))),
             index_log_tx: None,
             index_log_enabled,
             index_file: if index_enabled && !lazy_requested() {
@@ -1773,7 +1773,7 @@ impl BrokerStore {
                                 std::thread::sleep(std::time::Duration::from_millis(ms));
                             }
                         }
-                        let mut log = log.lock().unwrap();
+                        let mut log = log.lock();
                         let _ = log.append_batch(&payloads);
                         INDEX_LOG_PENDING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
                     }
@@ -1854,7 +1854,7 @@ impl BrokerStore {
                 }
                 std::fs::rename(&tmp, &path)?;
                 let reopened = CommitLog::open_dir(&path, 256 * 1024 * 1024)?;
-                *self.logs[shard].lock().unwrap() = reopened;
+                *self.logs[shard].lock() = reopened;
             }
         }
         for (_, state) in &topics {
@@ -2219,7 +2219,7 @@ impl BrokerStore {
             if cutoff == u64::MAX {
                 continue;
             }
-            let mut log = self.logs[shard].lock().unwrap();
+            let mut log = self.logs[shard].lock();
             match log.trim_prefix(cutoff) {
                 Ok(bytes) => freed += bytes,
                 Err(err) => tracing::warn!(shard, %err, "commitlog trim failed"),
@@ -2519,7 +2519,7 @@ impl BrokerStore {
     pub fn commitlog_bytes(&self) -> u64 {
         self.logs
             .iter()
-            .map(|log| log.lock().unwrap().disk_bytes())
+            .map(|log| log.lock().disk_bytes())
             .sum()
     }
 
@@ -2682,7 +2682,7 @@ impl BrokerStore {
     pub fn compact_metadata_opts(&self, compact_index: bool, compact_offsets: bool) -> Result<()> {
         if compact_index {
             if let Some(log) = &self.index_log {
-                let mut log = log.lock().unwrap();
+                let mut log = log.lock();
                 log.truncate()?;
                 let entries: Vec<_> = self
                     .message_indexes
@@ -2740,7 +2740,7 @@ impl BrokerStore {
             writer.sync()?;
         } else {
             for log in &self.logs {
-                let mut log = log.lock().unwrap();
+                let mut log = log.lock();
                 log.sync()?;
             }
         }

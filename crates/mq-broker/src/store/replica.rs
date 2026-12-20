@@ -111,7 +111,7 @@ impl BrokerStore {
     pub fn replica_position(&self) -> i64 {
         let mut max = 0i64;
         for log in &self.logs {
-            let log = log.lock().unwrap();
+            let log = log.lock();
             max = max.max(log.len() as i64);
         }
         max

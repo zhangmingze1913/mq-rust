@@ -417,7 +417,7 @@ impl BrokerStore {
         // A queue is always appended to the same CommitLog shard.
         let shard = queue_id.rem_euclid(self.shards as i32) as usize;
         let log = self.logs.get(shard)?;
-        let mut log = log.lock().unwrap();
+        let mut log = log.lock();
         for (i, entry) in entries.into_iter().enumerate() {
             let physical = entry.commitlog_offset.max(0);
             // Local commitlog first, then the tiered copy if the segment was

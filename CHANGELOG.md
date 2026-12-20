@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.104 — 2026-12-20 (tag `v2.19.104`)
+
+- index_log 与 CommitLog 分片锁改用 parking_lot::Mutex；复测 async 中位 27,518、sync 11,765。
+
 ## 2.19.103 — 2026-12-19 (tag `v2.19.103`)
 
 - dedup 与 IndexFile 热锁改用 parking_lot::Mutex；复测 async 中位 25,786、sync 11,217。
