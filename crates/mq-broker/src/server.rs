@@ -3365,7 +3365,7 @@ async fn handle_command(
                     ),
                 ));
             }
-            if config.store.topic_message_type(&msg.topic) == "PRIORITY" {
+            if config.store.is_priority_topic(&msg.topic) {
                 if let Some(priority) = mq_protocol::message::property_value(
                     &msg.properties,
                     "_SYS_MSG_PRIORITY_",

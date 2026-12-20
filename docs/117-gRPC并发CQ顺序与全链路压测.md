@@ -600,3 +600,16 @@ admin 配置生效。
   - trace 默认关闭时：async 27,263 / 27,824 / 28,441（中位 27,824），
     sync 11,242 / 11,919 / 11,211（中位 11,242），failed=0；
   - 尚未达到新目标 async>28k / sync>13k；目标保持 active。
+
+## 46. 2.19.111 topic 默认消息类型缓存
+
+- SEND 热路径的 `topic_message_type_conflict` 和 PRIORITY 检查原来各自调用
+  `topic_message_type`；对未显式配置的 topic 会每消息 `std::env::var` +
+  `to_string` + `to_ascii_uppercase`，并全局读锁 + String clone；
+- `default_topic_message_type()` 改为 `OnceLock<String>` 缓存（仍读取同一环境变量）；
+- `topic_accepts_message_type` 在锁内用 `&str` 比较，不再 clone；
+- 新增 `is_priority_topic` 直接比较 map 值，server 改用该函数；每条 SEND 少两次
+  env 读取/分配与一次 String clone；
+- 标准套件复测（release，8 线程，1024B，queues 4）：
+  async 25,458 / 28,121 / 27,337（中位 27,337），sync 11,547 / 11,567 / 11,723
+  （中位 11,567），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
