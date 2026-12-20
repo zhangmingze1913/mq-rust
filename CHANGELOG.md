@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.122 — 2026-12-20 (tag `v2.19.122`)
+
+- IndexFile 后台批量 worker（CLI async index-log 模式默认启用），减少全局锁竞争；目标 active。
+
 ## 2.19.121 — 2026-12-20 (tag `v2.19.121`)
 
 - CQ tag hash 移出 queue/CQ 锁；目标 active。

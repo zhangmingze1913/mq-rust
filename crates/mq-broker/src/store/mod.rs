@@ -100,6 +100,20 @@ type FastStringMap<V> =
 type DedupMap = FastStringMap<FastStringMap<(i32, i64)>>;
 type CqHandle = Arc<Mutex<ConsumeQueue>>;
 type CqMap = RwLock<HashMap<String, HashMap<i32, CqHandle>>>;
+
+enum IndexFileJob {
+    One {
+        topic: String,
+        suffix: String,
+        offset: i64,
+        timestamp: i64,
+    },
+    Many {
+        entries: Vec<(String, i64, i64)>,
+    },
+}
+static INDEX_FILE_PENDING: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 type DedupGroups = HashMap<usize, Vec<(String, String, (i32, i64))>>;
 type IndexDecodePart = (Vec<(String, String, i32, i64)>, usize);
 type PhysicalEntries = Vec<(i64, (String, i32, i64))>;
@@ -929,7 +943,8 @@ pub struct BrokerStore {
     index_log: Option<Arc<parking_lot::Mutex<CommitLog>>>,
     index_log_tx: Option<SyncSender<Vec<Vec<u8>>>>,
     index_log_enabled: bool,
-    index_file: Option<parking_lot::Mutex<IndexFile>>,
+    index_file: Option<Arc<parking_lot::Mutex<IndexFile>>>,
+    index_file_tx: Option<SyncSender<IndexFileJob>>,
 
     subscriptions: RwLock<HashMap<(String, String), (String, String)>>,
     /// Lite push consumer subscriptions: (group, bind topic) -> lite topics.
@@ -1074,6 +1089,7 @@ impl BrokerStore {
             index_log_tx: None,
             index_log_enabled: true,
             index_file: None,
+            index_file_tx: None,
 
             subscriptions: RwLock::new(HashMap::new()),
             lite_subscriptions: RwLock::new(HashMap::new()),
@@ -1522,14 +1538,15 @@ impl BrokerStore {
                 } else {
                     root.join("indexfile")
                 };
-                Some(parking_lot::Mutex::new(IndexFile::open_with_capacity(
+                Some(Arc::new(parking_lot::Mutex::new(IndexFile::open_with_capacity(
                     index_path,
                     index_slots,
                     index_entries,
-                )?))
+                )?)))
             } else {
                 None
             },
+            index_file_tx: None,
 
             subscriptions: RwLock::new(HashMap::new()),
             lite_subscriptions: RwLock::new(HashMap::new()),
@@ -1784,6 +1801,40 @@ impl BrokerStore {
                     }
                 });
                 store.index_log_tx = Some(tx);
+            }
+            if let Some(index) = store.index_file.as_ref().map(Arc::clone) {
+                let (tx, rx) = mpsc::sync_channel::<IndexFileJob>(256);
+                std::thread::spawn(move || {
+                    while let Ok(first) = rx.recv() {
+                        let mut jobs = vec![first];
+                        while jobs.len() < 256 {
+                            match rx.try_recv() {
+                                Ok(job) => jobs.push(job),
+                                Err(_) => break,
+                            }
+                        }
+                        let count = jobs.len() as u64;
+                        let mut guard = index.lock();
+                        for job in jobs {
+                            match job {
+                                IndexFileJob::One {
+                                    topic,
+                                    suffix,
+                                    offset,
+                                    timestamp,
+                                } => {
+                                    let _ = guard.put_topic_key(&topic, &suffix, offset, timestamp);
+                                }
+                                IndexFileJob::Many { entries } => {
+                                    let _ = guard.put_many(&entries);
+                                }
+                            }
+                        }
+                        INDEX_FILE_PENDING
+                            .fetch_sub(count, std::sync::atomic::Ordering::Relaxed);
+                    }
+                });
+                store.index_file_tx = Some(tx);
             }
         }
         Ok(store)
@@ -2740,7 +2791,20 @@ impl BrokerStore {
             .unwrap_or(0)
     }
 
+    pub(super) fn wait_index_file_pending(&self) {
+        if self.index_file_tx.is_none() {
+            return;
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while INDEX_FILE_PENDING.load(Ordering::Acquire) > 0
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::yield_now();
+        }
+    }
+
     pub fn sync(&self) -> Result<()> {
+        self.wait_index_file_pending();
         if let Some(writer) = &self.writer {
             writer.sync()?;
         } else {
@@ -2843,6 +2907,7 @@ fn dedup_shard(topic: &str, msg_id: &str) -> usize {
 
 impl Drop for BrokerStore {
     fn drop(&mut self) {
+        self.wait_index_file_pending();
         // Best-effort flush of write-behind CQ buffers on graceful drop.
         let Ok(map) = self.cq.try_read() else {
             return;

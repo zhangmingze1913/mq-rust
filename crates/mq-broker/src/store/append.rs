@@ -198,8 +198,18 @@ impl BrokerStore {
                 }
             }
             if !entries.is_empty() {
-                let mut index = index.lock();
-                let _ = index.put_many(&entries);
+                if let Some(tx) = &self.index_file_tx {
+                    INDEX_FILE_PENDING.fetch_add(1, Ordering::Relaxed);
+                    if tx
+                        .send(IndexFileJob::Many { entries })
+                        .is_err()
+                    {
+                        INDEX_FILE_PENDING.fetch_sub(1, Ordering::Relaxed);
+                    }
+                } else {
+                    let mut index = index.lock();
+                    let _ = index.put_many(&entries);
+                }
             }
         }
         let index_file_us = index_file_started.elapsed().as_micros() as u64;
@@ -438,15 +448,28 @@ impl BrokerStore {
                 };
                 let no_keys =
                     mq_protocol::message::property_value_ref(&msg.properties, "KEYS").is_none();
-                let mut index = index.lock();
                 if no_keys {
-                    if let Err(err) = index.put_topic_key(
-                        &msg.topic,
-                        &msg.msg_id,
-                        msg.physical_offset,
-                        timestamp,
-                    ) {
-                        tracing::warn!(error = %err, "append index file failed");
+                    if let Some(tx) = &self.index_file_tx {
+                        INDEX_FILE_PENDING.fetch_add(1, Ordering::Relaxed);
+                        let job = IndexFileJob::One {
+                            topic: msg.topic.clone(),
+                            suffix: msg.msg_id.clone(),
+                            offset: msg.physical_offset,
+                            timestamp,
+                        };
+                        if tx.send(job).is_err() {
+                            INDEX_FILE_PENDING.fetch_sub(1, Ordering::Relaxed);
+                        }
+                    } else {
+                        let mut index = index.lock();
+                        if let Err(err) = index.put_topic_key(
+                            &msg.topic,
+                            &msg.msg_id,
+                            msg.physical_offset,
+                            timestamp,
+                        ) {
+                            tracing::warn!(error = %err, "append index file failed");
+                        }
                     }
                 } else {
                     let mut key =
@@ -459,8 +482,19 @@ impl BrokerStore {
                         key.push_str(suffix);
                         entries.push((key.clone(), msg.physical_offset, timestamp));
                     });
-                    if let Err(err) = index.put_many(&entries) {
-                        tracing::warn!(error = %err, "append index file failed");
+                    if let Some(tx) = &self.index_file_tx {
+                        INDEX_FILE_PENDING.fetch_add(1, Ordering::Relaxed);
+                        if tx
+                            .send(IndexFileJob::Many { entries })
+                            .is_err()
+                        {
+                            INDEX_FILE_PENDING.fetch_sub(1, Ordering::Relaxed);
+                        }
+                    } else {
+                        let mut index = index.lock();
+                        if let Err(err) = index.put_many(&entries) {
+                            tracing::warn!(error = %err, "append index file failed");
+                        }
                     }
                 }
                 INDEX_FILE_US.fetch_add(

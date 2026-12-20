@@ -729,3 +729,18 @@ admin 配置生效。
 - 复测（release，8 线程，1024B，queues 4，宿主降速）：
   async 24,027 / 26,205 / 21,331（中位 24,027），sync 9,412 / 9,281 / 8,087
   （中位 9,281），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
+
+## 58. 2.19.122 IndexFile 后台批量写入
+
+- 当 `index_log_async && index_enabled`（broker CLI 默认 true）时，IndexFile 改为
+  `Arc<parking_lot::Mutex<IndexFile>>` 加有界 sync_channel(256) worker；
+- SEND 热路径把 `put_topic_key` 组织为 `IndexFileJob::One`（或带 KEYS 的 `Many`）发送给
+  worker，worker 一次 try_recv 聚合最多 256 个 job、持锁一次批量应用，避免每 SEND 抢全局
+  IndexFile 锁；`INDEX_FILE_PENDING` 跟踪排队 job；
+- `query_by_key`/`query_by_time`/`index_last_update`/`sync`/Drop 在读取或关闭前等待 pending
+  清零（最多 5s），保证查询可见性；store 库 API 默认 `index_log_async=false` 仍走原同步路径；
+- 与 async index log 同类：进程硬崩时排队中的 index_file job 可能丢失（commitlog 仍保存消息，
+  index log/恢复路径另行恢复）；Java 矩阵与 broker send 套件均成功；
+- 每次测试前 clean-test-env；标准套件复测（release，8 线程，1024B，queues 4，宿主降速）：
+  async 18,664 / 21,478 / 19,670（中位 19,670），sync 8,173 / 9,204 / 8,475
+  （中位 8,475），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。

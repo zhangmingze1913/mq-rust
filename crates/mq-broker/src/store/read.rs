@@ -118,6 +118,7 @@ impl BrokerStore {
     }
 
     pub fn index_last_update(&self) -> (i64, i64) {
+        self.wait_index_file_pending();
         self.index_file
             .as_ref()
             .map(|index| index.lock().last_update())
@@ -134,6 +135,7 @@ impl BrokerStore {
                     })
             });
         }
+        self.wait_index_file_pending();
         let Some(index) = &self.index_file else {
             return Ok(Vec::new());
         };
@@ -166,6 +168,7 @@ impl BrokerStore {
                 msg.store_timestamp >= from_ms && msg.store_timestamp <= to_ms
             });
         }
+        self.wait_index_file_pending();
         let Some(index) = &self.index_file else {
             return Ok(Vec::new());
         };
