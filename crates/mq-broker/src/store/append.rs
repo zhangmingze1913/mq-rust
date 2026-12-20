@@ -370,6 +370,7 @@ impl BrokerStore {
                 msg.queue_id, msg.topic
             )));
         }
+        let tag_hash = tags_code(&msg.properties);
         let mut queue = topic.queues[msg.queue_id as usize].write().unwrap();
         msg.queue_offset = queue.base_offset + queue.len;
         if let Some(offset) = persisted_offset {
@@ -385,7 +386,7 @@ impl BrokerStore {
         // assigned under this lock.
         if !defer_cq {
             let cq_started = Instant::now();
-            self.append_cq(&msg, encoded_len);
+            self.append_cq(&msg, encoded_len, tag_hash);
             APPEND_CQ_US.fetch_add(
                 cq_started.elapsed().as_micros() as u64,
                 Ordering::Relaxed,
@@ -515,7 +516,7 @@ impl BrokerStore {
     /// Build the id→(topic, queue, offset) map on first use in lazy mode. The
     /// index log is one record per message, so the first lookup pays a scan and
     /// later lookups reuse the map.
-    pub(super) fn append_cq(&self, msg: &StoredMessage, encoded_len: usize) {
+    pub(super) fn append_cq(&self, msg: &StoredMessage, encoded_len: usize, tag_hash: i64) {
         // Nested maps allow a borrowed topic lookup: the hot path allocates no
         // String key (the CQ path and escaping are only needed on cache miss).
         let store_id = self.store_id as usize;
@@ -537,7 +538,7 @@ impl BrokerStore {
                 })
         });
         if let Some(cq) = cached {
-            Self::append_cq_entry(&cq, msg, encoded_len, buffer_limit);
+            Self::append_cq_entry(&cq, msg, encoded_len, buffer_limit, tag_hash);
             return;
         }
         // Fast path: the handle is already cached, so a read lock plus the
@@ -551,7 +552,7 @@ impl BrokerStore {
             {
                 let cq = Arc::clone(cq);
                 Self::remember_cq(store_id, generation, &msg.topic, msg.queue_id, Arc::clone(&cq));
-                Self::append_cq_entry(&cq, msg, encoded_len, buffer_limit);
+                Self::append_cq_entry(&cq, msg, encoded_len, buffer_limit, tag_hash);
                 return;
             }
         }
@@ -578,7 +579,7 @@ impl BrokerStore {
         if let Some(cq) = queues.get(&msg.queue_id) {
             let cq = Arc::clone(cq);
             Self::remember_cq(store_id, generation, &msg.topic, msg.queue_id, cq.clone());
-            Self::append_cq_entry(&cq, msg, encoded_len, buffer_limit);
+            Self::append_cq_entry(&cq, msg, encoded_len, buffer_limit, tag_hash);
         }
     }
 
@@ -612,6 +613,7 @@ impl BrokerStore {
         msg: &StoredMessage,
         encoded_len: usize,
         buffer_limit: usize,
+        tag_hash: i64,
     ) {
         let mut cq = cq.lock().unwrap();
         cq.set_buffer_limit(buffer_limit);
@@ -623,7 +625,7 @@ impl BrokerStore {
                 } else {
                     encoded_len as i32
                 },
-                tag_hash: tags_code(&msg.properties),
+                tag_hash,
             };
             if let Err(err) = cq.append(entry) {
                 tracing::warn!(error = %err, "append consume queue failed");

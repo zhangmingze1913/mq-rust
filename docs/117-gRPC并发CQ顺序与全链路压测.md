@@ -717,3 +717,15 @@ admin 配置生效。
 - 复测（release，8 线程，1024B，queues 4，宿主降速）：
   async 18,882 / 18,416 / 20,551（中位 18,882），sync 8,435 / 9,116 / 9,141
   （中位 9,116），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
+
+## 57. 2.19.121 CQ tag hash 移出 queue 锁
+
+- `append_cq_entry` 原在持有 queue write lock 与 CQ mutex 时调用 `tags_code(&msg.properties)`
+  扫描 TAGS；
+- `register_message` 在获取 queue write lock 前计算 `tag_hash`，并传给 append_cq /
+  append_cq_entry；锁内不再做 TAGS 扫描；
+- CQ 条目 tag_hash 字节、TAGS 匹配与消费端过滤语义不变；94 个库测试通过；
+- 每次测试前 clean-test-env（cleaned: brokers=0 namesrv=0 tmp_dirs=0 deep=0）；
+- 复测（release，8 线程，1024B，queues 4，宿主降速）：
+  async 24,027 / 26,205 / 21,331（中位 24,027），sync 9,412 / 9,281 / 8,087
+  （中位 9,281），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
