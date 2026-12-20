@@ -744,3 +744,15 @@ admin 配置生效。
 - 每次测试前 clean-test-env；标准套件复测（release，8 线程，1024B，queues 4，宿主降速）：
   async 18,664 / 21,478 / 19,670（中位 19,670），sync 8,173 / 9,204 / 8,475
   （中位 8,475），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
+
+## 59. 2.19.123 干净 target 完整 workspace 复核通过
+
+- 之前完整 workspace 测试失败的根因是旧 `target/debug/incremental` 与测试二进制在多次
+  WSL 中断后损坏（rustc ICE / Exec format error），不是源代码回归；
+- 使用全新 `CARGO_TARGET_DIR=/root/mq-verify-target` + `CARGO_INCREMENTAL=0`、独立进程
+  重跑 `cargo test --workspace --no-fail-fast`：**EXIT=0、FAILED=0**，完整 workspace
+  复核通过（日志 /root/verify-tests.log）；
+- 最终在宿主机清理环境后的单次标准套件结果保持不变：async 中位 25,088、sync 中位 9,611，
+  failed=0；同宿主 A/B：v2.19.106 中位 21,844 / 6,502，v2.19.122 为 25,088 / 9,611，
+  说明早期 27k/12k 到当前的数据下降主要来自宿主机状态退化，而非可证实的代码回归；
+- 性能门槛 async>28k / sync>13k 仍未达到；目标 blocked 记录保留。

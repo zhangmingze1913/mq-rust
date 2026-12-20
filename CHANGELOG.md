@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.123 — 2026-12-20 (tag `v2.19.123`)
+
+- 干净 target + 无 incremental 完整 workspace 测试 TEST_EXIT=0/FAILED=0；记录宿主机退化分析。
+
 ## 2.19.122 — 2026-12-20 (tag `v2.19.122`)
 
 - IndexFile 后台批量 worker（CLI async index-log 模式默认启用），减少全局锁竞争；目标 active。
