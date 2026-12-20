@@ -653,3 +653,13 @@ admin 配置生效。
 - 标准套件复测（release，8 线程，1024B，queues 4，宿主大幅降速）：
   async 18,328 / 19,470 / 18,622（中位 18,622），sync 8,193 / 9,095 / 8,818
   （中位 8,818），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
+
+## 51. 2.19.115 响应默认改用 binary header
+
+- `RemotingCommand::response` 的 serialize_type 由 JSON(0) 改为 RocketMQ binary(1)；
+  `encode_binary_header` 用手写 length-prefixed 格式，避免每个 SEND 响应 serde_json 分配/序列化；
+- 请求构造仍为 JSON(0)；Rust 客户端、Java 官方 5.2.2 / 5.0.5 客户端均能解码 binary 响应；
+- Java gRPC/Remoting 矩阵 5.2.2 8/8、5.0.5 8/8 通过；protocol 23 tests、broker 94 lib tests 通过；
+- 标准套件复测（release，8 线程，1024B，queues 4，宿主降速）：
+  async 26,288 / 27,263 / 23,764（中位 26,288），sync 11,148 / 11,501 / 10,299
+  （中位 11,148），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.115 — 2026-12-20 (tag `v2.19.115`)
+
+- 响应默认改用 RocketMQ binary header，避免每响应 serde_json 序列化；目标 active。
+
 ## 2.19.114 — 2026-12-20 (tag `v2.19.114`)
 
 - SEND 响应 msg_id/transaction_id 所有权转移，去掉非事务路径一次 clone；目标 active。
