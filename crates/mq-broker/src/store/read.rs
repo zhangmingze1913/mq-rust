@@ -446,6 +446,18 @@ impl BrokerStore {
         let Some(t) = topic_lock else {
             return Ok((Vec::new(), 0, 0));
         };
+        // ConsumeQueue appends are write-behind; flush this queue before
+        // read_from_cq opens an independent file handle for the same path.
+        if let Some(cq) = self
+            .cq
+            .read()
+            .unwrap()
+            .get(topic)
+            .and_then(|queues| queues.get(&queue_id))
+            .cloned()
+        {
+            cq.lock().unwrap().flush_pending()?;
+        }
         if let Some(result) = self.read_from_cq(topic, queue_id, offset, max) {
             return result;
         }

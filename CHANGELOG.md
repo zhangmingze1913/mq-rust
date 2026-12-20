@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.105 — 2026-12-20 (tag `v2.19.105`)
+
+- ConsumeQueue 写回缓冲（前 1024 直接写，之后每 256 批量 pwrite）；宿主降速期复测 async 22,282 / sync 10,406，目标保持 active。
+
 ## 2.19.104 — 2026-12-20 (tag `v2.19.104`)
 
 - index_log 与 CommitLog 分片锁改用 parking_lot::Mutex；复测 async 中位 27,518、sync 11,765。

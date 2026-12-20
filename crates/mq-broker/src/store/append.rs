@@ -508,6 +508,7 @@ impl BrokerStore {
         // String key (the CQ path and escaping are only needed on cache miss).
         let store_id = self.store_id as usize;
         let generation = self.topics_generation.load(Ordering::Relaxed);
+        let buffer_limit = if self.lazy { 0 } else { 256 };
         let cached = LAST_CQ.with(|cell| {
             cell.borrow()
                 .as_ref()
@@ -524,7 +525,7 @@ impl BrokerStore {
                 })
         });
         if let Some(cq) = cached {
-            Self::append_cq_entry(&cq, msg, encoded_len);
+            Self::append_cq_entry(&cq, msg, encoded_len, buffer_limit);
             return;
         }
         // Fast path: the handle is already cached, so a read lock plus the
@@ -538,7 +539,7 @@ impl BrokerStore {
             {
                 let cq = Arc::clone(cq);
                 Self::remember_cq(store_id, generation, &msg.topic, msg.queue_id, Arc::clone(&cq));
-                Self::append_cq_entry(&cq, msg, encoded_len);
+                Self::append_cq_entry(&cq, msg, encoded_len, buffer_limit);
                 return;
             }
         }
@@ -565,7 +566,7 @@ impl BrokerStore {
         if let Some(cq) = queues.get(&msg.queue_id) {
             let cq = Arc::clone(cq);
             Self::remember_cq(store_id, generation, &msg.topic, msg.queue_id, cq.clone());
-            Self::append_cq_entry(&cq, msg, encoded_len);
+            Self::append_cq_entry(&cq, msg, encoded_len, buffer_limit);
         }
     }
 
@@ -594,8 +595,14 @@ impl BrokerStore {
         });
     }
 
-    fn append_cq_entry(cq: &Mutex<ConsumeQueue>, msg: &StoredMessage, encoded_len: usize) {
+    fn append_cq_entry(
+        cq: &Mutex<ConsumeQueue>,
+        msg: &StoredMessage,
+        encoded_len: usize,
+        buffer_limit: usize,
+    ) {
         let mut cq = cq.lock().unwrap();
+        cq.set_buffer_limit(buffer_limit);
         if cq.len() as i64 <= msg.queue_offset {
             let entry = CqEntry {
                 commitlog_offset: msg.physical_offset,

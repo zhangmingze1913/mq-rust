@@ -1274,6 +1274,10 @@ pub struct ConsumeQueue {
     segments: Vec<File>,
     maps: Vec<Option<Mmap>>,
     entries: u64,
+    /// Entries appended in memory but not yet pwrite'd to CQ segments.
+    pending: Vec<CqEntry>,
+    /// 0 disables buffering (lazy/read-only/repair paths).
+    buffer_limit: usize,
     segment_entries: u64,
     /// RocketMQ names CQ segments by their start byte offset (`0, 6_000_000,
     /// ...` for 300k×20B). The historical mq-rust layout used the entry index.
@@ -1420,6 +1424,8 @@ impl ConsumeQueue {
             segments,
             maps,
             entries,
+            pending: Vec::new(),
+            buffer_limit: 0,
             segment_entries,
             byte_offset_names,
             #[cfg(feature = "rocksdb")]
@@ -1523,6 +1529,12 @@ impl ConsumeQueue {
         self.entries == 0
     }
 
+    /// Enable small in-memory write-behind for append-heavy stores. Pending
+    /// entries are flushed on threshold, read, sync, truncate and drop.
+    pub fn set_buffer_limit(&mut self, limit: usize) {
+        self.buffer_limit = limit;
+    }
+
     /// Positional write (pwrite): appends never have to seek the shared file
     /// cursor, so concurrent reads on the same ConsumeQueue cannot move the
     /// append offset. 与 RocketMQ MappedFile.appendMessage 的定位写一致。
@@ -1578,6 +1590,15 @@ impl ConsumeQueue {
     }
 
     pub fn append(&mut self, entry: CqEntry) -> Result<u64> {
+        if self.buffer_limit > 0 && self.entries >= 1024 {
+            let index = self.entries;
+            self.pending.push(entry);
+            self.entries += 1;
+            if self.pending.len() >= self.buffer_limit {
+                self.flush_pending()?;
+            }
+            return Ok(index);
+        }
         let index = self.entries;
         #[cfg(feature = "rocksdb")]
         if let Some(rocks) = &self.rocks {
@@ -1617,6 +1638,7 @@ impl ConsumeQueue {
         if keep >= self.entries {
             return Ok(());
         }
+        self.flush_pending()?;
         let existing_segments = self.segments.len();
         let segment_entries = self.segment_entries;
         self.maps.clear();
@@ -1653,6 +1675,13 @@ impl ConsumeQueue {
     }
 
     pub fn append_batch(&mut self, entries: &[CqEntry]) -> Result<Vec<u64>> {
+        if self.buffer_limit > 0 && self.entries >= 1024 {
+            let mut offsets = Vec::with_capacity(entries.len());
+            for entry in entries {
+                offsets.push(self.append(*entry)?);
+            }
+            return Ok(offsets);
+        }
         let mut offsets = Vec::with_capacity(entries.len());
         let mut done = 0usize;
         while done < entries.len() {
@@ -1687,7 +1716,65 @@ impl ConsumeQueue {
         Ok(offsets)
     }
 
+    /// Write buffered CQ entries to their segment files.
+    pub fn flush_pending(&mut self) -> Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let pending = std::mem::take(&mut self.pending);
+        let base = self.entries - pending.len() as u64;
+        if let Err(err) = self.write_entries(base, &pending) {
+            self.pending = pending;
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    fn write_entries(&mut self, base: u64, entries: &[CqEntry]) -> Result<()> {
+        #[cfg(feature = "rocksdb")]
+        if let Some(rocks) = &self.rocks {
+            for (i, entry) in entries.iter().enumerate() {
+                let mut raw = [0u8; CQ_ENTRY_LEN];
+                raw[0..8].copy_from_slice(&entry.commitlog_offset.to_be_bytes());
+                raw[8..12].copy_from_slice(&entry.msg_size.to_be_bytes());
+                raw[12..20].copy_from_slice(&entry.tag_hash.to_be_bytes());
+                rocks.put(base + i as u64, &raw)?;
+            }
+        }
+        let mut done = 0usize;
+        let mut index = base;
+        while done < entries.len() {
+            let segment = (index / self.segment_entries) as usize;
+            while self.segments.len() <= segment {
+                let path = self.segment_path(self.segments.len());
+                let file = OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .read(true)
+                    .write(true)
+                    .open(path)?;
+                self.segments.push(file);
+                self.maps.push(None);
+            }
+            let in_segment = (self.segment_entries - index % self.segment_entries) as usize;
+            let take = (entries.len() - done).min(in_segment);
+            let offset = (index % self.segment_entries) * CQ_ENTRY_LEN as u64;
+            let mut buf = Vec::with_capacity(take * CQ_ENTRY_LEN);
+            for entry in &entries[done..done + take] {
+                buf.extend_from_slice(&entry.commitlog_offset.to_be_bytes());
+                buf.extend_from_slice(&entry.msg_size.to_be_bytes());
+                buf.extend_from_slice(&entry.tag_hash.to_be_bytes());
+            }
+            Self::write_at(&self.segments[segment], offset, &buf)?;
+            self.maps[segment] = None;
+            done += take;
+            index += take as u64;
+        }
+        Ok(())
+    }
+
     pub fn sync(&mut self) -> Result<()> {
+        self.flush_pending()?;
         for file in &mut self.segments {
             file.sync_data()?;
         }
@@ -1696,6 +1783,7 @@ impl ConsumeQueue {
 
     /// Truncate all segments and remove rotated files.
     pub fn truncate(&mut self) -> Result<()> {
+        self.pending.clear();
         let extra = self.segments.len();
         self.segments.clear();
         self.maps.clear();
@@ -1724,6 +1812,7 @@ impl ConsumeQueue {
         if count >= self.entries {
             return self.truncate();
         }
+        self.flush_pending()?;
         if !count.is_multiple_of(self.segment_entries) {
             let remaining = self.read(count, usize::MAX)?;
             self.truncate()?;
@@ -1792,6 +1881,7 @@ impl ConsumeQueue {
 
     #[cfg(not(feature = "rocksdb"))]
     pub fn read(&mut self, start: u64, max: usize) -> Result<Vec<CqEntry>> {
+        self.flush_pending()?;
         if start >= self.entries || max == 0 {
             return Ok(Vec::new());
         }
@@ -1849,6 +1939,7 @@ impl ConsumeQueue {
 
     #[cfg(feature = "rocksdb")]
     pub fn read(&mut self, start: u64, max: usize) -> Result<Vec<CqEntry>> {
+        self.flush_pending()?;
         let entries = self.effective_entries()?;
         if start >= entries || max == 0 {
             return Ok(Vec::new());

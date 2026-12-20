@@ -2835,3 +2835,19 @@ fn dedup_shard(topic: &str, msg_id: &str) -> usize {
     msg_id.hash(&mut hasher);
     (hasher.finish() as usize) % 16
 }
+
+impl Drop for BrokerStore {
+    fn drop(&mut self) {
+        // Best-effort flush of write-behind CQ buffers on graceful drop.
+        let Ok(map) = self.cq.try_read() else {
+            return;
+        };
+        for queues in map.values() {
+            for cq in queues.values() {
+                if let Ok(mut cq) = cq.lock() {
+                    let _ = cq.flush_pending();
+                }
+            }
+        }
+    }
+}

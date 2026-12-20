@@ -512,3 +512,21 @@ admin 配置生效。
     （中位 **27,518**），sync 11,898 / 11,765 / 11,662（中位 **11,765**），failed=0；
   - 达到 async>25k、sync>10k 门槛；此前若干轮 async 中位 20–24k 的宿主波动保留在
     本轮记录中，没有将其宣称为成功。
+
+## 40. 2.19.105 ConsumeQueue 写回缓冲（write-behind）
+
+- `ConsumeQueue` 新增 `pending: Vec<CqEntry>` 与 `buffer_limit`；
+  前 1024 条仍直接 pwrite（小队列/测试保持立即可见），之后每 256 条批量写一次；
+- `flush_pending()` 在 `read`、`sync`、`truncate_to`、`truncate`、`drop_prefix`
+  前触发；`BrokerStore::read` 在独立打开 CQ 文件前刷新对应队列；
+- 新增 `impl Drop for BrokerStore`，优雅 drop 时 best-effort flush；
+- lazy 模式 `buffer_limit=0` 不缓冲；非 lazy 崩溃后缺失尾部由 `repair_cq`
+  从内存队列重建；
+- 94 个库测试通过（含并发 CQ 顺序、持久化、reopen repair、retention）。
+
+### 性能复测（宿主降速期间，release，8 线程，1024B，queues 4）
+
+- 本轮 CQ write-behind 后的一次完整运行：async 22,883 / 22,282 / 21,872
+  （中位 22,282），sync 10,438 / 10,101 / 10,406（中位 10,406），failed=0；
+- 该运行尚未达到新上调门槛 async>27k / sync>12k；宿主波动较大，目标保持
+  active，下一轮继续优化并复测，不以本轮数据宣称达标。
