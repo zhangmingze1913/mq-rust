@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.116 — 2026-12-20 (tag `v2.19.116`)
+
+- trace persist 使用 AtomicBool 快速路径，未 attach 时每 SEND 少一次 Mutex 锁；目标 active。
+
 ## 2.19.115 — 2026-12-20 (tag `v2.19.115`)
 
 - 响应默认改用 RocketMQ binary header，避免每响应 serde_json 序列化；目标 active。

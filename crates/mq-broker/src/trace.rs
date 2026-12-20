@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -166,6 +166,7 @@ pub struct TraceLog {
     seq: AtomicU64,
     enabled: bool,
     topic_store: Mutex<Option<Arc<BrokerStore>>>,
+    persist_enabled: AtomicBool,
 }
 
 impl TraceLog {
@@ -178,6 +179,7 @@ impl TraceLog {
             seq: AtomicU64::new(0),
             enabled: true,
             topic_store: Mutex::new(None),
+            persist_enabled: AtomicBool::new(false),
         }
     }
 
@@ -191,6 +193,7 @@ impl TraceLog {
             seq: AtomicU64::new(0),
             enabled: false,
             topic_store: Mutex::new(None),
+            persist_enabled: AtomicBool::new(false),
         }
     }
 
@@ -242,12 +245,15 @@ impl TraceLog {
             seq: AtomicU64::new(0),
             enabled: true,
             topic_store: Mutex::new(None),
+            persist_enabled: AtomicBool::new(false),
         })
     }
 
     /// Mirror trace events into `RMQ_SYS_TRACE_TOPIC`.
     pub fn attach_store(&self, store: Arc<BrokerStore>) {
         *self.topic_store.lock().unwrap() = Some(store);
+        self.persist_enabled
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     fn persist_topic(&self, event: &TraceEvent) {
@@ -320,7 +326,12 @@ impl TraceLog {
                 }
             }
         }
-        self.persist_topic(&event);
+        if self
+            .persist_enabled
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            self.persist_topic(&event);
+        }
         let mut events = self.events.lock().unwrap();
         if events.len() >= self.capacity {
             events.pop_front();

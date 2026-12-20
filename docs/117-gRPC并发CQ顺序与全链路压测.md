@@ -663,3 +663,14 @@ admin 配置生效。
 - 标准套件复测（release，8 线程，1024B，queues 4，宿主降速）：
   async 26,288 / 27,263 / 23,764（中位 26,288），sync 11,148 / 11,501 / 10,299
   （中位 11,148），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
+
+## 52. 2.19.116 trace persist 快速路径
+
+- `TraceLog::record` 默认 trace 开启，原来每条 SEND 的 `persist_topic` 都会先锁
+  `topic_store` Mutex，即使没有 attach trace topic store；
+- 新增 `persist_enabled: AtomicBool`：构造时为 false，`attach_store` 后 Release
+  置 true，record 先 Acquire 检查，未 attach 时完全跳过锁与 clone；
+- attach 后的 `RMQ_SYS_TRACE_TOPIC` 写入语义与 `trace_topic` 测试路径不变；
+- 标准套件复测（release，8 线程，1024B，queues 4，宿主降速）：
+  async 25,628 / 24,522 / 27,012（中位 25,628），sync 9,174 / 9,804 / 9,823
+  （中位 9,804），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
