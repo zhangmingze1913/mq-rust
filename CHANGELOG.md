@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.117 — 2026-12-20 (tag `v2.19.117`)
+
+- CQ write-behind 阈值从 256 提高到 1024；目标 active。
+
 ## 2.19.116 — 2026-12-20 (tag `v2.19.116`)
 
 - trace persist 使用 AtomicBool 快速路径，未 attach 时每 SEND 少一次 Mutex 锁；目标 active。

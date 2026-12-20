@@ -674,3 +674,12 @@ admin 配置生效。
 - 标准套件复测（release，8 线程，1024B，queues 4，宿主降速）：
   async 25,628 / 24,522 / 27,012（中位 25,628），sync 9,174 / 9,804 / 9,823
   （中位 9,804），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
+
+## 53. 2.19.117 CQ write-behind 阈值 256→1024
+
+- SEND 热路径的 CQ 写回阈值从 256 提高到 1024：每 1024 条 CQ 记录一次批量 pwrite，
+  减少在 queue write lock 内刷盘次数（前 1024 条仍直接写，小队列/测试语义不变）；
+- 读/sync/truncate/drop/Drop 前 flush、lazy 模式禁用缓冲、repair_cq 重建逻辑不变；
+- 标准套件复测（release，8 线程，1024B，queues 4，宿主降速）：
+  async 23,889 / 23,245 / 20,551（中位 23,245），sync 6,920 / 9,901 / 10,040
+  （中位 9,901），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。

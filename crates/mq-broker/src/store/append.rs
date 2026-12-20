@@ -511,7 +511,7 @@ impl BrokerStore {
         // String key (the CQ path and escaping are only needed on cache miss).
         let store_id = self.store_id as usize;
         let generation = self.topics_generation.load(Ordering::Relaxed);
-        let buffer_limit = if self.lazy { 0 } else { 256 };
+        let buffer_limit = if self.lazy { 0 } else { 1024 };
         let cached = LAST_CQ.with(|cell| {
             cell.borrow()
                 .as_ref()
