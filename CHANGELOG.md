@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.112 — 2026-12-20 (tag `v2.19.112`)
+
+- SEND properties 改为单遍借用解析，remoting_message_type 合并扫描；复测 async 中位 26,667 / sync 11,662，目标 active。
+
 ## 2.19.111 — 2026-12-20 (tag `v2.19.111`)
 
 - topic 默认消息类型 OnceLock 缓存、PRIORITY/校验不再 clone；复测 async 中位 27,337 / sync 11,567，目标 active。

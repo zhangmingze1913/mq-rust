@@ -613,3 +613,24 @@ admin 配置生效。
 - 标准套件复测（release，8 线程，1024B，queues 4）：
   async 25,458 / 28,121 / 27,337（中位 27,337），sync 11,547 / 11,567 / 11,723
   （中位 11,567），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
+
+## 47. 2.19.112 SEND properties 单遍解析
+
+- `parse_send_message` 原对 properties 分别扫描 `RECONSUME_TIME`、`MAX_RECONSUME_TIME`、
+  `TRAN_MSG`、`DELAY`、`__STARTDELIVERTIME`、`UNIQ_KEY`（`property_value` 还产生
+  所有命中值的 String）；改为 `send_property_fields` 单遍扫描并借用 `&str`；
+- `remoting_message_type` 原最多 9 次 `property_value` 扫描改为单遍 presence 标记，
+  保持 TRANSACTION > DELAY > FIFO > PRIORITY > LITE > NORMAL 的优先级；
+- 重复 key 仍按首次出现取值；`UNIQ_KEY` 仍只转成一次 String；
+- 标准套件复测（release，8 线程，1024B，queues 4）：
+  async 25,961 / 26,667 / 28,217（中位 26,667），sync 11,416 / 11,662 / 11,813
+  （中位 11,662），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
+
+## 48. 2.19.112 更正：trace 默认恢复 true
+
+- 2.19.110 曾把 broker CLI `trace_enabled` 默认改为 false，但 `trace_topic` 集成测试
+  依赖默认开启的 trace 索引；完整 workspace 测试暴露该失败；
+- 2.19.112 已将 `trace_enabled` 默认恢复 true，保留 `--trace-enabled=false` 可选关闭；
+- 最终代码（trace 默认 true + 单遍属性解析 + lock-free 统计 + pwrite + topic 类型缓存）
+  标准套件复测：async 26,427 / 26,344 / 27,203（中位 26,427），sync 11,488 / 11,682 /
+  10,977（中位 11,488），failed=0；目标仍 active。

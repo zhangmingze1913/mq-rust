@@ -2671,22 +2671,38 @@ fn parse_topic_message_type_attribute(attributes: &str) -> Option<String> {
 
 /// 5.5.1 TopicMessageType.parseFromMessageProperty for remoting messages.
 fn remoting_message_type(properties: &str) -> &'static str {
-    if mq_protocol::message::property_value(properties, "TRAN_MSG")
-        .is_some_and(|value| value.eq_ignore_ascii_case("true"))
-    {
+    let mut trans_msg: Option<&str> = None;
+    let mut has_delay = false;
+    let mut has_sharding = false;
+    let mut has_priority = false;
+    let mut has_lite = false;
+    for kv in properties.split(mq_protocol::message::PROPERTY_SEPARATOR) {
+        let mut it = kv.splitn(2, mq_protocol::message::NAME_VALUE_SEPARATOR);
+        let Some(key) = it.next() else {
+            continue;
+        };
+        let Some(value) = it.next() else {
+            continue;
+        };
+        match key {
+            "TRAN_MSG" if trans_msg.is_none() => trans_msg = Some(value),
+            "DELAY_LEVEL" | "TIMER_DELIVER_MS" | "TIMER_DELAY_MS" | "TIMER_DELAY_SEC"
+            | "DELAY" => has_delay = true,
+            "__SHARDINGKEY" => has_sharding = true,
+            "_SYS_MSG_PRIORITY_" => has_priority = true,
+            "__LITE_TOPIC" => has_lite = true,
+            _ => {}
+        }
+    }
+    if trans_msg.is_some_and(|value| value.eq_ignore_ascii_case("true")) {
         "TRANSACTION"
-    } else if mq_protocol::message::property_value(properties, "DELAY_LEVEL").is_some()
-        || mq_protocol::message::property_value(properties, "TIMER_DELIVER_MS").is_some()
-        || mq_protocol::message::property_value(properties, "TIMER_DELAY_MS").is_some()
-        || mq_protocol::message::property_value(properties, "TIMER_DELAY_SEC").is_some()
-        || mq_protocol::message::property_value(properties, "DELAY").is_some()
-    {
+    } else if has_delay {
         "DELAY"
-    } else if mq_protocol::message::property_value(properties, "__SHARDINGKEY").is_some() {
+    } else if has_sharding {
         "FIFO"
-    } else if mq_protocol::message::property_value(properties, "_SYS_MSG_PRIORITY_").is_some() {
+    } else if has_priority {
         "PRIORITY"
-    } else if mq_protocol::message::property_value(properties, "__LITE_TOPIC").is_some() {
+    } else if has_lite {
         "LITE"
     } else {
         "NORMAL"
@@ -2816,6 +2832,53 @@ struct ParsedSend {
 
 /// Turn a SEND request into a `StoredMessage` plus the flags the write path
 /// needs. Kept separate so a future connection-level batch can reuse it.
+#[derive(Default)]
+struct SendPropertyFields<'a> {
+    reconsume_time: Option<&'a str>,
+    max_reconsume_time: Option<&'a str>,
+    trans_msg: Option<&'a str>,
+    delay: Option<&'a str>,
+    start_deliver_time: Option<&'a str>,
+    uniq_key: Option<&'a str>,
+}
+
+/// Extract all SEND fields in one scan of the properties string. The previous
+/// implementation scanned the whole string separately for every field.
+fn send_property_fields(properties: &str) -> SendPropertyFields<'_> {
+    let mut fields = SendPropertyFields::default();
+    for kv in properties.split(mq_protocol::message::PROPERTY_SEPARATOR) {
+        let mut it = kv.splitn(2, mq_protocol::message::NAME_VALUE_SEPARATOR);
+        let Some(key) = it.next() else {
+            continue;
+        };
+        let Some(value) = it.next() else {
+            continue;
+        };
+        match key {
+            "RECONSUME_TIME" if fields.reconsume_time.is_none() => {
+                fields.reconsume_time = Some(value);
+            }
+            "MAX_RECONSUME_TIME" if fields.max_reconsume_time.is_none() => {
+                fields.max_reconsume_time = Some(value);
+            }
+            "TRAN_MSG" if fields.trans_msg.is_none() => {
+                fields.trans_msg = Some(value);
+            }
+            "DELAY" if fields.delay.is_none() => {
+                fields.delay = Some(value);
+            }
+            "__STARTDELIVERTIME" if fields.start_deliver_time.is_none() => {
+                fields.start_deliver_time = Some(value);
+            }
+            "UNIQ_KEY" if fields.uniq_key.is_none() => {
+                fields.uniq_key = Some(value);
+            }
+            _ => {}
+        }
+    }
+    fields
+}
+
 fn parse_send_message(req: SendMessageRequest, body: bytes::Bytes, store_port: u16) -> ParsedSend {
     let queue_id = if req.queue_id < 0 { 0 } else { req.queue_id };
     // The Java client may fall back to sending a normal message to
@@ -2823,12 +2886,14 @@ fn parse_send_message(req: SendMessageRequest, body: bytes::Bytes, store_port: u
     // retry limit here too, so DLQ still works.
     let mut topic = req.topic.clone();
     let mut reconsume_times = req.reconsume_times;
-    if let Some(v) = mq_protocol::message::property_value(&req.properties, "RECONSUME_TIME") {
+    let fields = send_property_fields(&req.properties);
+    if let Some(v) = fields.reconsume_time {
         if let Ok(n) = v.parse::<i32>() {
             reconsume_times = n;
         }
     }
-    let max_reconsume = mq_protocol::message::property_value(&req.properties, "MAX_RECONSUME_TIME")
+    let max_reconsume = fields
+        .max_reconsume_time
         .and_then(|v| v.parse::<i32>().ok())
         .unwrap_or(16);
     if topic.starts_with("%RETRY%") && reconsume_times > max_reconsume {
@@ -2841,17 +2906,21 @@ fn parse_send_message(req: SendMessageRequest, body: bytes::Bytes, store_port: u
             "retry exhausted, routed to DLQ"
         );
     }
-    let is_transaction = mq_protocol::message::property_value(&req.properties, "TRAN_MSG")
+    let is_transaction = fields
+        .trans_msg
         .map(|v| v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
-    let delay_level = mq_protocol::message::property_value(&req.properties, "DELAY")
+    let delay_level = fields
+        .delay
         .and_then(|v| v.parse::<i32>().ok())
         .unwrap_or(0);
-    let start_deliver_at =
-        mq_protocol::message::property_value(&req.properties, "__STARTDELIVERTIME")
-            .and_then(|v| v.parse::<i64>().ok());
+    let start_deliver_at = fields
+        .start_deliver_time
+        .and_then(|v| v.parse::<i64>().ok());
     let msg = StoredMessage {
-        msg_id: mq_protocol::message::property_value(&req.properties, "UNIQ_KEY")
+        msg_id: fields
+            .uniq_key
+            .map(str::to_string)
             .unwrap_or_else(new_msg_id),
         topic,
         queue_id,
