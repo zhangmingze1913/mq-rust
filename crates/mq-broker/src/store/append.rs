@@ -96,6 +96,7 @@ impl BrokerStore {
                 topic_lock,
                 false,
                 false,
+                None,
             )?);
         }
         let register_us = register_started.elapsed().as_micros() as u64;
@@ -214,7 +215,7 @@ impl BrokerStore {
     /// appends; `repair_cq` rewrites them only if the lengths disagree, which
     /// removes one open+flush per replayed message.
     pub fn append_restored(&self, msg: StoredMessage) -> Result<StoredMessage> {
-        self.register_message(msg, None, false, 0, true, None, true, true)
+        self.register_message(msg, None, false, 0, true, None, true, true, None)
     }
 
     pub(super) fn append_internal(
@@ -300,6 +301,7 @@ impl BrokerStore {
             None,
             true,
             true,
+            Some(shard),
         );
         APPEND_REGISTER_US.fetch_add(
             register_started.elapsed().as_micros() as u64,
@@ -319,8 +321,9 @@ impl BrokerStore {
         cached_topic: Option<Arc<RwLock<TopicState>>>,
         record_dedup: bool,
         record_indexes: bool,
+        dedup_shard_hint: Option<usize>,
     ) -> Result<StoredMessage> {
-        let shard = dedup_shard(&msg.topic, &msg.msg_id);
+        let shard = dedup_shard_hint.unwrap_or_else(|| dedup_shard(&msg.topic, &msg.msg_id));
         let topic_lock = cached_topic.unwrap_or_else(|| {
             let store_id = self.store_id as usize;
             let generation = self.topics_generation.load(Ordering::Relaxed);

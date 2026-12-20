@@ -541,3 +541,14 @@ admin 配置生效。
 - failed=0；
 - 此前同一轮测试的第 2 次 async 中位 28,153 但 sync 中位 11,827，说明宿主波动明显；
   最终第 4 次的 async/sync 中位同时超过新门槛。
+
+## 42. 2.19.107 单条 SEND 复用 dedup 分片哈希
+
+- `append_internal` 已在查重时计算 `dedup_shard(&topic, &msg_id)`；
+- `register_message` 增加 `dedup_shard_hint: Option<usize>`，单条 SEND 传入该分片，
+  避免回写 dedup 时重复 FNV 哈希；批量/恢复路径传 `None` 仍自行计算；
+- 分片函数、哈希种子、去重语义不变；94 个库测试通过；
+- 复测（宿主降速期，release，8 线程，1024B，queues 4）：
+  - async 21,758 / 21,796 / 28,686（中位 21,796）；
+  - sync 11,976 / 11,869 / 11,792（中位 11,869）；
+  - failed=0；本轮未达到新目标 async>28k / sync>13k，目标保持 active。
