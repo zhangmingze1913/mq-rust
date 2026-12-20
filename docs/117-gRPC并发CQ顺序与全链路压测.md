@@ -694,3 +694,16 @@ admin 配置生效。
 - 标准套件复测（release，8 线程，1024B，queues 4，宿主降速）：
   async 22,758 / 23,496 / 24,155（中位 23,496），sync 9,062 / 7,974 / 10,379
   （中位 9,062），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
+
+## 55. 2.19.119 CommitLog 编码移出分片锁
+
+- 单条 SEND 的 `msg.encode_into`（包含 body CRC32C 与 1KB body 拷贝）从 CommitLog
+  分片锁内移到锁外；
+- 锁内只取 `log.len()` 计算 physical_offset、patch payload 的 physical-offset 字段
+  （`PHYSICAL_OFFSET_FIELD_OFFSET`）并调用 append_buffered（record CRC + pwrite）；
+- physical_offset 仍在分片锁内按顺序分配，消息顺序/持久化格式/CRC 校验不变；
+- 所有 writer/batch/恢复路径保持原逻辑；94 个 broker 库测试通过；
+- 标准套件每次测试前清理环境（cleaned: brokers=0 namesrv=0 tmp_dirs=0 deep=0），
+  复测（release，8 线程，1024B，queues 4，宿主降速）：
+  async 25,000 / 21,911 / 23,981（中位 23,981），sync 9,217 / 9,434 / 9,394
+  （中位 9,394），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。

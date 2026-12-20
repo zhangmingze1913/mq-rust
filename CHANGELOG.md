@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.119 — 2026-12-20 (tag `v2.19.119`)
+
+- CommitLog 单条 SEND 的 encode/body CRC 移出分片锁，锁内仅 patch offset+pwrite；目标 active。
+
 ## 2.19.118 — 2026-12-20 (tag `v2.19.118`)
 
 - trace event 名改为借用 Cow，静态事件名不再分配；目标 active。

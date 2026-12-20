@@ -271,19 +271,26 @@ impl BrokerStore {
             } else {
                 let shard = msg.queue_id.rem_euclid(self.shards as i32) as usize;
                 if let Some(log) = self.logs.get(shard) {
-                    let mut log = log.lock();
-                    msg.physical_offset = log.len() as i64;
                     let offset = ENCODE_BUF.with(|buffer| {
                         let mut buffer = buffer.borrow_mut();
                         msg.encode_into(&mut buffer);
                         encoded_len = buffer.len();
+                        // Encode/body-CRC outside the commitlog shard lock; only
+                        // patch the known physical-offset field and append under
+                        // the lock, shortening the serialized critical section.
+                        let mut log = log.lock();
+                        msg.physical_offset = log.len() as i64;
+                        buffer
+                            [mq_protocol::message::PHYSICAL_OFFSET_FIELD_OFFSET
+                                ..mq_protocol::message::PHYSICAL_OFFSET_FIELD_OFFSET + 8]
+                            .copy_from_slice(&msg.physical_offset.to_be_bytes());
                         FRAME_BUF.with(|frame| {
                             let mut frame = frame.borrow_mut();
                             log.append_buffered(&buffer, &mut frame)
                         })
                     })?;
                     if self.sync_flush() {
-                        log.sync()?;
+                        log.lock().sync()?;
                     }
                     msg.physical_offset = offset.physical_offset as i64;
                     persisted_offset = Some(msg.physical_offset);
