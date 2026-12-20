@@ -683,3 +683,14 @@ admin 配置生效。
 - 标准套件复测（release，8 线程，1024B，queues 4，宿主降速）：
   async 23,889 / 23,245 / 20,551（中位 23,245），sync 6,920 / 9,901 / 10,040
   （中位 9,901），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
+
+## 54. 2.19.118 trace 事件名借用
+
+- `TraceEvent.event` 改为 `Cow<'static, str>`；新增 `TraceLog::record_static`，
+  server 热路径用 `Cow::Borrowed("send"/"pull"/...)`，每条 SEND 少一次 event String 分配；
+- 动态 trace payload（`record_trace_payload` 里的其他 trace_type）仍通过 `record(impl Into<String>)`
+  拥有 String，兼容原有 API；
+- 测试前 `bench-suite.sh` 已执行 `clean-test-env.sh`（本次输出 brokers=0 namesrv=0 tmp_dirs=0 deep=0）；
+- 标准套件复测（release，8 线程，1024B，queues 4，宿主降速）：
+  async 22,758 / 23,496 / 24,155（中位 23,496），sync 9,062 / 7,974 / 10,379
+  （中位 9,062），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。

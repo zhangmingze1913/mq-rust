@@ -3015,7 +3015,7 @@ async fn finish_send(
             // its beans are indexed here instead of one generic event.
         }
         record_produce_latency(&saved.topic, append_elapsed_ms);
-        config.trace.record(
+        config.trace.record_static(
             "send",
             &saved.topic,
             saved.queue_id,
@@ -3024,7 +3024,7 @@ async fn finish_send(
             None,
         );
         if saved.topic.starts_with("%DLQ%") {
-            config.trace.record(
+            config.trace.record_static(
                 "dlq",
                 &saved.topic,
                 saved.queue_id,
@@ -3039,7 +3039,7 @@ async fn finish_send(
             .metrics
             .tx_prepare_total
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        config.trace.record(
+        config.trace.record_static(
             "tx_prepare",
             &saved.topic,
             saved.queue_id,
@@ -3753,7 +3753,7 @@ async fn handle_command(
                         crate::store::MessageMeta::from(saved)
                     }
                 };
-                config.trace.record(
+                config.trace.record_static(
                     "send",
                     &saved.topic,
                     saved.queue_id,
@@ -4067,7 +4067,7 @@ async fn handle_command(
                 })
                 .collect();
             for msg in &msgs {
-                config.trace.record(
+                config.trace.record_static(
                     "pull",
                     &msg.topic,
                     msg.queue_id,
@@ -6966,7 +6966,7 @@ async fn handle_command(
                     );
                     if committed.is_some() {
                         if let Some(ref committed) = committed {
-                            config.trace.record(
+                            config.trace.record_static(
                                 "tx_commit",
                                 &committed.topic,
                                 committed.queue_id,
@@ -7020,7 +7020,7 @@ async fn handle_command(
                     };
                     tracing::info!(tx_id, msg_id, rolled_back, "transaction rollback");
                     if rolled_back {
-                        config.trace.record("tx_rollback", "", 0, 0, tx_id, None);
+                        config.trace.record_static("tx_rollback", "", 0, 0, tx_id, None);
                         config
                             .metrics
                             .tx_rollback_total

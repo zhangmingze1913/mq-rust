@@ -3,6 +3,7 @@
 use bytes::Bytes;
 use mq_protocol::message::{new_msg_id, StoredMessage};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
@@ -16,7 +17,7 @@ use crate::store::BrokerStore;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TraceEvent {
-    pub event: String,
+    pub event: Cow<'static, str>,
     pub msg_id: String,
     pub topic: String,
     pub queue_id: i32,
@@ -298,6 +299,31 @@ impl TraceLog {
         msg_id: &str,
         group: Option<&str>,
     ) {
+        self.record_event(Cow::Owned(event.into()), topic, queue_id, queue_offset, msg_id, group);
+    }
+
+    /// Static event names skip the per-SEND String allocation.
+    pub fn record_static(
+        &self,
+        event: &'static str,
+        topic: &str,
+        queue_id: i32,
+        queue_offset: i64,
+        msg_id: &str,
+        group: Option<&str>,
+    ) {
+        self.record_event(Cow::Borrowed(event), topic, queue_id, queue_offset, msg_id, group);
+    }
+
+    fn record_event(
+        &self,
+        event: Cow<'static, str>,
+        topic: &str,
+        queue_id: i32,
+        queue_offset: i64,
+        msg_id: &str,
+        group: Option<&str>,
+    ) {
         if !self.enabled {
             return;
         }
@@ -311,7 +337,7 @@ impl TraceLog {
             }
         }
         let event = TraceEvent {
-            event: event.into(),
+            event,
             msg_id: msg_id.to_string(),
             topic: topic.to_string(),
             queue_id,

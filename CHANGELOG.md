@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.118 — 2026-12-20 (tag `v2.19.118`)
+
+- trace event 名改为借用 Cow，静态事件名不再分配；目标 active。
+
 ## 2.19.117 — 2026-12-20 (tag `v2.19.117`)
 
 - CQ write-behind 阈值从 256 提高到 1024；目标 active。
