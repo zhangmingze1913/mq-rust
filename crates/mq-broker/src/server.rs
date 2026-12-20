@@ -1388,9 +1388,26 @@ where
 
 /// Add the `CLUSTER` property to request-reply messages, matching 4.9.8.
 fn add_reply_cluster_property(msg: &mut mq_protocol::message::StoredMessage, cluster: &str) {
-    if mq_protocol::message::property_value(&msg.properties, "REPLY_TO_CLIENT").is_none()
-        || mq_protocol::message::property_value(&msg.properties, "CLUSTER").is_some()
+    let mut has_reply = false;
+    let mut has_cluster = false;
+    for kv in msg
+        .properties
+        .split(mq_protocol::message::PROPERTY_SEPARATOR)
     {
+        let mut it = kv.splitn(2, mq_protocol::message::NAME_VALUE_SEPARATOR);
+        let Some(key) = it.next() else {
+            continue;
+        };
+        if it.next().is_none() {
+            continue;
+        }
+        match key {
+            "REPLY_TO_CLIENT" => has_reply = true,
+            "CLUSTER" => has_cluster = true,
+            _ => {}
+        }
+    }
+    if !has_reply || has_cluster {
         return;
     }
     if !msg.properties.is_empty() {
@@ -2670,12 +2687,13 @@ fn parse_topic_message_type_attribute(attributes: &str) -> Option<String> {
 }
 
 /// 5.5.1 TopicMessageType.parseFromMessageProperty for remoting messages.
-fn remoting_message_type(properties: &str) -> &'static str {
+fn remoting_message_flags(properties: &str) -> (&'static str, bool) {
     let mut trans_msg: Option<&str> = None;
     let mut has_delay = false;
     let mut has_sharding = false;
     let mut has_priority = false;
     let mut has_lite = false;
+    let mut has_transfer = false;
     for kv in properties.split(mq_protocol::message::PROPERTY_SEPARATOR) {
         let mut it = kv.splitn(2, mq_protocol::message::NAME_VALUE_SEPARATOR);
         let Some(key) = it.next() else {
@@ -2691,10 +2709,11 @@ fn remoting_message_type(properties: &str) -> &'static str {
             "__SHARDINGKEY" => has_sharding = true,
             "_SYS_MSG_PRIORITY_" => has_priority = true,
             "__LITE_TOPIC" => has_lite = true,
+            "TRANSFER_FLAG" => has_transfer = true,
             _ => {}
         }
     }
-    if trans_msg.is_some_and(|value| value.eq_ignore_ascii_case("true")) {
+    let message_type = if trans_msg.is_some_and(|value| value.eq_ignore_ascii_case("true")) {
         "TRANSACTION"
     } else if has_delay {
         "DELAY"
@@ -2706,18 +2725,19 @@ fn remoting_message_type(properties: &str) -> &'static str {
         "LITE"
     } else {
         "NORMAL"
-    }
+    };
+    (message_type, has_transfer)
 }
 
 /// Build the 5.5.1 LiteTopic LMQ multi-dispatch shadow for a Remoting message.
 fn build_lite_shadow(msg: &StoredMessage) -> Option<StoredMessage> {
-    let lite = mq_protocol::message::property_value(&msg.properties, "__LITE_TOPIC")?;
+    let lite = mq_protocol::message::property_value_ref(&msg.properties, "__LITE_TOPIC")?;
     if lite.is_empty() {
         return None;
     }
     let bind_topic = msg.topic.clone();
     let mut shadow = msg.clone();
-    shadow.topic = mq_lite::encode_lite_lmq_topic(&bind_topic, &lite);
+    shadow.topic = mq_lite::encode_lite_lmq_topic(&bind_topic, lite);
     shadow.queue_id = 0;
     shadow.queue_offset = 0;
     shadow.physical_offset = 0;
@@ -2738,11 +2758,13 @@ fn build_lite_shadow(msg: &StoredMessage) -> Option<StoredMessage> {
 fn topic_message_type_conflict(config: &BrokerConfig, msg: &StoredMessage) -> bool {
     if msg.topic.starts_with("%RETRY%")
         || msg.topic.starts_with("%DLQ%")
-        || mq_protocol::message::property_value(&msg.properties, "TRANSFER_FLAG").is_some()
     {
         return false;
     }
-    let message_type = remoting_message_type(&msg.properties);
+    let (message_type, has_transfer) = remoting_message_flags(&msg.properties);
+    if has_transfer {
+        return false;
+    }
     !config
         .store
         .topic_accepts_message_type(&msg.topic, message_type)

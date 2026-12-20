@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.113 — 2026-12-20 (tag `v2.19.113`)
+
+- SEND 其他属性扫描合并、reply cluster 单遍、lite 借用；复测 async 中位 26,553 / sync 11,682，目标 active。
+
 ## 2.19.112 — 2026-12-20 (tag `v2.19.112`)
 
 - SEND properties 改为单遍借用解析，remoting_message_type 合并扫描；复测 async 中位 26,667 / sync 11,662，目标 active。

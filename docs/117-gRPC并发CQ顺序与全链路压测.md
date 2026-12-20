@@ -634,3 +634,13 @@ admin 配置生效。
 - 最终代码（trace 默认 true + 单遍属性解析 + lock-free 统计 + pwrite + topic 类型缓存）
   标准套件复测：async 26,427 / 26,344 / 27,203（中位 26,427），sync 11,488 / 11,682 /
   10,977（中位 11,488），failed=0；目标仍 active。
+
+## 49. 2.19.113 SEND 其他属性扫描合并
+
+- `remoting_message_flags` 单遍返回 `(message_type, has_transfer_flag)`，
+  `topic_message_type_conflict` 不再单独扫描 TRANSFER_FLAG，并保留 TRANSFER_FLAG 跳过校验语义；
+- `add_reply_cluster_property` 两遍 property_value 合并为一次 presence 扫描；
+- `build_lite_shadow` 改用借用 `property_value_ref`，避免仅在 lite 消息上产生值的分配；
+- 标准套件复测（release，8 线程，1024B，queues 4）：
+  async 24,120 / 26,553 / 27,762（中位 26,553），sync 11,926 / 11,682 / 11,255
+  （中位 11,682），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
