@@ -552,3 +552,19 @@ admin 配置生效。
   - async 21,758 / 21,796 / 28,686（中位 21,796）；
   - sync 11,976 / 11,869 / 11,792（中位 11,869）；
   - failed=0；本轮未达到新目标 async>28k / sync>13k，目标保持 active。
+
+## 43. 2.19.108 index_log 后台批量写入并默认异步
+
+- 现有 `--index-log-async` 后台 worker 原来每次只处理一个 payload（每条 SEND 一次
+  `append_batch`/pwrite）；
+- worker 现在从有界 channel（容量 256）继续 `try_recv`，把最多 256 条 SEND 的
+  index payload 合并成一次 `CommitLog::append_batch`，同时按消息数扣减
+  `INDEX_LOG_PENDING`；
+- broker CLI 的 `index_log_async` 默认改为 true（store 库 API 默认保持不变）；
+- 去重/查询/恢复语义不变；保留 `MQ_INDEX_LOG_DELAY_MS` 与有界 channel 背压；
+- 标准套件复测（release，8 线程，1024B，queues 4）：
+  - 合并 worker 后一次完整运行：async 24,546 / 27,115 / 26,001（中位 26,001），
+    sync 11,409 / 11,093 / 11,481（中位 11,409），failed=0；
+  - 后续宿主大幅降速的一次完整运行：async 14,505 / 18,248 / 21,340（中位 18,248），
+    sync 9,732 / 9,221 / 10,137（中位 9,732），failed=0；
+  - 两次均未达到新目标 async>28k / sync>13k；目标保持 active。

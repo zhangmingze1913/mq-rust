@@ -98,6 +98,8 @@ struct OffsetKey {
 type FastStringMap<V> =
     HashMap<String, V, std::hash::BuildHasherDefault<FastMapHasher>>;
 type DedupMap = FastStringMap<FastStringMap<(i32, i64)>>;
+type CqHandle = Arc<Mutex<ConsumeQueue>>;
+type CqMap = RwLock<HashMap<String, HashMap<i32, CqHandle>>>;
 type DedupGroups = HashMap<usize, Vec<(String, String, (i32, i64))>>;
 type IndexDecodePart = (Vec<(String, String, i32, i64)>, usize);
 type PhysicalEntries = Vec<(i64, (String, i32, i64))>;
@@ -950,7 +952,7 @@ pub struct BrokerStore {
     delayed: RwLock<HashMap<String, (StoredMessage, i64)>>,
     /// msg ids whose SCHEDULE_TOPIC_XXXX copy must be ignored on recovery.
     schedule_recalled: RwLock<std::collections::HashSet<String>>,
-    cq: RwLock<HashMap<String, HashMap<i32, Arc<Mutex<ConsumeQueue>>>>>,
+    cq: CqMap,
     cq_root: Option<PathBuf>,
     cq_segment_entries: AtomicU64,
     /// RocketMQ names CQ segments by byte offset; enabled with the RocketMQ
@@ -1767,7 +1769,18 @@ impl BrokerStore {
             if let Some(log) = store.index_log.as_ref().map(Arc::clone) {
                 let (tx, rx) = mpsc::sync_channel::<Vec<Vec<u8>>>(256);
                 std::thread::spawn(move || {
-                    while let Ok(payloads) = rx.recv() {
+                    while let Ok(first) = rx.recv() {
+                        let mut payloads = first;
+                        let mut messages = 1u64;
+                        while payloads.len() < 256 {
+                            match rx.try_recv() {
+                                Ok(mut more) => {
+                                    payloads.append(&mut more);
+                                    messages += 1;
+                                }
+                                Err(_) => break,
+                            }
+                        }
                         if let Ok(ms) = std::env::var("MQ_INDEX_LOG_DELAY_MS") {
                             if let Ok(ms) = ms.parse::<u64>() {
                                 std::thread::sleep(std::time::Duration::from_millis(ms));
@@ -1775,7 +1788,8 @@ impl BrokerStore {
                         }
                         let mut log = log.lock();
                         let _ = log.append_batch(&payloads);
-                        INDEX_LOG_PENDING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                        INDEX_LOG_PENDING
+                            .fetch_sub(messages, std::sync::atomic::Ordering::Relaxed);
                     }
                 });
                 store.index_log_tx = Some(tx);
@@ -2030,11 +2044,11 @@ impl BrokerStore {
         let segment = self.cq_segment_entries.load(Ordering::Relaxed).max(1);
         let mut map = self.cq.write().unwrap();
         let queues = map.entry(topic.to_string()).or_default();
-        if !queues.contains_key(&queue_id) {
+        if let std::collections::hash_map::Entry::Vacant(entry) = queues.entry(queue_id) {
             match ConsumeQueue::open_with_segment_naming(&path, segment, self.cq_byte_offset_names)
             {
                 Ok(cq) => {
-                    queues.insert(queue_id, Arc::new(Mutex::new(cq)));
+                    entry.insert(Arc::new(Mutex::new(cq)));
                 }
                 Err(_) => return Ok(false),
             }

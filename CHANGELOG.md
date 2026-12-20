@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.108 — 2026-12-20 (tag `v2.19.108`)
+
+- index_log 后台 worker 聚合最多 256 条一次 append_batch，CLI 默认异步；复测 async 中位 26,001 / sync 11,409，目标 active。
+
 ## 2.19.107 — 2026-12-20 (tag `v2.19.107`)
 
 - 单条 SEND 复用 dedup 分片哈希；宿主降速期复测 async 21,796 / sync 11,869，目标 active。

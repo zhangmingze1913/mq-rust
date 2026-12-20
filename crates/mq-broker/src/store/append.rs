@@ -4,16 +4,16 @@
 use super::*;
 use std::cell::RefCell;
 
+type TopicCacheEntry = (usize, u64, String, Arc<RwLock<TopicState>>);
+type CqCacheEntry = (usize, u64, String, Vec<(i32, CqHandle)>);
+
 thread_local! {
     /// Last topic Arc resolved by this thread for the single-message SEND path.
     /// Avoids a global topics RwLock read + HashMap lookup on every append.
-    static LAST_TOPIC: RefCell<Option<(usize, u64, String, Arc<RwLock<TopicState>>)>> =
-        const { RefCell::new(None) };
+    static LAST_TOPIC: RefCell<Option<TopicCacheEntry>> = const { RefCell::new(None) };
     /// Last topic's CQ handles for the single-message SEND path. Avoids the
     /// global cq RwLock and nested HashMap lookups on every append.
-    static LAST_CQ: RefCell<
-        Option<(usize, u64, String, Vec<(i32, Arc<Mutex<ConsumeQueue>>)>)>,
-    > = const { RefCell::new(None) };
+    static LAST_CQ: RefCell<Option<CqCacheEntry>> = const { RefCell::new(None) };
 }
 
 impl BrokerStore {
@@ -548,7 +548,7 @@ impl BrokerStore {
         }
         let mut map = self.cq.write().unwrap();
         let queues = map.entry(msg.topic.clone()).or_default();
-        if !queues.contains_key(&msg.queue_id) {
+        if let std::collections::hash_map::Entry::Vacant(entry) = queues.entry(msg.queue_id) {
             let Some(path) = self.cq_path(&msg.topic, msg.queue_id) else {
                 return;
             };
@@ -558,7 +558,7 @@ impl BrokerStore {
                 self.cq_byte_offset_names,
             ) {
                 Ok(cq) => {
-                    queues.insert(msg.queue_id, Arc::new(Mutex::new(cq)));
+                    entry.insert(Arc::new(Mutex::new(cq)));
                 }
                 Err(err) => {
                     tracing::warn!(error = %err, "open consume queue failed");
