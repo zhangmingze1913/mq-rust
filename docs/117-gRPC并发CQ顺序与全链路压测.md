@@ -644,3 +644,12 @@ admin 配置生效。
 - 标准套件复测（release，8 线程，1024B，queues 4）：
   async 24,120 / 26,553 / 27,762（中位 26,553），sync 11,926 / 11,682 / 11,255
   （中位 11,682），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
+
+## 50. 2.19.114 SEND 响应字段所有权转移
+
+- 新增 `SendMessageResponse::apply_owned(self, cmd)`：把 `msg_id`/`transaction_id`
+  从响应结构移动进 ext 字段，避免 SEND 非事务路径每消息一次 String clone；
+- `finish_send` 使用 apply_owned；原 `apply(&self)` 保留给其他调用者；
+- 标准套件复测（release，8 线程，1024B，queues 4，宿主大幅降速）：
+  async 18,328 / 19,470 / 18,622（中位 18,622），sync 8,193 / 9,095 / 8,818
+  （中位 8,818），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。

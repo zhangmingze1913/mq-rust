@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.114 — 2026-12-20 (tag `v2.19.114`)
+
+- SEND 响应 msg_id/transaction_id 所有权转移，去掉非事务路径一次 clone；目标 active。
+
 ## 2.19.113 — 2026-12-20 (tag `v2.19.113`)
 
 - SEND 其他属性扫描合并、reply cluster 单遍、lite 借用；复测 async 中位 26,553 / sync 11,682，目标 active。

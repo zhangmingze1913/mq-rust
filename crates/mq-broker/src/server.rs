@@ -3086,19 +3086,20 @@ async fn finish_send(
         },
         opaque,
     );
+    let transaction_id = if is_transaction {
+        Some(saved.msg_id.clone())
+    } else {
+        None
+    };
     SendMessageResponse {
         // 5.x SendResult.msgId is the client uniq id; keep it aligned with the
         // stored message so recall/query use the same key.
-        msg_id: saved.msg_id.clone(),
+        msg_id: saved.msg_id,
         queue_id: saved.queue_id,
         queue_offset: saved.queue_offset,
-        transaction_id: if is_transaction {
-            Some(saved.msg_id)
-        } else {
-            None
-        },
+        transaction_id,
     }
-    .apply(&mut resp);
+    .apply_owned(&mut resp);
     let post_us = post_started.elapsed().as_micros() as u64;
     config.metrics.observe_send_phase("post", post_us);
     let total_us = send_started.elapsed().as_micros() as u64;
