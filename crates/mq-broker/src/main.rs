@@ -135,7 +135,7 @@ struct Args {
     trace_max_bytes: u64,
     #[arg(long, default_value_t = 1)]
     trace_sample_rate: u32,
-    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+    #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
     trace_enabled: bool,
     #[arg(long)]
     trace_topic: bool,

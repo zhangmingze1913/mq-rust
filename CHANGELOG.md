@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.110 — 2026-12-20 (tag `v2.19.110`)
+
+- 发送统计改 lock-free 原子桶、删除写而不读统计、trace 默认关闭、CommitLog pwrite；目标 active。
+
 ## 2.19.109 — 2026-12-20 (tag `v2.19.109`)
 
 - group-commit writer 合并最多 64 个 Job 一次 append_batch（显式启用时）；默认配置不变；目标 active。

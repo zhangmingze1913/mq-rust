@@ -375,48 +375,97 @@ static GET_NUMS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u64>>> =
 static GET_BYTES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u64>>> =
     std::sync::OnceLock::new();
 
-static PRODUCED: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u64>>> =
-    std::sync::OnceLock::new();
 static CONSUMED: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), u64>>> =
-    std::sync::OnceLock::new();
-
-fn record_produced(topic: &str) {
-    let map = PRODUCED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    *map.lock().unwrap().entry(topic.to_string()).or_insert(0) += 1;
-}
-
-static PRODUCE_MS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u64>>> =
     std::sync::OnceLock::new();
 static CONSUME_MS: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), u64>>> =
     std::sync::OnceLock::new();
 
 /// 60-second sliding windows backing the 315/317 minute statistics.
 const STATS_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
-type WindowMap = HashMap<String, std::collections::VecDeque<(std::time::Instant, u64)>>;
-static PRODUCED_WINDOW: std::sync::OnceLock<std::sync::Mutex<WindowMap>> =
+const PRODUCE_BUCKETS: usize = 60;
+
+/// Lock-free per-topic second buckets (epoch_sec in high 32 bits, value in low
+/// 32 bits) covering the same 60-second stats window. Removes the global stats
+/// mutex, per-send allocation and queue node from the SEND hot path.
+struct ProduceStats {
+    counts: [std::sync::atomic::AtomicU64; PRODUCE_BUCKETS],
+    latency_ms: [std::sync::atomic::AtomicU64; PRODUCE_BUCKETS],
+}
+
+impl ProduceStats {
+    fn new() -> Self {
+        Self {
+            counts: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
+            latency_ms: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
+        }
+    }
+
+    fn add_bucket(slot: &std::sync::atomic::AtomicU64, sec: u64, delta: u64) {
+        use std::sync::atomic::Ordering;
+        loop {
+            let current = slot.load(Ordering::Relaxed);
+            let current_sec = current >> 32;
+            let next = if current_sec == sec {
+                (sec << 32) | ((current & 0xffff_ffff) + delta)
+            } else if current_sec > sec || current_sec + PRODUCE_BUCKETS as u64 <= sec {
+                (sec << 32) | delta
+            } else {
+                return;
+            };
+            if slot
+                .compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+            {
+                return;
+            }
+        }
+    }
+
+    fn add(&self, sec: u64, ms: u64) {
+        let idx = (sec as usize) % PRODUCE_BUCKETS;
+        Self::add_bucket(&self.counts[idx], sec, 1);
+        if ms != 0 {
+            Self::add_bucket(&self.latency_ms[idx], sec, ms);
+        }
+    }
+
+    fn totals(&self, now_sec: u64) -> (u64, u64) {
+        use std::sync::atomic::Ordering;
+        let mut count = 0u64;
+        let mut ms = 0u64;
+        for i in 0..PRODUCE_BUCKETS {
+            let c = self.counts[i].load(Ordering::Relaxed);
+            let sec = c >> 32;
+            if sec <= now_sec && now_sec - sec < PRODUCE_BUCKETS as u64 {
+                count += c & 0xffff_ffff;
+            }
+            let l = self.latency_ms[i].load(Ordering::Relaxed);
+            let sec = l >> 32;
+            if sec <= now_sec && now_sec - sec < PRODUCE_BUCKETS as u64 {
+                ms += l & 0xffff_ffff;
+            }
+        }
+        (count, ms)
+    }
+}
+
+type ProduceWindowMap = HashMap<String, Arc<ProduceStats>>;
+static PRODUCED_WINDOW: std::sync::OnceLock<parking_lot::RwLock<ProduceWindowMap>> =
     std::sync::OnceLock::new();
+thread_local! {
+    static LAST_PRODUCE_STATS: std::cell::RefCell<Option<(String, Arc<ProduceStats>)>> =
+        const { std::cell::RefCell::new(None) };
+}
 type ConsumeWindow =
     HashMap<(String, String), std::collections::VecDeque<(std::time::Instant, u64)>>;
 static CONSUMED_WINDOW: std::sync::OnceLock<std::sync::Mutex<ConsumeWindow>> =
     std::sync::OnceLock::new();
 
-fn window_totals(map: &std::sync::Mutex<WindowMap>, key: &str) -> (u64, u64) {
-    let mut map = map.lock().unwrap();
-    let Some(queue) = map.get_mut(key) else {
+fn window_totals(map: &parking_lot::RwLock<ProduceWindowMap>, key: &str) -> (u64, u64) {
+    let Some(stats) = map.read().get(key).cloned() else {
         return (0, 0);
     };
-    let now = std::time::Instant::now();
-    while queue
-        .front()
-        .is_some_and(|(at, _)| now.duration_since(*at) > STATS_WINDOW)
-    {
-        queue.pop_front();
-    }
-    queue
-        .iter()
-        .fold((0u64, 0u64), |(count, ms), (_, latency)| {
-            (count + 1, ms + latency)
-        })
+    stats.totals(mq_common::now_ms() as u64 / 1000)
 }
 
 fn window_consumed(group: &str, topic: &str) -> (u64, u64) {
@@ -440,19 +489,31 @@ fn window_consumed(group: &str, topic: &str) -> (u64, u64) {
 }
 
 fn record_produce_latency(topic: &str, ms: u64) {
-    let map = PRODUCE_MS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    *map.lock().unwrap().entry(topic.to_string()).or_insert(0) += ms;
-    let map = PRODUCED_WINDOW.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    let mut map = map.lock().unwrap();
-    let queue = map.entry(topic.to_string()).or_default();
-    let now = std::time::Instant::now();
-    queue.push_back((now, ms));
-    while queue
-        .front()
-        .is_some_and(|(at, _)| now.duration_since(*at) > STATS_WINDOW)
-    {
-        queue.pop_front();
-    }
+    let cached = LAST_PRODUCE_STATS.with(|cell| {
+        let cache = cell.borrow();
+        cache
+            .as_ref()
+            .filter(|(name, _)| name == topic)
+            .map(|(_, stats)| Arc::clone(stats))
+    });
+    let stats = if let Some(stats) = cached {
+        stats
+    } else {
+        let map = PRODUCED_WINDOW.get_or_init(|| parking_lot::RwLock::new(HashMap::new()));
+        let existing = map.read().get(topic).cloned();
+        let stats = existing.unwrap_or_else(|| {
+            let mut guard = map.write();
+            let stats = guard
+                .entry(topic.to_string())
+                .or_insert_with(|| Arc::new(ProduceStats::new()));
+            Arc::clone(stats)
+        });
+        LAST_PRODUCE_STATS.with(|cell| {
+            *cell.borrow_mut() = Some((topic.to_string(), Arc::clone(&stats)));
+        });
+        stats
+    };
+    stats.add(mq_common::now_ms() as u64 / 1000, ms);
 }
 
 fn record_consume_latency(group: &str, topic: &str, ms: u64) {
@@ -2862,7 +2923,6 @@ async fn finish_send(
             // 4.9.8 clients write TraceContext JSON to the trace topic;
             // its beans are indexed here instead of one generic event.
         }
-        record_produced(&saved.topic);
         record_produce_latency(&saved.topic, append_elapsed_ms);
         config.trace.record(
             "send",
@@ -5205,7 +5265,7 @@ async fn handle_command(
             }
             let window_secs = STATS_WINDOW.as_secs_f64();
             let produce_root =
-                PRODUCED_WINDOW.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+                PRODUCED_WINDOW.get_or_init(|| parking_lot::RwLock::new(HashMap::new()));
             let (count, total_ms) = if stats_name == "SEND_NUMS" {
                 let topics = if stats_key.is_empty() {
                     config.store.topic_names()
@@ -5526,7 +5586,7 @@ async fn handle_command(
                 earliest
             };
             let produce_root =
-                PRODUCED_WINDOW.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+                PRODUCED_WINDOW.get_or_init(|| parking_lot::RwLock::new(HashMap::new()));
             let window_count: u64 = config
                 .store
                 .topic_names()

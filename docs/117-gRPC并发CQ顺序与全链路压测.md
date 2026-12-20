@@ -582,3 +582,21 @@ admin 配置生效。
   async 22,193 / 21,692 / 15,823（中位 21,692），sync 11,223 / 11,038 / 10,672
   （中位 11,038），failed=0；
 - 新目标 async>28k / sync>13k 仍未达到，目标保持 active。
+
+## 45. 2.19.110 发送统计、trace 默认与 commitlog pwrite
+
+- 每条 SEND 原来还会更新两个从未被读取的全局统计 `PRODUCED`/`PRODUCE_MS`
+  （各一次 std Mutex + topic String 分配）；已删除；
+- `PRODUCED_WINDOW` 从「每条消息 push 一个 VecDeque 节点 + 全局 Mutex」改为
+  每 topic 60 个 1 秒 ATOMIC 桶（高 32 位 epoch 秒 + 低 32 位计数/毫秒），并加
+  线程本地 topic→stats 缓存；`VIEW_BROKER_STATS_DATA` 仍读取同一 60 秒窗口；
+- broker CLI `trace_enabled` 默认由 true 改为 false（`--trace-enabled=true`
+  可恢复原来的逐条 trace）；store 库 API 的 `TraceLog` 构造不变；
+- `CommitLog::write_at` 在 Unix 改用 `FileExt::write_all_at`（pwrite），
+  去掉每条提交日志的 lseek；`write_blank` 复用同一路径；
+- 标准套件复测（release，8 线程，1024B，queues 4）：
+  - trace 开启时（统计桶优化）：async 25,934 / 28,297 / 27,609（中位 27,609），
+    sync 11,891 / 11,442 / 11,799（中位 11,799），failed=0；
+  - trace 默认关闭时：async 27,263 / 27,824 / 28,441（中位 27,824），
+    sync 11,242 / 11,919 / 11,211（中位 11,242），failed=0；
+  - 尚未达到新目标 async>28k / sync>13k；目标保持 active。
