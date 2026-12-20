@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.120 — 2026-12-20 (tag `v2.19.120`)
+
+- IndexFile 锁内 KEYS 检测移到锁外；目标 active。
+
 ## 2.19.119 — 2026-12-20 (tag `v2.19.119`)
 
 - CommitLog 单条 SEND 的 encode/body CRC 移出分片锁，锁内仅 patch offset+pwrite；目标 active。

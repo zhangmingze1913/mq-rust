@@ -707,3 +707,13 @@ admin 配置生效。
   复测（release，8 线程，1024B，queues 4，宿主降速）：
   async 25,000 / 21,911 / 23,981（中位 23,981），sync 9,217 / 9,434 / 9,394
   （中位 9,394），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。
+
+## 56. 2.19.120 IndexFile 锁外 KEYS 检测
+
+- `append` 的 index_file 分支原来在持有全局 IndexFile 锁时扫描 properties 的 `KEYS`；
+- 将 `KEYS` presence 检测移到 `index.lock()` 之前，缩短全局 IndexFile 锁持有时间；
+- put_topic_key / put_many 写入格式、IndexFile 查询与 KEYS 语义不变；94 个库测试通过；
+- 每次测试前 clean-test-env（cleaned: brokers=0 namesrv=0 tmp_dirs=0 deep=0）；
+- 复测（release，8 线程，1024B，queues 4，宿主降速）：
+  async 18,882 / 18,416 / 20,551（中位 18,882），sync 8,435 / 9,116 / 9,141
+  （中位 9,116），failed=0；尚未达到新目标 async>28k / sync>13k，目标 active。

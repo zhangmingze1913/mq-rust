@@ -435,8 +435,10 @@ impl BrokerStore {
                 } else {
                     mq_common::now_ms()
                 };
+                let no_keys =
+                    mq_protocol::message::property_value_ref(&msg.properties, "KEYS").is_none();
                 let mut index = index.lock();
-                if mq_protocol::message::property_value_ref(&msg.properties, "KEYS").is_none() {
+                if no_keys {
                     if let Err(err) = index.put_topic_key(
                         &msg.topic,
                         &msg.msg_id,
