@@ -766,3 +766,18 @@ admin 配置生效。
 - 回退后重新执行完整 workspace 复核（全新 CARGO_TARGET_DIR + CARGO_INCREMENTAL=0 + PROTOC wrapper）：
   **TEST_EXIT=0、FAILED=0**；
 - 回退后的标准套件当前宿主机复测仍为 async 中位 23,540、sync 中位 9,862，未达到 async>28k / sync>13k，目标保持 active；后续可按单项重新引入真正有收益的优化。
+
+## 61. 2.19.125 Kiri 环境恢复并完成首轮 Kiri 标准套件测试
+
+- 按要求改用 Kiri：在 Kiri Alpine WSL 发行版安装 docker-cli（apk add docker-cli），
+  kiri engine 状态 8 CPUs / 14.6GiB，拉取 debian:bookworm-slim，并把 Ubuntu release
+  二进制（v2.19.106 回退快照）拷贝到 /mnt/f/DSH-code/mq-rust/deploy/kiri-bin 后 bind mount；
+- 在 Kiri 中以 `--network host` 启动 namesrv(127.0.0.1:19877) 与 mq-broker
+  (127.0.0.1:20911，--queues 4，--store-root /tmp/kiri-bench)；Kiri 需要保持一个
+  wsl -d kiri sleep keepalive 进程，否则容器会在 Kiri 发行版空闲退出时被杀；
+- 测试前删除旧 Kiri 容器并重新启动（清空 /tmp/kiri-bench）；Java 标准 Bench 客户端
+  在 Ubuntu WSL 连接 127.0.0.1:19877，先 20k 预热，再 3×async 50k + 3×sync 20k：
+  async 20,730 / 24,691 / 25,000（中位 24,691），sync 10,304 / 10,477 / 9,620
+  （中位 10,304），failed=0；
+- Kiri 首轮完整结果仍低于 async>28k / sync>13k；Kiri 容器运行环境可用，后续优化
+  与 A/B 可在 Kiri 中继续验证。
