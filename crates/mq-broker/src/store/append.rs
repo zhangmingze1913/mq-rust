@@ -4,16 +4,16 @@
 use super::*;
 use std::cell::RefCell;
 
+type TopicCacheEntry = (usize, u64, String, Arc<RwLock<TopicState>>);
+type CqCacheEntry = (usize, u64, String, Vec<(i32, CqHandle)>);
+
 thread_local! {
     /// Last topic Arc resolved by this thread for the single-message SEND path.
     /// Avoids a global topics RwLock read + HashMap lookup on every append.
-    static LAST_TOPIC: RefCell<Option<(usize, u64, String, Arc<RwLock<TopicState>>)>> =
-        const { RefCell::new(None) };
+    static LAST_TOPIC: RefCell<Option<TopicCacheEntry>> = const { RefCell::new(None) };
     /// Last topic's CQ handles for the single-message SEND path. Avoids the
     /// global cq RwLock and nested HashMap lookups on every append.
-    static LAST_CQ: RefCell<
-        Option<(usize, u64, String, Vec<(i32, Arc<Mutex<ConsumeQueue>>)>)>,
-    > = const { RefCell::new(None) };
+    static LAST_CQ: RefCell<Option<CqCacheEntry>> = const { RefCell::new(None) };
 }
 
 impl BrokerStore {
@@ -96,6 +96,7 @@ impl BrokerStore {
                 topic_lock,
                 false,
                 false,
+                None,
             )?);
         }
         let register_us = register_started.elapsed().as_micros() as u64;
@@ -214,7 +215,7 @@ impl BrokerStore {
     /// appends; `repair_cq` rewrites them only if the lengths disagree, which
     /// removes one open+flush per replayed message.
     pub fn append_restored(&self, msg: StoredMessage) -> Result<StoredMessage> {
-        self.register_message(msg, None, false, 0, true, None, true, true)
+        self.register_message(msg, None, false, 0, true, None, true, true, None)
     }
 
     pub(super) fn append_internal(
@@ -300,6 +301,7 @@ impl BrokerStore {
             None,
             true,
             true,
+            Some(shard),
         );
         APPEND_REGISTER_US.fetch_add(
             register_started.elapsed().as_micros() as u64,
@@ -319,8 +321,9 @@ impl BrokerStore {
         cached_topic: Option<Arc<RwLock<TopicState>>>,
         record_dedup: bool,
         record_indexes: bool,
+        dedup_shard_hint: Option<usize>,
     ) -> Result<StoredMessage> {
-        let shard = dedup_shard(&msg.topic, &msg.msg_id);
+        let shard = dedup_shard_hint.unwrap_or_else(|| dedup_shard(&msg.topic, &msg.msg_id));
         let topic_lock = cached_topic.unwrap_or_else(|| {
             let store_id = self.store_id as usize;
             let generation = self.topics_generation.load(Ordering::Relaxed);
@@ -545,7 +548,7 @@ impl BrokerStore {
         }
         let mut map = self.cq.write().unwrap();
         let queues = map.entry(msg.topic.clone()).or_default();
-        if !queues.contains_key(&msg.queue_id) {
+        if let std::collections::hash_map::Entry::Vacant(entry) = queues.entry(msg.queue_id) {
             let Some(path) = self.cq_path(&msg.topic, msg.queue_id) else {
                 return;
             };
@@ -555,7 +558,7 @@ impl BrokerStore {
                 self.cq_byte_offset_names,
             ) {
                 Ok(cq) => {
-                    queues.insert(msg.queue_id, Arc::new(Mutex::new(cq)));
+                    entry.insert(Arc::new(Mutex::new(cq)));
                 }
                 Err(err) => {
                     tracing::warn!(error = %err, "open consume queue failed");

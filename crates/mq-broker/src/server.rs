@@ -375,48 +375,97 @@ static GET_NUMS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u64>>> =
 static GET_BYTES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u64>>> =
     std::sync::OnceLock::new();
 
-static PRODUCED: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u64>>> =
-    std::sync::OnceLock::new();
 static CONSUMED: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), u64>>> =
-    std::sync::OnceLock::new();
-
-fn record_produced(topic: &str) {
-    let map = PRODUCED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    *map.lock().unwrap().entry(topic.to_string()).or_insert(0) += 1;
-}
-
-static PRODUCE_MS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, u64>>> =
     std::sync::OnceLock::new();
 static CONSUME_MS: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), u64>>> =
     std::sync::OnceLock::new();
 
 /// 60-second sliding windows backing the 315/317 minute statistics.
 const STATS_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
-type WindowMap = HashMap<String, std::collections::VecDeque<(std::time::Instant, u64)>>;
-static PRODUCED_WINDOW: std::sync::OnceLock<std::sync::Mutex<WindowMap>> =
+const PRODUCE_BUCKETS: usize = 60;
+
+/// Lock-free per-topic second buckets (epoch_sec in high 32 bits, value in low
+/// 32 bits) covering the same 60-second stats window. Removes the global stats
+/// mutex, per-send allocation and queue node from the SEND hot path.
+struct ProduceStats {
+    counts: [std::sync::atomic::AtomicU64; PRODUCE_BUCKETS],
+    latency_ms: [std::sync::atomic::AtomicU64; PRODUCE_BUCKETS],
+}
+
+impl ProduceStats {
+    fn new() -> Self {
+        Self {
+            counts: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
+            latency_ms: std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)),
+        }
+    }
+
+    fn add_bucket(slot: &std::sync::atomic::AtomicU64, sec: u64, delta: u64) {
+        use std::sync::atomic::Ordering;
+        loop {
+            let current = slot.load(Ordering::Relaxed);
+            let current_sec = current >> 32;
+            let next = if current_sec == sec {
+                (sec << 32) | ((current & 0xffff_ffff) + delta)
+            } else if current_sec > sec || current_sec + PRODUCE_BUCKETS as u64 <= sec {
+                (sec << 32) | delta
+            } else {
+                return;
+            };
+            if slot
+                .compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+            {
+                return;
+            }
+        }
+    }
+
+    fn add(&self, sec: u64, ms: u64) {
+        let idx = (sec as usize) % PRODUCE_BUCKETS;
+        Self::add_bucket(&self.counts[idx], sec, 1);
+        if ms != 0 {
+            Self::add_bucket(&self.latency_ms[idx], sec, ms);
+        }
+    }
+
+    fn totals(&self, now_sec: u64) -> (u64, u64) {
+        use std::sync::atomic::Ordering;
+        let mut count = 0u64;
+        let mut ms = 0u64;
+        for i in 0..PRODUCE_BUCKETS {
+            let c = self.counts[i].load(Ordering::Relaxed);
+            let sec = c >> 32;
+            if sec <= now_sec && now_sec - sec < PRODUCE_BUCKETS as u64 {
+                count += c & 0xffff_ffff;
+            }
+            let l = self.latency_ms[i].load(Ordering::Relaxed);
+            let sec = l >> 32;
+            if sec <= now_sec && now_sec - sec < PRODUCE_BUCKETS as u64 {
+                ms += l & 0xffff_ffff;
+            }
+        }
+        (count, ms)
+    }
+}
+
+type ProduceWindowMap = HashMap<String, Arc<ProduceStats>>;
+static PRODUCED_WINDOW: std::sync::OnceLock<parking_lot::RwLock<ProduceWindowMap>> =
     std::sync::OnceLock::new();
+thread_local! {
+    static LAST_PRODUCE_STATS: std::cell::RefCell<Option<(String, Arc<ProduceStats>)>> =
+        const { std::cell::RefCell::new(None) };
+}
 type ConsumeWindow =
     HashMap<(String, String), std::collections::VecDeque<(std::time::Instant, u64)>>;
 static CONSUMED_WINDOW: std::sync::OnceLock<std::sync::Mutex<ConsumeWindow>> =
     std::sync::OnceLock::new();
 
-fn window_totals(map: &std::sync::Mutex<WindowMap>, key: &str) -> (u64, u64) {
-    let mut map = map.lock().unwrap();
-    let Some(queue) = map.get_mut(key) else {
+fn window_totals(map: &parking_lot::RwLock<ProduceWindowMap>, key: &str) -> (u64, u64) {
+    let Some(stats) = map.read().get(key).cloned() else {
         return (0, 0);
     };
-    let now = std::time::Instant::now();
-    while queue
-        .front()
-        .is_some_and(|(at, _)| now.duration_since(*at) > STATS_WINDOW)
-    {
-        queue.pop_front();
-    }
-    queue
-        .iter()
-        .fold((0u64, 0u64), |(count, ms), (_, latency)| {
-            (count + 1, ms + latency)
-        })
+    stats.totals(mq_common::now_ms() as u64 / 1000)
 }
 
 fn window_consumed(group: &str, topic: &str) -> (u64, u64) {
@@ -440,19 +489,31 @@ fn window_consumed(group: &str, topic: &str) -> (u64, u64) {
 }
 
 fn record_produce_latency(topic: &str, ms: u64) {
-    let map = PRODUCE_MS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    *map.lock().unwrap().entry(topic.to_string()).or_insert(0) += ms;
-    let map = PRODUCED_WINDOW.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    let mut map = map.lock().unwrap();
-    let queue = map.entry(topic.to_string()).or_default();
-    let now = std::time::Instant::now();
-    queue.push_back((now, ms));
-    while queue
-        .front()
-        .is_some_and(|(at, _)| now.duration_since(*at) > STATS_WINDOW)
-    {
-        queue.pop_front();
-    }
+    let cached = LAST_PRODUCE_STATS.with(|cell| {
+        let cache = cell.borrow();
+        cache
+            .as_ref()
+            .filter(|(name, _)| name == topic)
+            .map(|(_, stats)| Arc::clone(stats))
+    });
+    let stats = if let Some(stats) = cached {
+        stats
+    } else {
+        let map = PRODUCED_WINDOW.get_or_init(|| parking_lot::RwLock::new(HashMap::new()));
+        let existing = map.read().get(topic).cloned();
+        let stats = existing.unwrap_or_else(|| {
+            let mut guard = map.write();
+            let stats = guard
+                .entry(topic.to_string())
+                .or_insert_with(|| Arc::new(ProduceStats::new()));
+            Arc::clone(stats)
+        });
+        LAST_PRODUCE_STATS.with(|cell| {
+            *cell.borrow_mut() = Some((topic.to_string(), Arc::clone(&stats)));
+        });
+        stats
+    };
+    stats.add(mq_common::now_ms() as u64 / 1000, ms);
 }
 
 fn record_consume_latency(group: &str, topic: &str, ms: u64) {
@@ -1327,9 +1388,26 @@ where
 
 /// Add the `CLUSTER` property to request-reply messages, matching 4.9.8.
 fn add_reply_cluster_property(msg: &mut mq_protocol::message::StoredMessage, cluster: &str) {
-    if mq_protocol::message::property_value(&msg.properties, "REPLY_TO_CLIENT").is_none()
-        || mq_protocol::message::property_value(&msg.properties, "CLUSTER").is_some()
+    let mut has_reply = false;
+    let mut has_cluster = false;
+    for kv in msg
+        .properties
+        .split(mq_protocol::message::PROPERTY_SEPARATOR)
     {
+        let mut it = kv.splitn(2, mq_protocol::message::NAME_VALUE_SEPARATOR);
+        let Some(key) = it.next() else {
+            continue;
+        };
+        if it.next().is_none() {
+            continue;
+        }
+        match key {
+            "REPLY_TO_CLIENT" => has_reply = true,
+            "CLUSTER" => has_cluster = true,
+            _ => {}
+        }
+    }
+    if !has_reply || has_cluster {
         return;
     }
     if !msg.properties.is_empty() {
@@ -2609,38 +2687,57 @@ fn parse_topic_message_type_attribute(attributes: &str) -> Option<String> {
 }
 
 /// 5.5.1 TopicMessageType.parseFromMessageProperty for remoting messages.
-fn remoting_message_type(properties: &str) -> &'static str {
-    if mq_protocol::message::property_value(properties, "TRAN_MSG")
-        .is_some_and(|value| value.eq_ignore_ascii_case("true"))
-    {
+fn remoting_message_flags(properties: &str) -> (&'static str, bool) {
+    let mut trans_msg: Option<&str> = None;
+    let mut has_delay = false;
+    let mut has_sharding = false;
+    let mut has_priority = false;
+    let mut has_lite = false;
+    let mut has_transfer = false;
+    for kv in properties.split(mq_protocol::message::PROPERTY_SEPARATOR) {
+        let mut it = kv.splitn(2, mq_protocol::message::NAME_VALUE_SEPARATOR);
+        let Some(key) = it.next() else {
+            continue;
+        };
+        let Some(value) = it.next() else {
+            continue;
+        };
+        match key {
+            "TRAN_MSG" if trans_msg.is_none() => trans_msg = Some(value),
+            "DELAY_LEVEL" | "TIMER_DELIVER_MS" | "TIMER_DELAY_MS" | "TIMER_DELAY_SEC"
+            | "DELAY" => has_delay = true,
+            "__SHARDINGKEY" => has_sharding = true,
+            "_SYS_MSG_PRIORITY_" => has_priority = true,
+            "__LITE_TOPIC" => has_lite = true,
+            "TRANSFER_FLAG" => has_transfer = true,
+            _ => {}
+        }
+    }
+    let message_type = if trans_msg.is_some_and(|value| value.eq_ignore_ascii_case("true")) {
         "TRANSACTION"
-    } else if mq_protocol::message::property_value(properties, "DELAY_LEVEL").is_some()
-        || mq_protocol::message::property_value(properties, "TIMER_DELIVER_MS").is_some()
-        || mq_protocol::message::property_value(properties, "TIMER_DELAY_MS").is_some()
-        || mq_protocol::message::property_value(properties, "TIMER_DELAY_SEC").is_some()
-        || mq_protocol::message::property_value(properties, "DELAY").is_some()
-    {
+    } else if has_delay {
         "DELAY"
-    } else if mq_protocol::message::property_value(properties, "__SHARDINGKEY").is_some() {
+    } else if has_sharding {
         "FIFO"
-    } else if mq_protocol::message::property_value(properties, "_SYS_MSG_PRIORITY_").is_some() {
+    } else if has_priority {
         "PRIORITY"
-    } else if mq_protocol::message::property_value(properties, "__LITE_TOPIC").is_some() {
+    } else if has_lite {
         "LITE"
     } else {
         "NORMAL"
-    }
+    };
+    (message_type, has_transfer)
 }
 
 /// Build the 5.5.1 LiteTopic LMQ multi-dispatch shadow for a Remoting message.
 fn build_lite_shadow(msg: &StoredMessage) -> Option<StoredMessage> {
-    let lite = mq_protocol::message::property_value(&msg.properties, "__LITE_TOPIC")?;
+    let lite = mq_protocol::message::property_value_ref(&msg.properties, "__LITE_TOPIC")?;
     if lite.is_empty() {
         return None;
     }
     let bind_topic = msg.topic.clone();
     let mut shadow = msg.clone();
-    shadow.topic = mq_lite::encode_lite_lmq_topic(&bind_topic, &lite);
+    shadow.topic = mq_lite::encode_lite_lmq_topic(&bind_topic, lite);
     shadow.queue_id = 0;
     shadow.queue_offset = 0;
     shadow.physical_offset = 0;
@@ -2661,11 +2758,13 @@ fn build_lite_shadow(msg: &StoredMessage) -> Option<StoredMessage> {
 fn topic_message_type_conflict(config: &BrokerConfig, msg: &StoredMessage) -> bool {
     if msg.topic.starts_with("%RETRY%")
         || msg.topic.starts_with("%DLQ%")
-        || mq_protocol::message::property_value(&msg.properties, "TRANSFER_FLAG").is_some()
     {
         return false;
     }
-    let message_type = remoting_message_type(&msg.properties);
+    let (message_type, has_transfer) = remoting_message_flags(&msg.properties);
+    if has_transfer {
+        return false;
+    }
     !config
         .store
         .topic_accepts_message_type(&msg.topic, message_type)
@@ -2755,6 +2854,53 @@ struct ParsedSend {
 
 /// Turn a SEND request into a `StoredMessage` plus the flags the write path
 /// needs. Kept separate so a future connection-level batch can reuse it.
+#[derive(Default)]
+struct SendPropertyFields<'a> {
+    reconsume_time: Option<&'a str>,
+    max_reconsume_time: Option<&'a str>,
+    trans_msg: Option<&'a str>,
+    delay: Option<&'a str>,
+    start_deliver_time: Option<&'a str>,
+    uniq_key: Option<&'a str>,
+}
+
+/// Extract all SEND fields in one scan of the properties string. The previous
+/// implementation scanned the whole string separately for every field.
+fn send_property_fields(properties: &str) -> SendPropertyFields<'_> {
+    let mut fields = SendPropertyFields::default();
+    for kv in properties.split(mq_protocol::message::PROPERTY_SEPARATOR) {
+        let mut it = kv.splitn(2, mq_protocol::message::NAME_VALUE_SEPARATOR);
+        let Some(key) = it.next() else {
+            continue;
+        };
+        let Some(value) = it.next() else {
+            continue;
+        };
+        match key {
+            "RECONSUME_TIME" if fields.reconsume_time.is_none() => {
+                fields.reconsume_time = Some(value);
+            }
+            "MAX_RECONSUME_TIME" if fields.max_reconsume_time.is_none() => {
+                fields.max_reconsume_time = Some(value);
+            }
+            "TRAN_MSG" if fields.trans_msg.is_none() => {
+                fields.trans_msg = Some(value);
+            }
+            "DELAY" if fields.delay.is_none() => {
+                fields.delay = Some(value);
+            }
+            "__STARTDELIVERTIME" if fields.start_deliver_time.is_none() => {
+                fields.start_deliver_time = Some(value);
+            }
+            "UNIQ_KEY" if fields.uniq_key.is_none() => {
+                fields.uniq_key = Some(value);
+            }
+            _ => {}
+        }
+    }
+    fields
+}
+
 fn parse_send_message(req: SendMessageRequest, body: bytes::Bytes, store_port: u16) -> ParsedSend {
     let queue_id = if req.queue_id < 0 { 0 } else { req.queue_id };
     // The Java client may fall back to sending a normal message to
@@ -2762,12 +2908,14 @@ fn parse_send_message(req: SendMessageRequest, body: bytes::Bytes, store_port: u
     // retry limit here too, so DLQ still works.
     let mut topic = req.topic.clone();
     let mut reconsume_times = req.reconsume_times;
-    if let Some(v) = mq_protocol::message::property_value(&req.properties, "RECONSUME_TIME") {
+    let fields = send_property_fields(&req.properties);
+    if let Some(v) = fields.reconsume_time {
         if let Ok(n) = v.parse::<i32>() {
             reconsume_times = n;
         }
     }
-    let max_reconsume = mq_protocol::message::property_value(&req.properties, "MAX_RECONSUME_TIME")
+    let max_reconsume = fields
+        .max_reconsume_time
         .and_then(|v| v.parse::<i32>().ok())
         .unwrap_or(16);
     if topic.starts_with("%RETRY%") && reconsume_times > max_reconsume {
@@ -2780,17 +2928,21 @@ fn parse_send_message(req: SendMessageRequest, body: bytes::Bytes, store_port: u
             "retry exhausted, routed to DLQ"
         );
     }
-    let is_transaction = mq_protocol::message::property_value(&req.properties, "TRAN_MSG")
+    let is_transaction = fields
+        .trans_msg
         .map(|v| v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
-    let delay_level = mq_protocol::message::property_value(&req.properties, "DELAY")
+    let delay_level = fields
+        .delay
         .and_then(|v| v.parse::<i32>().ok())
         .unwrap_or(0);
-    let start_deliver_at =
-        mq_protocol::message::property_value(&req.properties, "__STARTDELIVERTIME")
-            .and_then(|v| v.parse::<i64>().ok());
+    let start_deliver_at = fields
+        .start_deliver_time
+        .and_then(|v| v.parse::<i64>().ok());
     let msg = StoredMessage {
-        msg_id: mq_protocol::message::property_value(&req.properties, "UNIQ_KEY")
+        msg_id: fields
+            .uniq_key
+            .map(str::to_string)
             .unwrap_or_else(new_msg_id),
         topic,
         queue_id,
@@ -2862,7 +3014,6 @@ async fn finish_send(
             // 4.9.8 clients write TraceContext JSON to the trace topic;
             // its beans are indexed here instead of one generic event.
         }
-        record_produced(&saved.topic);
         record_produce_latency(&saved.topic, append_elapsed_ms);
         config.trace.record(
             "send",
@@ -2935,19 +3086,20 @@ async fn finish_send(
         },
         opaque,
     );
+    let transaction_id = if is_transaction {
+        Some(saved.msg_id.clone())
+    } else {
+        None
+    };
     SendMessageResponse {
         // 5.x SendResult.msgId is the client uniq id; keep it aligned with the
         // stored message so recall/query use the same key.
-        msg_id: saved.msg_id.clone(),
+        msg_id: saved.msg_id,
         queue_id: saved.queue_id,
         queue_offset: saved.queue_offset,
-        transaction_id: if is_transaction {
-            Some(saved.msg_id)
-        } else {
-            None
-        },
+        transaction_id,
     }
-    .apply(&mut resp);
+    .apply_owned(&mut resp);
     let post_us = post_started.elapsed().as_micros() as u64;
     config.metrics.observe_send_phase("post", post_us);
     let total_us = send_started.elapsed().as_micros() as u64;
@@ -3305,7 +3457,7 @@ async fn handle_command(
                     ),
                 ));
             }
-            if config.store.topic_message_type(&msg.topic) == "PRIORITY" {
+            if config.store.is_priority_topic(&msg.topic) {
                 if let Some(priority) = mq_protocol::message::property_value(
                     &msg.properties,
                     "_SYS_MSG_PRIORITY_",
@@ -5205,7 +5357,7 @@ async fn handle_command(
             }
             let window_secs = STATS_WINDOW.as_secs_f64();
             let produce_root =
-                PRODUCED_WINDOW.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+                PRODUCED_WINDOW.get_or_init(|| parking_lot::RwLock::new(HashMap::new()));
             let (count, total_ms) = if stats_name == "SEND_NUMS" {
                 let topics = if stats_key.is_empty() {
                     config.store.topic_names()
@@ -5526,7 +5678,7 @@ async fn handle_command(
                 earliest
             };
             let produce_root =
-                PRODUCED_WINDOW.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+                PRODUCED_WINDOW.get_or_init(|| parking_lot::RwLock::new(HashMap::new()));
             let window_count: u64 = config
                 .store
                 .topic_names()

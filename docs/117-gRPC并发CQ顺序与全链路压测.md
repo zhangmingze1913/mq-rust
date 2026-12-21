@@ -781,3 +781,18 @@ admin 配置生效。
   （中位 10,304），failed=0；
 - Kiri 首轮完整结果仍低于 async>28k / sync>13k；Kiri 容器运行环境可用，后续优化
   与 A/B 可在 Kiri 中继续验证。
+
+## 62. 2.19.126 Kiri 中 A/B 采纳 v2.19.114 检查点
+
+- 按用户要求使用 Kiri 环境继续逐项 A/B（每次重新创建 clean namesrv/broker 容器，
+  Java Bench 从 Ubuntu WSL 连接 Kiri host network 端口，20k 预热 + 3×async 50k + 3×sync 20k）：
+  - v2.19.106 快照基线：async 20,730 / 24,691 / 25,000（中位 24,691），
+    sync 10,304 / 10,477 / 9,620（中位 10,304），failed=0；
+  - v2.19.114 检查点（提交 3d2cf50）：async 24,826 / 22,543 / 27,337（中位 24,826），
+    sync 11,594 / 10,947 / 10,493（中位 10,947），failed=0；
+- Kiri A/B 显示 v2.19.114 在本环境 sync 中位提高约 6.2%（10,304→10,947），async 中位
+  略升（24,691→24,826），因此采纳 v2.19.114 的 10 个 crate 文件快照作为新的回退基线；
+- 同时保留 v2.19.124 中“慢宿主上 v2.19.114 不如 v2.19.106”的历史记录，Kiri 与慢 WSL
+  环境结论不同；后续以 Kiri A/B 为准继续逐项验证；
+- v2.19.114 完整 workspace 复核：唯一失败为 adjust_thread_pool 的 ConnectionRefused
+  （测试启动竞态），单项重跑 2 passed / 0 failed；其余测试通过，no code regression 证据。
