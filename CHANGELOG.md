@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.129 — 2026-12-21 (tag `v2.19.129`)
+
+- Kiri 交替 A/B 采纳 encode-outside-lock：async 中位 28,992（>28k）、sync 10,802；继续优化 sync。
+
 ## 2.19.128 — 2026-12-21 (tag `v2.19.128`)
 
 - Kiri 恢复后基线复测：async 中位 28,137 达标；sync 中位 11,662，目标 active。

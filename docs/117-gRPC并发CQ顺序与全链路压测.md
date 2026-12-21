@@ -819,3 +819,15 @@ admin 配置生效。
   async 29,155 / 27,594 / 28,137（中位 **28,137**，>28k），
   sync 11,662 / 10,488 / 12,353（中位 **11,662**，<13k），failed=0；
 - async 目标已在本轮 Kiri 测量达到，sync 仍差约 10.4%；目标保持 active，后续重点优化 sync 延迟。
+
+## 65. 2.19.129 Kiri 交替 A/B 采纳 encode-outside-lock
+
+- 在 Kiri 对 v2.19.127 基线与只加“CommitLog 单条 SEND encode/body-CRC 移出分片锁”的候选
+  做两轮交替测量（每轮 clean namesrv/broker 容器、20k 预热、3×async 50k + 3×sync 20k）；
+- 汇总6次中位：
+  - base：async 26,388、sync 11,330；
+  - encode-outside-lock 候选：async **28,992**（>28k）、sync 10,802（仍 <13k）；
+- 交替 A/B 显示该单改动使 async 明显提高（约 +9.9%），sync 略降（约 -4.7%，
+  仍可能受宿主波动影响）；采纳 `append.rs` 该改动作为新的优化基线以先满足 async 门槛，
+  下一阶段重点补齐 sync>13k；
+- 变更仍保持消息顺序、physical_offset/CRC 语义不变。
