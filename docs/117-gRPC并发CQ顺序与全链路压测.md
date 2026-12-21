@@ -796,3 +796,16 @@ admin 配置生效。
   环境结论不同；后续以 Kiri A/B 为准继续逐项验证；
 - v2.19.114 完整 workspace 复核：唯一失败为 adjust_thread_pool 的 ConnectionRefused
   （测试启动竞态），单项重跑 2 passed / 0 failed；其余测试通过，no code regression 证据。
+
+## 63. 2.19.127 Kiri 交替 A/B 后采纳 v2.19.115
+
+- 为消除时间漂移影响，在 Kiri 对 v2.19.114 基线与 v2.19.115（binary response）做
+  交替两轮测量（每轮各自重启 clean namesrv/broker 容器）：
+  - 第1轮 base async 中位 24,486 / sync 10,320；v115 async 25,227 / sync 9,823；
+  - 第2轮 base async 中位 16,228（出现宿主骤降）/ sync 11,396；
+    v115 async 单次 28,121 / 27,793 / 28,852（中位 28,121）/ sync 11,855；
+  - 汇总6次：base async 中位约 24,222、sync 中位约 10,336；
+    v115 async 中位约 27,588、sync 中位约 10,387；
+- 交替 A/B 显示 v2.19.115 的 binary response 对 async 有正收益（约 +3.4k），
+  sync 与此前重测一致落在噪声范围内，因此采纳 v2.19.115 改动（protocol lib.rs）；
+- 仍低于 async>28k / sync>13k 双门槛（sync 约 10.4k），目标 active，后续继续优化 sync。
