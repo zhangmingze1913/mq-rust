@@ -441,14 +441,7 @@ impl CommitLog {
                 written += n;
             }
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::FileExt;
-            // pwrite avoids a separate lseek syscall and the shared file cursor
-            // on every commitlog append (Windows already uses seek_write).
-            file.write_all_at(buf, relative)?;
-        }
-        #[cfg(not(any(unix, windows)))]
+        #[cfg(not(windows))]
         {
             file.seek(SeekFrom::Start(relative))?;
             file.write_all(buf)?;
@@ -458,7 +451,9 @@ impl CommitLog {
 
     /// Write the RocketMQ blank marker at `offset` (start of the unwritten tail).
     fn write_blank(file: &mut File, offset: u64) -> Result<()> {
-        Self::write_at(file, offset, &BLANK_MAGIC.to_be_bytes())
+        file.seek(SeekFrom::Start(offset))?;
+        file.write_all(&BLANK_MAGIC.to_be_bytes())?;
+        Ok(())
     }
 
     /// Append and return the offset where the record starts.

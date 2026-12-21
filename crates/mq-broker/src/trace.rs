@@ -3,12 +3,11 @@
 use bytes::Bytes;
 use mq_protocol::message::{new_msg_id, StoredMessage};
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -17,7 +16,7 @@ use crate::store::BrokerStore;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TraceEvent {
-    pub event: Cow<'static, str>,
+    pub event: String,
     pub msg_id: String,
     pub topic: String,
     pub queue_id: i32,
@@ -167,7 +166,6 @@ pub struct TraceLog {
     seq: AtomicU64,
     enabled: bool,
     topic_store: Mutex<Option<Arc<BrokerStore>>>,
-    persist_enabled: AtomicBool,
 }
 
 impl TraceLog {
@@ -180,7 +178,6 @@ impl TraceLog {
             seq: AtomicU64::new(0),
             enabled: true,
             topic_store: Mutex::new(None),
-            persist_enabled: AtomicBool::new(false),
         }
     }
 
@@ -194,7 +191,6 @@ impl TraceLog {
             seq: AtomicU64::new(0),
             enabled: false,
             topic_store: Mutex::new(None),
-            persist_enabled: AtomicBool::new(false),
         }
     }
 
@@ -246,15 +242,12 @@ impl TraceLog {
             seq: AtomicU64::new(0),
             enabled: true,
             topic_store: Mutex::new(None),
-            persist_enabled: AtomicBool::new(false),
         })
     }
 
     /// Mirror trace events into `RMQ_SYS_TRACE_TOPIC`.
     pub fn attach_store(&self, store: Arc<BrokerStore>) {
         *self.topic_store.lock().unwrap() = Some(store);
-        self.persist_enabled
-            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     fn persist_topic(&self, event: &TraceEvent) {
@@ -299,31 +292,6 @@ impl TraceLog {
         msg_id: &str,
         group: Option<&str>,
     ) {
-        self.record_event(Cow::Owned(event.into()), topic, queue_id, queue_offset, msg_id, group);
-    }
-
-    /// Static event names skip the per-SEND String allocation.
-    pub fn record_static(
-        &self,
-        event: &'static str,
-        topic: &str,
-        queue_id: i32,
-        queue_offset: i64,
-        msg_id: &str,
-        group: Option<&str>,
-    ) {
-        self.record_event(Cow::Borrowed(event), topic, queue_id, queue_offset, msg_id, group);
-    }
-
-    fn record_event(
-        &self,
-        event: Cow<'static, str>,
-        topic: &str,
-        queue_id: i32,
-        queue_offset: i64,
-        msg_id: &str,
-        group: Option<&str>,
-    ) {
         if !self.enabled {
             return;
         }
@@ -337,7 +305,7 @@ impl TraceLog {
             }
         }
         let event = TraceEvent {
-            event,
+            event: event.into(),
             msg_id: msg_id.to_string(),
             topic: topic.to_string(),
             queue_id,
@@ -352,12 +320,7 @@ impl TraceLog {
                 }
             }
         }
-        if self
-            .persist_enabled
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
-            self.persist_topic(&event);
-        }
+        self.persist_topic(&event);
         let mut events = self.events.lock().unwrap();
         if events.len() >= self.capacity {
             events.pop_front();

@@ -154,9 +154,7 @@ impl RemotingCommand {
             remark: None,
             ext_fields: Some(BTreeMap::new()),
             body: Bytes::new(),
-            // Server responses use the binary header (supported by RocketMQ
-            // clients); avoids serde_json allocation/serialization per reply.
-            serialize_type: 1,
+            serialize_type: 0,
         }
     }
 

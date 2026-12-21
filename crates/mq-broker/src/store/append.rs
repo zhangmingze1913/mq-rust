@@ -4,16 +4,16 @@
 use super::*;
 use std::cell::RefCell;
 
-type TopicCacheEntry = (usize, u64, String, Arc<RwLock<TopicState>>);
-type CqCacheEntry = (usize, u64, String, Vec<(i32, CqHandle)>);
-
 thread_local! {
     /// Last topic Arc resolved by this thread for the single-message SEND path.
     /// Avoids a global topics RwLock read + HashMap lookup on every append.
-    static LAST_TOPIC: RefCell<Option<TopicCacheEntry>> = const { RefCell::new(None) };
+    static LAST_TOPIC: RefCell<Option<(usize, u64, String, Arc<RwLock<TopicState>>)>> =
+        const { RefCell::new(None) };
     /// Last topic's CQ handles for the single-message SEND path. Avoids the
     /// global cq RwLock and nested HashMap lookups on every append.
-    static LAST_CQ: RefCell<Option<CqCacheEntry>> = const { RefCell::new(None) };
+    static LAST_CQ: RefCell<
+        Option<(usize, u64, String, Vec<(i32, Arc<Mutex<ConsumeQueue>>)>)>,
+    > = const { RefCell::new(None) };
 }
 
 impl BrokerStore {
@@ -96,7 +96,6 @@ impl BrokerStore {
                 topic_lock,
                 false,
                 false,
-                None,
             )?);
         }
         let register_us = register_started.elapsed().as_micros() as u64;
@@ -198,18 +197,8 @@ impl BrokerStore {
                 }
             }
             if !entries.is_empty() {
-                if let Some(tx) = &self.index_file_tx {
-                    INDEX_FILE_PENDING.fetch_add(1, Ordering::Relaxed);
-                    if tx
-                        .send(IndexFileJob::Many { entries })
-                        .is_err()
-                    {
-                        INDEX_FILE_PENDING.fetch_sub(1, Ordering::Relaxed);
-                    }
-                } else {
-                    let mut index = index.lock();
-                    let _ = index.put_many(&entries);
-                }
+                let mut index = index.lock();
+                let _ = index.put_many(&entries);
             }
         }
         let index_file_us = index_file_started.elapsed().as_micros() as u64;
@@ -225,7 +214,7 @@ impl BrokerStore {
     /// appends; `repair_cq` rewrites them only if the lengths disagree, which
     /// removes one open+flush per replayed message.
     pub fn append_restored(&self, msg: StoredMessage) -> Result<StoredMessage> {
-        self.register_message(msg, None, false, 0, true, None, true, true, None)
+        self.register_message(msg, None, false, 0, true, None, true, true)
     }
 
     pub(super) fn append_internal(
@@ -281,26 +270,19 @@ impl BrokerStore {
             } else {
                 let shard = msg.queue_id.rem_euclid(self.shards as i32) as usize;
                 if let Some(log) = self.logs.get(shard) {
+                    let mut log = log.lock();
+                    msg.physical_offset = log.len() as i64;
                     let offset = ENCODE_BUF.with(|buffer| {
                         let mut buffer = buffer.borrow_mut();
                         msg.encode_into(&mut buffer);
                         encoded_len = buffer.len();
-                        // Encode/body-CRC outside the commitlog shard lock; only
-                        // patch the known physical-offset field and append under
-                        // the lock, shortening the serialized critical section.
-                        let mut log = log.lock();
-                        msg.physical_offset = log.len() as i64;
-                        buffer
-                            [mq_protocol::message::PHYSICAL_OFFSET_FIELD_OFFSET
-                                ..mq_protocol::message::PHYSICAL_OFFSET_FIELD_OFFSET + 8]
-                            .copy_from_slice(&msg.physical_offset.to_be_bytes());
                         FRAME_BUF.with(|frame| {
                             let mut frame = frame.borrow_mut();
                             log.append_buffered(&buffer, &mut frame)
                         })
                     })?;
                     if self.sync_flush() {
-                        log.lock().sync()?;
+                        log.sync()?;
                     }
                     msg.physical_offset = offset.physical_offset as i64;
                     persisted_offset = Some(msg.physical_offset);
@@ -318,7 +300,6 @@ impl BrokerStore {
             None,
             true,
             true,
-            Some(shard),
         );
         APPEND_REGISTER_US.fetch_add(
             register_started.elapsed().as_micros() as u64,
@@ -338,9 +319,8 @@ impl BrokerStore {
         cached_topic: Option<Arc<RwLock<TopicState>>>,
         record_dedup: bool,
         record_indexes: bool,
-        dedup_shard_hint: Option<usize>,
     ) -> Result<StoredMessage> {
-        let shard = dedup_shard_hint.unwrap_or_else(|| dedup_shard(&msg.topic, &msg.msg_id));
+        let shard = dedup_shard(&msg.topic, &msg.msg_id);
         let topic_lock = cached_topic.unwrap_or_else(|| {
             let store_id = self.store_id as usize;
             let generation = self.topics_generation.load(Ordering::Relaxed);
@@ -380,7 +360,6 @@ impl BrokerStore {
                 msg.queue_id, msg.topic
             )));
         }
-        let tag_hash = tags_code(&msg.properties);
         let mut queue = topic.queues[msg.queue_id as usize].write().unwrap();
         msg.queue_offset = queue.base_offset + queue.len;
         if let Some(offset) = persisted_offset {
@@ -396,7 +375,7 @@ impl BrokerStore {
         // assigned under this lock.
         if !defer_cq {
             let cq_started = Instant::now();
-            self.append_cq(&msg, encoded_len, tag_hash);
+            self.append_cq(&msg, encoded_len);
             APPEND_CQ_US.fetch_add(
                 cq_started.elapsed().as_micros() as u64,
                 Ordering::Relaxed,
@@ -446,30 +425,15 @@ impl BrokerStore {
                 } else {
                     mq_common::now_ms()
                 };
-                let no_keys =
-                    mq_protocol::message::property_value_ref(&msg.properties, "KEYS").is_none();
-                if no_keys {
-                    if let Some(tx) = &self.index_file_tx {
-                        INDEX_FILE_PENDING.fetch_add(1, Ordering::Relaxed);
-                        let job = IndexFileJob::One {
-                            topic: msg.topic.clone(),
-                            suffix: msg.msg_id.clone(),
-                            offset: msg.physical_offset,
-                            timestamp,
-                        };
-                        if tx.send(job).is_err() {
-                            INDEX_FILE_PENDING.fetch_sub(1, Ordering::Relaxed);
-                        }
-                    } else {
-                        let mut index = index.lock();
-                        if let Err(err) = index.put_topic_key(
-                            &msg.topic,
-                            &msg.msg_id,
-                            msg.physical_offset,
-                            timestamp,
-                        ) {
-                            tracing::warn!(error = %err, "append index file failed");
-                        }
+                let mut index = index.lock();
+                if mq_protocol::message::property_value_ref(&msg.properties, "KEYS").is_none() {
+                    if let Err(err) = index.put_topic_key(
+                        &msg.topic,
+                        &msg.msg_id,
+                        msg.physical_offset,
+                        timestamp,
+                    ) {
+                        tracing::warn!(error = %err, "append index file failed");
                     }
                 } else {
                     let mut key =
@@ -482,19 +446,8 @@ impl BrokerStore {
                         key.push_str(suffix);
                         entries.push((key.clone(), msg.physical_offset, timestamp));
                     });
-                    if let Some(tx) = &self.index_file_tx {
-                        INDEX_FILE_PENDING.fetch_add(1, Ordering::Relaxed);
-                        if tx
-                            .send(IndexFileJob::Many { entries })
-                            .is_err()
-                        {
-                            INDEX_FILE_PENDING.fetch_sub(1, Ordering::Relaxed);
-                        }
-                    } else {
-                        let mut index = index.lock();
-                        if let Err(err) = index.put_many(&entries) {
-                            tracing::warn!(error = %err, "append index file failed");
-                        }
+                    if let Err(err) = index.put_many(&entries) {
+                        tracing::warn!(error = %err, "append index file failed");
                     }
                 }
                 INDEX_FILE_US.fetch_add(
@@ -550,12 +503,12 @@ impl BrokerStore {
     /// Build the id→(topic, queue, offset) map on first use in lazy mode. The
     /// index log is one record per message, so the first lookup pays a scan and
     /// later lookups reuse the map.
-    pub(super) fn append_cq(&self, msg: &StoredMessage, encoded_len: usize, tag_hash: i64) {
+    pub(super) fn append_cq(&self, msg: &StoredMessage, encoded_len: usize) {
         // Nested maps allow a borrowed topic lookup: the hot path allocates no
         // String key (the CQ path and escaping are only needed on cache miss).
         let store_id = self.store_id as usize;
         let generation = self.topics_generation.load(Ordering::Relaxed);
-        let buffer_limit = if self.lazy { 0 } else { 1024 };
+        let buffer_limit = if self.lazy { 0 } else { 256 };
         let cached = LAST_CQ.with(|cell| {
             cell.borrow()
                 .as_ref()
@@ -572,7 +525,7 @@ impl BrokerStore {
                 })
         });
         if let Some(cq) = cached {
-            Self::append_cq_entry(&cq, msg, encoded_len, buffer_limit, tag_hash);
+            Self::append_cq_entry(&cq, msg, encoded_len, buffer_limit);
             return;
         }
         // Fast path: the handle is already cached, so a read lock plus the
@@ -586,13 +539,13 @@ impl BrokerStore {
             {
                 let cq = Arc::clone(cq);
                 Self::remember_cq(store_id, generation, &msg.topic, msg.queue_id, Arc::clone(&cq));
-                Self::append_cq_entry(&cq, msg, encoded_len, buffer_limit, tag_hash);
+                Self::append_cq_entry(&cq, msg, encoded_len, buffer_limit);
                 return;
             }
         }
         let mut map = self.cq.write().unwrap();
         let queues = map.entry(msg.topic.clone()).or_default();
-        if let std::collections::hash_map::Entry::Vacant(entry) = queues.entry(msg.queue_id) {
+        if !queues.contains_key(&msg.queue_id) {
             let Some(path) = self.cq_path(&msg.topic, msg.queue_id) else {
                 return;
             };
@@ -602,7 +555,7 @@ impl BrokerStore {
                 self.cq_byte_offset_names,
             ) {
                 Ok(cq) => {
-                    entry.insert(Arc::new(Mutex::new(cq)));
+                    queues.insert(msg.queue_id, Arc::new(Mutex::new(cq)));
                 }
                 Err(err) => {
                     tracing::warn!(error = %err, "open consume queue failed");
@@ -613,7 +566,7 @@ impl BrokerStore {
         if let Some(cq) = queues.get(&msg.queue_id) {
             let cq = Arc::clone(cq);
             Self::remember_cq(store_id, generation, &msg.topic, msg.queue_id, cq.clone());
-            Self::append_cq_entry(&cq, msg, encoded_len, buffer_limit, tag_hash);
+            Self::append_cq_entry(&cq, msg, encoded_len, buffer_limit);
         }
     }
 
@@ -647,7 +600,6 @@ impl BrokerStore {
         msg: &StoredMessage,
         encoded_len: usize,
         buffer_limit: usize,
-        tag_hash: i64,
     ) {
         let mut cq = cq.lock().unwrap();
         cq.set_buffer_limit(buffer_limit);
@@ -659,7 +611,7 @@ impl BrokerStore {
                 } else {
                     encoded_len as i32
                 },
-                tag_hash,
+                tag_hash: tags_code(&msg.properties),
             };
             if let Err(err) = cq.append(entry) {
                 tracing::warn!(error = %err, "append consume queue failed");

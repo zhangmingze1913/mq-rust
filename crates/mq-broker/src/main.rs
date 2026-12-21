@@ -103,7 +103,7 @@ struct Args {
     #[arg(long, default_value_t = false)]
     no_index_log: bool,
     /// Write the metadata index log from a background thread.
-    #[arg(long, default_value_t = true)]
+    #[arg(long, default_value_t = false)]
     index_log_async: bool,
     #[arg(long)]
     fence_url: Option<String>,

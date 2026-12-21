@@ -756,3 +756,13 @@ admin 配置生效。
   failed=0；同宿主 A/B：v2.19.106 中位 21,844 / 6,502，v2.19.122 为 25,088 / 9,611，
   说明早期 27k/12k 到当前的数据下降主要来自宿主机状态退化，而非可证实的代码回归；
 - 性能门槛 async>28k / sync>13k 仍未达到；目标 blocked 记录保留。
+
+## 60. 2.19.124 回退近期微优化到 v2.19.106 代码快照
+
+- WSL 环境重建后在同一当前宿主机用标准套件做 A/B（均先 clean-test-env）：
+  - v2.19.123 当前代码：async 20,161 / 20,194 / 18,471（中位 20,161），sync 6,766 / 6,313 / 6,638（中位 6,638），failed=0；
+  - v2.19.106 代码快照：async 21,459 / 23,540 / 23,697（中位 23,540），sync 9,862 / 10,537 / 9,465（中位 9,862），failed=0；
+- 因新环境 A/B 显示近期微优化（CQ 阈值 1024、异步 IndexFile worker、binary response、trace 静态改动、encode-outside-lock、tag hash hoist 等）整体较 v2.19.106 更慢，本轮按明确授权将这 10 个 crate 文件整体回退到 v2.19.106 提交 3da3eab 的代码快照；
+- 回退后重新执行完整 workspace 复核（全新 CARGO_TARGET_DIR + CARGO_INCREMENTAL=0 + PROTOC wrapper）：
+  **TEST_EXIT=0、FAILED=0**；
+- 回退后的标准套件当前宿主机复测仍为 async 中位 23,540、sync 中位 9,862，未达到 async>28k / sync>13k，目标保持 active；后续可按单项重新引入真正有收益的优化。

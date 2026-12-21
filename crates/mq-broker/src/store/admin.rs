@@ -250,32 +250,21 @@ impl BrokerStore {
     /// 5.5.1 TopicConfig defaults to NORMAL; `MQ_DEFAULT_TOPIC_MESSAGE_TYPE`
     /// can opt into the historical MIXED default for compatibility.
     pub fn topic_message_type(&self, topic: &str) -> String {
-        let default = default_topic_message_type();
         self.topic_message_types
             .read()
             .unwrap()
             .get(topic)
             .cloned()
-            .unwrap_or_else(|| default.to_string())
+            .unwrap_or_else(default_topic_message_type)
     }
 
     pub fn topic_accepts_message_type(&self, topic: &str, message_type: &str) -> bool {
-        let default = default_topic_message_type();
-        let types = self.topic_message_types.read().unwrap();
-        let topic_type = types.get(topic).map(String::as_str).unwrap_or(default);
+        let topic_type = self.topic_message_type(topic);
         if topic_type == "MIXED" {
             matches!(message_type, "NORMAL" | "FIFO" | "DELAY" | "TRANSACTION")
         } else {
             topic_type.eq_ignore_ascii_case(message_type)
         }
-    }
-
-    pub fn is_priority_topic(&self, topic: &str) -> bool {
-        self.topic_message_types
-            .read()
-            .unwrap()
-            .get(topic)
-            .is_some_and(|kind| kind == "PRIORITY")
     }
 
     /// Override the permission bits for a topic.
@@ -501,22 +490,17 @@ impl BrokerStore {
 
 /// 5.5.1 auto-created topic default is NORMAL. `MQ_DEFAULT_TOPIC_MESSAGE_TYPE`
 /// allows deployments/tests to opt into the historical MIXED default.
-fn default_topic_message_type() -> &'static str {
-    static DEFAULT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    DEFAULT
-        .get_or_init(|| {
-            let value = std::env::var("MQ_DEFAULT_TOPIC_MESSAGE_TYPE")
-                .unwrap_or_else(|_| "NORMAL".to_string())
-                .trim()
-                .to_ascii_uppercase();
-            if matches!(
-                value.as_str(),
-                "NORMAL" | "FIFO" | "DELAY" | "TRANSACTION" | "LITE" | "PRIORITY" | "MIXED"
-            ) {
-                value
-            } else {
-                "NORMAL".to_string()
-            }
-        })
-        .as_str()
+fn default_topic_message_type() -> String {
+    let value = std::env::var("MQ_DEFAULT_TOPIC_MESSAGE_TYPE")
+        .unwrap_or_else(|_| "NORMAL".to_string())
+        .trim()
+        .to_ascii_uppercase();
+    if matches!(
+        value.as_str(),
+        "NORMAL" | "FIFO" | "DELAY" | "TRANSACTION" | "LITE" | "PRIORITY" | "MIXED"
+    ) {
+        value
+    } else {
+        "NORMAL".to_string()
+    }
 }
