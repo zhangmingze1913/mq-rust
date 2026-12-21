@@ -809,3 +809,13 @@ admin 配置生效。
 - 交替 A/B 显示 v2.19.115 的 binary response 对 async 有正收益（约 +3.4k），
   sync 与此前重测一致落在噪声范围内，因此采纳 v2.19.115 改动（protocol lib.rs）；
 - 仍低于 async>28k / sync>13k 双门槛（sync 约 10.4k），目标 active，后续继续优化 sync。
+
+## 64. 2.19.128 Kiri 恢复后 baseline async 达到 28k
+
+- Kiri 镜像被空闲清理后，使用 `kiri proxy off` 关闭失效的 127.0.0.1:7897 代理，
+  重新 `kiri pull debian:bookworm-slim` 成功；重建 v2.19.127 基线 release 二进制并
+  在 Kiri clean namesrv/broker 容器测试；
+- 标准套件（20k 预热 + 3×async 50k + 3×sync 20k）：
+  async 29,155 / 27,594 / 28,137（中位 **28,137**，>28k），
+  sync 11,662 / 10,488 / 12,353（中位 **11,662**，<13k），failed=0；
+- async 目标已在本轮 Kiri 测量达到，sync 仍差约 10.4%；目标保持 active，后续重点优化 sync 延迟。

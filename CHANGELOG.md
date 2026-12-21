@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.128 — 2026-12-21 (tag `v2.19.128`)
+
+- Kiri 恢复后基线复测：async 中位 28,137 达标；sync 中位 11,662，目标 active。
+
 ## 2.19.127 — 2026-12-21 (tag `v2.19.127`)
 
 - Kiri 交替 A/B 后采纳 v2.19.115 binary response：async 中位约 27,588、sync 约 10,387；目标 active。
