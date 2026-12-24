@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.19.131 — 2026-12-25 (tag `v2.19.131`)
+
+- 官方 GitHub Rust 客户端并发压力测试通过：20k/32 并发发送 10,198 TPS、接收 3,432 TPS；
+  100k/64 并发发送 9,537 TPS、接收 2,831 TPS；两次发送失败 0、接收唯一数=期望、全部 ACK。
+- 仅压力验证与文档/版本发布，无业务代码改动；Java Remoting sync>13k 门槛仍未达，目标 active。
+
 ## 2.19.130 — 2026-12-25 (tag `v2.19.130`)
 
 - 官方 GitHub Rust 客户端 `apache/rocketmq-clients@4dc481d` 在 Kiri 明文 gRPC 上通过

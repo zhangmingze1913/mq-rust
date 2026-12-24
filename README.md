@@ -6,13 +6,13 @@
 > 同时提供 **5.x gRPC** 接口；内置 CommitLog/ConsumeQueue 存储、事务/延时/重试/顺序消息、
 > **Broker Raft 三副本复制**、TC（事务协调）三副本、Kubernetes 部署资产与可观测性。
 
-- **版本**：`2.19.130`（2.x GA，5.5.1 功能面见 [docs/252](docs/252-2.19.130-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
+- **版本**：`2.19.131`（2.x GA，5.5.1 功能面见 [docs/253](docs/253-2.19.131-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
 - **测试**：`cargo test --workspace` → **471 passed / 0 failed**；fmt/clippy 干净
 - **功能矩阵**：官方 4.9.8 Remoting **38/38**、5.5.1 Remoting **38/38**、5.2.2 gRPC **8/8**、5.5.1 gRPC 客户端 5.0.5 **8/8** (lite skipped on 5.0.5)
 - **集群**：Broker Raft 三副本（日志/快照/组提交/连接复用）、仅 leader 注册 namesrv、
   故障切换无已确认消息丢失；kind 三节点 + required anti-affinity + PVC 追平已验证
 - **验收**：`scripts/acceptance.sh quick|full|docker`；quick 含 gate、4.x/5.x SDK、lazy、admin smoke
-- **性能（干净复测）**：2.19.130 沿用 2.19.129 业务代码，本轮最佳干净 Kiri 标准套件为 async
+- **性能（干净复测）**：2.19.131 沿用 2.19.129 业务代码，本轮最佳干净 Kiri 标准套件为 async
   **28,297 TPS**、sync **10,947 TPS**（fail=0；async 本轮达标一次，sync 仍未达 >13k，
   目标 active）。宿主后续波动下多轮复核为 async 约 14k–25k、sync 约 5.7k–9.5k；异步
   index-log、inline writer、mmap CommitLog、连接级批处理等候选均经交错 A/B 后回退
@@ -20,8 +20,10 @@
   Java 5.2.2 Perf5 同机对比（[docs/114](docs/114-多语言客户端验证.md)）：mq-rs send 4,679 / recv 1,914 TPS，
   官方 5.5.1 proxy send 2,312–2,345 / recv 657–690 TPS；历史 R929 同批对照与集群性能见 §8/docs/39
 - **官方 GitHub Rust 客户端**：`apache/rocketmq-clients@4dc481d` 源码经 mq-rust 明文 gRPC
-  完成 100/100 发送、100 条唯一接收与 ACK（[docs/114 §8](docs/114-多语言客户端验证.md)）
-- **仓库**：`zhangmingze1913/mq-rust`（`main`），版本 `2.19.130`（tag/release `v2.19.130`）
+  完成 100/100 功能验证，并通过并发压力测试：20k/32 并发 send **10,198 TPS**、
+  100k/64 并发 send **9,537 TPS**，两次接收全部唯一且 ACK 成功、failed=0
+  （[docs/114 §8/§9](docs/114-多语言客户端验证.md)）
+- **仓库**：`zhangmingze1913/mq-rust`（`main`），版本 `2.19.131`（tag/release `v2.19.131`）
 - **当前事实源**：版本/测试数以本文件、[docs/20](docs/20-交付索引.md) 与最新发布说明为准；历史发布、审计、性能文档中的旧测试数/版本是当时快照。
 
 ---
@@ -140,7 +142,7 @@ Producer / Consumer（RocketMQ Java SDK 4.9.8 / 5.x gRPC）
 ### 4.1 Docker Compose
 
 ```bash
-docker build -f deploy/Dockerfile -t mq-rust:2.19.130 .
+docker build -f deploy/Dockerfile -t mq-rust:2.19.131 .
 docker compose -f deploy/docker-compose.lite.yml up -d   # namesrv + broker + 3×TC
 ```
 
@@ -267,7 +269,7 @@ Broker 支持 `--config-file broker.properties` 或命令行参数（完整列�
 
 | 端点 | 用途 |
 |---|---|
-| `GET /version` | `{"service":"mq-broker","version":"2.19.130"}` |
+| `GET /version` | `{"service":"mq-broker","version":"2.19.131"}` |
 | `GET /health` / `GET /ready` | 存活 / 就绪（`/ready` 仅 leader 200） |
 | `GET /stats` | Broker 统计、topic 明细、消费统计 |
 | `GET /replica` | 复制/ACK 状态 |
@@ -357,7 +359,7 @@ scripts/k8s-kind-pvc.sh                    kind PVC + 杀 broker 追平
 | 集群默认持久性/吞吐 | 默认 interval=0 持久化约 70 sync TPS；高性能需显式 10ms 刷盘窗口（主机断电最多丢该窗口） |
 | p999 | 集群偶发 ≤1.4s 尖峰（写回抖动），未导致失败；长跑 p99 已达标 |
 | Kubernetes | kind 三节点 + required anti-affinity + local-path PVC 已验证；生产请按集群 StorageClass 与 anti-affinity 策略调整 |
-| 版本 | `2.19.130`（见 [docs/252](docs/252-2.19.130-发布说明.md)） |
+| 版本 | `2.19.131`（见 [docs/253](docs/253-2.19.131-发布说明.md)） |
 
 ## 10. 目录结构
 
@@ -410,7 +412,7 @@ R718–R880 存储格式、迁移、容器与性能；R881–R1002 异步优化�
 业务准确性演练、kind/PVC 验证与 1.0 发布。逐轮证据见 `docs/rounds/` 与
 [docs/49-历史轮次索引](docs/49-历史轮次索引.md)。
 
-本项目已按 docs/32 的四项门槛发布 1.0.0，当前版本为 **2.19.130**（5.5.1 功能面见 [docs/252](docs/252-2.19.130-发布说明.md)）。1.0.0 的发布说明需记录两个运维事项：
+本项目已按 docs/32 的四项门槛发布 1.0.0，当前版本为 **2.19.131**（5.5.1 功能面见 [docs/253](docs/253-2.19.131-发布说明.md)）。1.0.0 的发布说明需记录两个运维事项：
 broker readiness 使用 TCP 10921（`/ready` 仅用于 leader 感知探针）；
 集群性能模式需显式设置 `MQ_RAFT_FSYNC_INTERVAL_MS=10`，默认持久化模式约 70 sync TPS。
 
