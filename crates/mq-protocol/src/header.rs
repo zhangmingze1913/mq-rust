@@ -148,6 +148,77 @@ impl SendMessageFields {
             })
         }
     }
+
+    /// Owned fast path: validate exactly like `from_ext`, then move topic and
+    /// properties out of the decoded extFields map instead of cloning them.
+    pub fn from_ext_owned(
+        ext: &mut Option<BTreeMap<String, String>>,
+        v2: bool,
+    ) -> Result<Self> {
+        if v2 {
+            let (queue_id, sys_flag, born_timestamp, flag, reconsume_times) = {
+                let fields: &BTreeMap<String, String> = ext
+                    .as_ref()
+                    .ok_or_else(|| MqError::Protocol("missing ext field a".into()))?;
+                let fields = Some(fields);
+                let _producer_group = get(fields, "a")?;
+                let _default_topic_queues = opt_i32(fields, "d")?;
+                let _max_reconsume_times = opt_i32(fields, "l")?;
+                let _topic = get(fields, "b")?;
+                let queue_id = get_i32(fields, "e")?;
+                let sys_flag = get_i32(fields, "f")?;
+                let born_timestamp = get_i64(fields, "g")?;
+                let flag = get_i32(fields, "h")?;
+                let reconsume_times = opt_i32(fields, "j")?.unwrap_or(0);
+                (queue_id, sys_flag, born_timestamp, flag, reconsume_times)
+            };
+            let fields = ext.as_mut().expect("validated non-empty extFields");
+            let topic = fields
+                .remove("b")
+                .ok_or_else(|| MqError::Protocol("missing ext field b".into()))?;
+            Ok(Self {
+                topic,
+                queue_id,
+                sys_flag,
+                born_timestamp,
+                flag,
+                properties: fields.remove("i").unwrap_or_default(),
+                reconsume_times,
+            })
+        } else {
+            let (queue_id, sys_flag, born_timestamp, flag, reconsume_times) = {
+                let fields: &BTreeMap<String, String> = ext
+                    .as_ref()
+                    .ok_or_else(|| {
+                        MqError::Protocol("missing ext field producerGroup".into())
+                    })?;
+                let fields = Some(fields);
+                let _producer_group = get(fields, "producerGroup")?;
+                let _default_topic_queues = opt_i32(fields, "defaultTopicQueueNums")?;
+                let _max_reconsume_times = opt_i32(fields, "maxReconsumeTimes")?;
+                let _topic = get(fields, "topic")?;
+                let queue_id = get_i32(fields, "queueId")?;
+                let sys_flag = get_i32(fields, "sysFlag")?;
+                let born_timestamp = get_i64(fields, "bornTimestamp")?;
+                let flag = get_i32(fields, "flag")?;
+                let reconsume_times = opt_i32(fields, "reconsumeTimes")?.unwrap_or(0);
+                (queue_id, sys_flag, born_timestamp, flag, reconsume_times)
+            };
+            let fields = ext.as_mut().expect("validated non-empty extFields");
+            let topic = fields
+                .remove("topic")
+                .ok_or_else(|| MqError::Protocol("missing ext field topic".into()))?;
+            Ok(Self {
+                topic,
+                queue_id,
+                sys_flag,
+                born_timestamp,
+                flag,
+                properties: fields.remove("properties").unwrap_or_default(),
+                reconsume_times,
+            })
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -454,6 +525,25 @@ mod tests {
         missing_group.remove("a");
         assert!(SendMessageRequest::from_ext(Some(&missing_group), true).is_err());
         assert!(SendMessageFields::from_ext(Some(&missing_group), true).is_err());
+    }
+
+    #[test]
+    fn owned_send_fields_match_full_parser_and_move_strings() {
+        let m = v2_map();
+        let full = SendMessageRequest::from_ext(Some(&m), true).unwrap();
+        let mut owned = Some(m);
+        let light = SendMessageFields::from_ext_owned(&mut owned, true).unwrap();
+        assert_eq!(light.topic, full.topic);
+        assert_eq!(light.queue_id, full.queue_id);
+        assert_eq!(light.sys_flag, full.sys_flag);
+        assert_eq!(light.born_timestamp, full.born_timestamp);
+        assert_eq!(light.flag, full.flag);
+        assert_eq!(light.properties, full.properties);
+        assert_eq!(light.reconsume_times, full.reconsume_times);
+        let remaining = owned.unwrap();
+        assert!(!remaining.contains_key("b"));
+        assert!(!remaining.contains_key("i"));
+        assert!(remaining.contains_key("a"));
     }
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {

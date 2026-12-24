@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.19.148 — 2026-12-25 (tag `v2.19.148`)
+
+- 新增 `SendMessageFields::from_ext_owned`：SEND 热分支在保持原校验顺序/错误语义后，
+  直接从解码后的 extFields BTreeMap `remove` 并 move topic/properties，不再每条
+  消息复制这两个 String；cmd 改为可变但其他命令分支语义不变。
+- protocol 25 passed（新增搬移/一致性单测）、broker lib 95 passed、真实 client_e2e 1 passed；
+  sync>13k 仍未稳定达到，目标 active。
+
 ## 2.19.147 — 2026-12-25 (tag `v2.19.147`)
 
 - binary 响应编码直接写入最终 `BytesMut` 帧缓冲：预留 total/header/ext 长度槽，

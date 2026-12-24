@@ -3125,7 +3125,7 @@ async fn finish_send(
 }
 
 async fn handle_command(
-    cmd: RemotingCommand,
+    mut cmd: RemotingCommand,
     config: &BrokerConfig,
     sender: &UnboundedSender<RemotingCommand>,
     peer: SocketAddr,
@@ -3408,8 +3408,10 @@ async fn handle_command(
                     opaque,
                 )));
             };
-            let mut req =
-        SendMessageFields::from_ext(ext, cmd.code == request_code::SEND_MESSAGE_V2)?;
+            let mut req = SendMessageFields::from_ext_owned(
+                &mut cmd.ext_fields,
+                cmd.code == request_code::SEND_MESSAGE_V2,
+            )?;
             // Negative queue ids select the first queue, matching the range check
             // below; without this the store would reject the raw -1 value.
             let queue_id = if req.queue_id < 0 { 0 } else { req.queue_id };

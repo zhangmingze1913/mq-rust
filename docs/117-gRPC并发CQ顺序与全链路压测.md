@@ -1149,3 +1149,19 @@ admin 配置生效。
   - 较 2.19.146 约 **-5.6%**；相比 2.19.146 前的 155.29ns 约 **-73.0%**；
 - 该候选严格减少一次分配与复制、不新增锁；采纳为 2.19.147。微基准仅证明编码阶段
   收益，标准套件 sync>13k 尚未稳定达到，目标保持 active。
+
+## 83. 2.19.148 SEND 字段从 extFields 所有权搬移（采纳）
+
+- 上轮调查发现 `SendMessageFields::from_ext` 从解码后的 BTreeMap 克隆 topic/properties；
+  本轮新增 `from_ext_owned(&mut Option<BTreeMap<String,String>>, v2)`：
+  - 先按原解析器顺序完成 required/optional numeric 校验，保持缺失/数值错误优先级；
+  - SEND_MESSAGE / SEND_MESSAGE_V2 热分支直接 `remove` topic 与 properties 并 move
+    到消息字段，不再每条复制两个 String；
+  - `handle_command` 的 cmd 改为可变；Rust NLL 允许该热分支独占可变借用，
+    其他仍读取 extFields 的命令分支保持只读与原语义；
+- 验证：`mq-protocol` **25 passed**（新增 owned 解析字段一致性、topic/properties
+  已从 map 移除且其他字段保留的测试）、`mq-broker --lib` **95 passed**、
+  真实 broker `client_e2e` **1 passed**；
+- 本轮宿主仍波动，未再以端到端 A/B 作为采纳依据；该改动严格减少每消息两次
+  堆分配/复制且不新增锁，测试覆盖原校验错误语义，采纳为 2.19.148；
+- 标准套件 sync>13k 尚未稳定达到，目标 active。
