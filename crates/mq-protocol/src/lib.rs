@@ -233,6 +233,12 @@ impl RemotingCommand {
             } else {
                 decode_binary_header(&frame.header)?
             }
+        } else if allow_fast_send && json_may_be_send(&frame.header) {
+            match decode_json_send_fast(&frame.header) {
+                Some(cmd) => cmd,
+                None => serde_json::from_slice(&frame.header)
+                    .map_err(|e| MqError::Protocol(format!("decode remoting header: {e}")))?,
+            }
         } else {
             serde_json::from_slice(&frame.header)
                 .map_err(|e| MqError::Protocol(format!("decode remoting header: {e}")))?
@@ -553,6 +559,164 @@ fn decode_binary_header_fast(header: &[u8]) -> Result<RemotingCommand> {
             properties: properties.unwrap_or_default(),
             reconsume_times: reconsume_times.unwrap_or(0),
         }),
+    })
+}
+
+fn json_may_be_send(header: &[u8]) -> bool {
+    const NEEDLE: &[u8] = b"\"code\"";
+    let Some(pos) = header.windows(NEEDLE.len()).position(|w| w == NEEDLE) else {
+        return false;
+    };
+    let mut i = pos + NEEDLE.len();
+    while i < header.len() && matches!(header[i], b' ' | b'\t' | b'\r' | b'\n') {
+        i += 1;
+    }
+    if header.get(i) != Some(&b':') {
+        return false;
+    }
+    i += 1;
+    while i < header.len() && matches!(header[i], b' ' | b'\t' | b'\r' | b'\n') {
+        i += 1;
+    }
+    let tail = &header[i..];
+    let next_is_delim = |n: usize| {
+        tail.get(n)
+            .is_some_and(|b| matches!(b, b',' | b'}' | b' ' | b'\t' | b'\r' | b'\n'))
+    };
+    (tail.starts_with(b"310") && next_is_delim(3)) || (tail.starts_with(b"10") && next_is_delim(2))
+}
+
+#[derive(Deserialize)]
+struct BorrowedSendJsonHeader<'a> {
+    code: i32,
+    #[serde(default, borrow)]
+    language: Option<&'a str>,
+    #[serde(default)]
+    version: i32,
+    #[serde(default)]
+    opaque: i32,
+    #[serde(default)]
+    flag: i32,
+    #[serde(default, borrow)]
+    remark: Option<&'a str>,
+    #[serde(rename = "extFields", default, borrow)]
+    ext_fields: Option<BTreeMap<&'a str, Cow<'a, str>>>,
+}
+
+fn language_cow(language: &str) -> Cow<'static, str> {
+    match language {
+        "CPP" | "DOTNET" | "PYTHON" | "DELPHI" | "ERLANG" | "RUBY" | "OTHER" | "HTTP"
+        | "GO" | "PHP" | "OMS" | "RUST" | "JAVA" => Cow::Borrowed(match language {
+            "CPP" => "CPP",
+            "DOTNET" => "DOTNET",
+            "PYTHON" => "PYTHON",
+            "DELPHI" => "DELPHI",
+            "ERLANG" => "ERLANG",
+            "RUBY" => "RUBY",
+            "OTHER" => "OTHER",
+            "HTTP" => "HTTP",
+            "GO" => "GO",
+            "PHP" => "PHP",
+            "OMS" => "OMS",
+            "RUST" => "RUST",
+            _ => "JAVA",
+        }),
+        other => Cow::Owned(other.to_string()),
+    }
+}
+
+fn send_fields_from_borrowed_map(
+    fields: &BTreeMap<&str, Cow<'_, str>>,
+    v2: bool,
+) -> Option<crate::header::SendMessageFields> {
+    let optional_i32_ok = |key: &str| -> bool {
+        fields
+            .get(key)
+            .is_none_or(|value| value.is_empty() || value.parse::<i32>().is_ok())
+    };
+    if v2 {
+        fields.get("a")?;
+        for key in ["d", "l"] {
+            if !optional_i32_ok(key) {
+                return None;
+            }
+        }
+        let topic = fields.get("b")?.as_ref().to_string();
+        let queue_id = fields.get("e")?.parse::<i32>().ok()?;
+        let sys_flag = fields.get("f")?.parse::<i32>().ok()?;
+        let born_timestamp = fields.get("g")?.parse::<i64>().ok()?;
+        let flag = fields.get("h")?.parse::<i32>().ok()?;
+        let properties = fields
+            .get("i")
+            .map(|value| value.as_ref().to_string())
+            .unwrap_or_default();
+        let j = fields.get("j").map(|value| value.as_ref()).unwrap_or_default();
+        if !j.is_empty() && j.parse::<i32>().is_err() {
+            return None;
+        }
+        let reconsume_times = if j.is_empty() { 0 } else { j.parse::<i32>().ok()? };
+        Some(crate::header::SendMessageFields {
+            topic,
+            queue_id,
+            sys_flag,
+            born_timestamp,
+            flag,
+            properties,
+            reconsume_times,
+        })
+    } else {
+        fields.get("producerGroup")?;
+        for key in ["defaultTopicQueueNums", "maxReconsumeTimes"] {
+            if !optional_i32_ok(key) {
+                return None;
+            }
+        }
+        let topic = fields.get("topic")?.as_ref().to_string();
+        let queue_id = fields.get("queueId")?.parse::<i32>().ok()?;
+        let sys_flag = fields.get("sysFlag")?.parse::<i32>().ok()?;
+        let born_timestamp = fields.get("bornTimestamp")?.parse::<i64>().ok()?;
+        let flag = fields.get("flag")?.parse::<i32>().ok()?;
+        let properties = fields
+            .get("properties")
+            .map(|value| value.as_ref().to_string())
+            .unwrap_or_default();
+        let j = fields
+            .get("reconsumeTimes")
+            .map(|value| value.as_ref())
+            .unwrap_or_default();
+        if !j.is_empty() && j.parse::<i32>().is_err() {
+            return None;
+        }
+        let reconsume_times = if j.is_empty() { 0 } else { j.parse::<i32>().ok()? };
+        Some(crate::header::SendMessageFields {
+            topic,
+            queue_id,
+            sys_flag,
+            born_timestamp,
+            flag,
+            properties,
+            reconsume_times,
+        })
+    }
+}
+
+fn decode_json_send_fast(header: &[u8]) -> Option<RemotingCommand> {
+    let parsed: BorrowedSendJsonHeader<'_> = serde_json::from_slice(header).ok()?;
+    if parsed.code != 10 && parsed.code != 310 {
+        return None;
+    }
+    let fields = send_fields_from_borrowed_map(parsed.ext_fields.as_ref()?, parsed.code == 310)?;
+    Some(RemotingCommand {
+        code: parsed.code,
+        language: language_cow(parsed.language.unwrap_or("RUST")),
+        version: parsed.version,
+        opaque: parsed.opaque,
+        flag: parsed.flag,
+        remark: parsed.remark.map(str::to_owned),
+        ext_fields: Some(BTreeMap::new()),
+        body: Bytes::new(),
+        serialize_type: 0,
+        fast_send: Some(fields),
     })
 }
 
@@ -977,6 +1141,81 @@ mod tests {
         assert_eq!(fields.born_timestamp, 1_700_000_000_456);
         assert_eq!(fields.properties, "UNIQ_KEY\u{1}ID2\u{2}");
         assert_eq!(fields.reconsume_times, 1);
+    }
+
+    #[test]
+    fn fast_json_send_v2_decode_matches_regular_parser() {
+        let mut cmd = RemotingCommand::request(request_code::SEND_MESSAGE_V2, 17);
+        for (k, v) in [
+            ("a", "producer"),
+            ("b", "JsonOrders"),
+            ("e", "3"),
+            ("f", "0"),
+            ("g", "1700000000789"),
+            ("h", "1"),
+            ("i", "UNIQ_KEY\u{1}ID3\u{2}TAGS\u{1}TagJ\u{2}"),
+            ("j", "0"),
+            ("d", "4"),
+            ("l", "3"),
+        ] {
+            cmd.put_ext(k, v);
+        }
+        let encoded = cmd.encode().unwrap();
+        let mut normal_buf = encoded.clone();
+        let normal_frame = decode_frame(&mut normal_buf).unwrap().unwrap();
+        assert_eq!(normal_frame.serialize_type, 0);
+        let normal = RemotingCommand::decode(normal_frame).unwrap();
+        let expected =
+            crate::header::SendMessageFields::from_ext(normal.ext_fields.as_ref(), true).unwrap();
+        let mut fast_buf = encoded;
+        let fast_frame = decode_frame(&mut fast_buf).unwrap().unwrap();
+        let mut fast = RemotingCommand::decode_for_server(fast_frame, true).unwrap();
+        let actual = fast.take_fast_send().expect("JSON fast SEND fields");
+        assert_eq!(actual.topic, expected.topic);
+        assert_eq!(actual.queue_id, expected.queue_id);
+        assert_eq!(actual.sys_flag, expected.sys_flag);
+        assert_eq!(actual.born_timestamp, expected.born_timestamp);
+        assert_eq!(actual.flag, expected.flag);
+        assert_eq!(actual.properties, expected.properties);
+        assert_eq!(actual.reconsume_times, expected.reconsume_times);
+        assert!(fast.ext_fields.as_ref().unwrap().is_empty());
+    }
+
+    #[test]
+    fn fast_json_send_v1_handles_absent_optional_fields() {
+        let mut cmd = RemotingCommand::request(request_code::SEND_MESSAGE, 18);
+        for (k, v) in [
+            ("producerGroup", "producer"),
+            ("topic", "JsonOrdersV1"),
+            ("queueId", "1"),
+            ("sysFlag", "0"),
+            ("bornTimestamp", "1700000000999"),
+            ("flag", "0"),
+        ] {
+            cmd.put_ext(k, v);
+        }
+        let mut buf = cmd.encode().unwrap();
+        let frame = decode_frame(&mut buf).unwrap().unwrap();
+        let mut fast = RemotingCommand::decode_for_server(frame, true).unwrap();
+        let fields = fast.take_fast_send().expect("JSON fast v1 fields");
+        assert_eq!(fields.topic, "JsonOrdersV1");
+        assert_eq!(fields.queue_id, 1);
+        assert!(fields.properties.is_empty());
+        assert_eq!(fields.reconsume_times, 0);
+    }
+
+    #[test]
+    fn fast_json_send_decode_falls_back_for_invalid_numeric() {
+        let mut cmd = RemotingCommand::request(request_code::SEND_MESSAGE_V2, 19);
+        cmd.put_ext("a", "producer");
+        cmd.put_ext("b", "JsonOrders");
+        cmd.put_ext("e", "bad");
+        let mut buf = cmd.encode().unwrap();
+        let frame = decode_frame(&mut buf).unwrap().unwrap();
+        let mut decoded = RemotingCommand::decode_for_server(frame, true).unwrap();
+        assert!(decoded.take_fast_send().is_none());
+        assert_eq!(decoded.ext("b"), Some("JsonOrders"));
+        assert_eq!(decoded.ext("e"), Some("bad"));
     }
 
     /// The constant table is part of the wire contract: a wrong number silently

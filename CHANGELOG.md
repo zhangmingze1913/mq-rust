@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.19.151 — 2026-12-25 (tag `v2.19.151`)
+
+- 将 2.19.150 的 ACL-gated fast SEND decode 扩展到默认 JSON header：
+  用 borrowed `BorrowedSendJsonHeader<'a>` 将 extFields 值读成 `Cow<'a,str>`，
+  不为未转义 key/value 分配 String；仅含控制字符转义的 properties 转 owned；
+  解析成功直接填 `fast_send`，字段缺失/非法值/借用失败回退原 serde 解码。
+- JSON decode+字段提取确定性微基准：normal 中位 1600.57ns/次、fast 1379.20ns/次
+  （约 -13.8%），字段长度累计一致；protocol 31 / broker lib 95 / client_e2e 1 /
+  ACL 集成 3 tests 通过。
+- sync>13k 仍未稳定达到，目标 active。
+
 ## 2.19.150 — 2026-12-25 (tag `v2.19.150`)
 
 - 新增 broker-only binary SEND 快速解码：未配置任何 ACL/签名校验时，

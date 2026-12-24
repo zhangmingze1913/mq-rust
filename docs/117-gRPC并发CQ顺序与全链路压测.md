@@ -1208,3 +1208,30 @@ admin 配置生效。
 - 该改动显著缩短 binary SEND 的解码阶段且不新增锁；采纳为 2.19.150。
   标准 Java 套件若使用 JSON header仍走原 JSON 路径，因此不把该微基准收益等同于
   sync>13k 已达标，目标保持 active。
+
+## 86. 2.19.151 无 ACL broker 的 JSON SEND 快速解码（采纳）
+
+- 背景：Java 4.9.8 默认请求 header 为 JSON；原 serde 反序列化会把 extFields 的
+  ~13 个 key/value 全部分配为 String。2.19.150 只覆盖 binary，本轮扩展默认 JSON；
+- 实现：
+  - `decode_for_server` 在 `allow_fast_send` 为 true 时先轻量扫描 `"code"` 是否
+    SEND_MESSAGE/SEND_MESSAGE_V2，仅疑似 SEND 才尝试 fast，其余请求零额外解析；
+  - `BorrowedSendJsonHeader<'a>` 借用 header 中的 language/remark，并把 extFields
+    读成 `BTreeMap<&'a str, Cow<'a,str>>`：未转义值直接借用，只有含控制字符转义
+    的 properties 变为 owned（serde 对 `&str` 无法借用转义字符串）；
+  - 校验与字段提取成功后直接填 `fast_send`，extFields 保持空 map；
+    任一 required/optional numeric 非法、字段缺失或借用失败均回退原 serde 解码，
+    由原 handler 返回原错误语义；
+  - 复用 2.19.150 的 ACL 门控：启用任何 ACL/签名校验时仍走完整原路径；
+- 验证：`mq-protocol` **31 passed**（新增 JSON v2/v1 fast 一致性、absent optional、
+  非法数值回退测试）、`mq-broker --lib` **95 passed**、真实 `client_e2e` **1 passed**、
+  `acl_admin` **2 passed**、`acl2_enforcement` **1 passed**；
+- 确定性微基准（默认 JSON SEND_V2，decode_frame + decode_for_server + 字段提取，
+  各100万次，normal/fast交替两轮共3次，字段长度累计均61,000,000）：
+  - normal：1602.54 / 1558.59 / 1611.73 / 1598.59 / 1602.71 / 1570.12，
+    中位约 **1600.57ns**；
+  - fast：1356.28 / 1360.71 / 1542.46 / 1403.19 / 1376.93 / 1381.47，
+    中位约 **1379.20ns**；
+  - 每次少约 **221ns（-13.8%，约1.16×）**；
+- 该改动不新增锁，覆盖默认 Java JSON 路径并缩小 decode 分配，采纳为 2.19.151；
+  微基准只证明解码阶段收益，标准套件 sync>13k 尚未稳定达到，目标保持 active。
