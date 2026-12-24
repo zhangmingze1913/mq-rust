@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.19.136 — 2026-12-25 (tag `v2.19.136`)
+
+- 隔离 fresh-VM 重测并发 SEND 调度与单趟 SEND ext 字段遍历两项候选，均无端到端收益，
+  全部回退；无业务代码改动，业务代码保持 2.19.135。
+- 并发 SEND 两轮 async -22.9%/-5.9%、sync +2.3%/-12.7%，并有同队列有序语义风险；
+  单趟遍历两轮 async/sync 均低于对照。记录结果并保持 trace/binary-response/轻量解析优化。
+
 ## 2.19.135 — 2026-12-25 (tag `v2.19.135`)
 
 - Trace 热路径：`TraceEvent.event` 改为 `Cow<'static, str>`，固定事件名直接借用静态字符串；

@@ -958,3 +958,23 @@ admin 配置生效。
     sync>13k 尚未稳定达到，目标保持 active。
 - 未采纳：在 2.19.134 基础上将轻量 SEND 解析进一步改为单趟 BTreeMap 遍历的
   `sendparse2`，fresh-VM 两轮吞吐无改善，已回退；保留 2.19.134 的分字段轻量解析。
+
+## 71. 2.19.136 并发 SEND 调度与单趟字段遍历重测（均回退）
+
+- 继续使用 fresh-VM 模式（每个变体前 `wsl --shutdown`、重启 Kiri、`kiri_start.sh`
+  内 detached Docker API ping keepalive、clean 容器/store），所有失败/引擎休眠套件排除；
+- **并发 SEND 调度（回退）**：尝试将同一连接上的 SEND_MESSAGE/V2/BATCH 用
+  `tokio::spawn` 交给共享 runtime，避免一个连接的同步请求严格串行；结果增加每消息
+  任务调度竞争，且可能打乱同队列有序消息语义：
+  - 第1轮：对照 async 24,225 / sync 8,214，候选 18,678 / 8,403（async -22.9%、
+    sync +2.3%）；
+  - 第2轮：对照 async 18,720 / sync 7,619，候选 17,606 / 6,653（async -5.9%、
+    sync -12.7%）；
+  - 未采纳，已回退 server.rs；
+- **单趟 SEND ext 遍历 `sendparse2`（回退）**：把分字段 BTreeMap 查找改为一次遍历后
+  按原顺序校验，protocol 24 tests 通过，但 fresh-VM 两轮端到端均无改善：
+  - 第1轮：对照 async 25,458 / sync 8,580，候选 18,580 / 7,297；
+  - 第2轮：对照 async 20,721 / sync 8,522，候选 20,016 / 8,207；
+  - 未采纳，已回退 header.rs，保留 2.19.134 已验证的分字段轻量解析；
+- 当前业务代码保持 2.19.135（binary response + 轻量 SEND 解析 + trace 快路径）；
+  sync>13k 尚未稳定达成，目标 active。
