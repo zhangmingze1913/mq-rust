@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.19.142 — 2026-12-25 (tag `v2.19.142`)
+
+- `RemotingCommand.language` 改为 `Cow<'static, str>`：binary 请求解码与默认
+  request/response 构造直接借用静态语言名（如 `"RUST"`、`"JAVA"`），每条消息省去
+  入站解码与出站响应各一次 String 堆分配；JSON 反序列化与业务语义保持。
+- protocol 24 passed、broker lib 95 passed；完整 fresh-VM 配对候选第1轮
+  async +11.7% / sync +28.4%，第2轮 -1.9% / -4.6%，合并 6 样本中位
+  async 20,835 对 19,629（+6.1%）、sync 8,306 对 7,862（+5.7%），采纳。
+- sync>13k 仍未稳定达到，目标 active。
+
 ## 2.19.141 — 2026-12-25 (tag `v2.19.141`)
 
 - 用官方 GitHub Rust 客户端对累计业务代码 2.19.135 重跑 20k/32 并发回归：

@@ -1053,3 +1053,23 @@ admin 配置生效。
   sync 11,488 / 9,264 / 7,695（中位 9,264），failed=0；
 - 无业务代码改动，业务代码仍为 2.19.135；async 本轮中位达到 >28k 门槛的单次样本
   仅有 30,102，整体中位与 sync 均未稳定达标，目标保持 active。
+
+## 77. 2.19.142 Remoting 语言名静态借用（采纳）
+
+- 问题：binary header 解码调用 `language_name(code)` 返回新 `String`，request/response
+  构造又为默认 `"RUST"` 分配一次 String；每条 SEND 固定两次堆分配；
+- 改动：
+  - `RemotingCommand.language: String` → `Cow<'static, str>`；
+  - `default_language()` 返回 `Cow::Borrowed("RUST")`；`language_name(code)` 返回
+    `&'static str`，binary 解码用 `Cow::Borrowed`；JSON 解码仍可拥有动态语言名；
+  - 编码 `language_code(&cmd.language)`、序列化与所有调用方语义保持；
+- 验证：`mq-protocol` 24 passed、`mq-broker --lib` 95 passed；
+- fresh-VM A/B（对照 2.19.135）：
+  - 完整第1对第1轮：对照 async 18,038 / sync 6,570，候选 20,145 / 8,439
+    （async +11.7%、sync +28.4%）；
+  - 第2轮：对照 async 21,949 / sync 8,565，候选 21,524 / 8,173
+    （async -1.9%、sync -4.6%）；
+  - 合并 6 样本中位 async 20,835 对 19,629（+6.1%）、sync 8,306 对 7,862（+5.7%）；
+  - 追加一对 fresh-VM 的对照在 sync 阶段因 Kiri 自动休眠中断，该残缺套件作废；
+  - 改动严格删除每条入站/出站消息各一次堆分配且不增加锁，结合合并中位正向采纳；
+- 业务代码更新为 2.19.142；sync>13k 尚未稳定达成，目标 active。

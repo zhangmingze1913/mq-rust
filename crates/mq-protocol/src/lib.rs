@@ -21,6 +21,7 @@
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use mq_common::{MqError, Result};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 pub mod header;
@@ -108,7 +109,7 @@ pub fn decode_frame(src: &mut BytesMut) -> Result<Option<RemotingFrame>> {
 pub struct RemotingCommand {
     pub code: i32,
     #[serde(default = "default_language")]
-    pub language: String,
+    pub language: Cow<'static, str>,
     #[serde(default)]
     pub version: i32,
     #[serde(default)]
@@ -125,8 +126,8 @@ pub struct RemotingCommand {
     pub serialize_type: u8,
 }
 
-fn default_language() -> String {
-    "RUST".to_string()
+fn default_language() -> Cow<'static, str> {
+    Cow::Borrowed("RUST")
 }
 
 impl RemotingCommand {
@@ -236,7 +237,7 @@ fn language_code(language: &str) -> u8 {
     }
 }
 
-fn language_name(code: u8) -> String {
+fn language_name(code: u8) -> &'static str {
     match code {
         1 => "CPP",
         2 => "DOTNET",
@@ -252,7 +253,6 @@ fn language_name(code: u8) -> String {
         12 => "RUST",
         _ => "JAVA",
     }
-    .to_string()
 }
 
 fn encode_binary_header(cmd: &RemotingCommand) -> Result<Vec<u8>> {
@@ -296,7 +296,7 @@ fn decode_binary_header(header: &[u8]) -> Result<RemotingCommand> {
         Ok(s)
     };
     let code = i16::from_be_bytes(take(&mut cur, 2)?.try_into().unwrap()) as i32;
-    let language = language_name(take(&mut cur, 1)?[0]);
+    let language = Cow::Borrowed(language_name(take(&mut cur, 1)?[0]));
     let version = i16::from_be_bytes(take(&mut cur, 2)?.try_into().unwrap()) as i32;
     let opaque = i32::from_be_bytes(take(&mut cur, 4)?.try_into().unwrap());
     let flag = i32::from_be_bytes(take(&mut cur, 4)?.try_into().unwrap());

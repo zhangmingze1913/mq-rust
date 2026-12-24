@@ -21,7 +21,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.19.141"
+version = "2.19.142"
 edition = "2021"
 license = "Apache-2.0"
 

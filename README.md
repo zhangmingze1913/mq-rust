@@ -6,13 +6,13 @@
 > 同时提供 **5.x gRPC** 接口；内置 CommitLog/ConsumeQueue 存储、事务/延时/重试/顺序消息、
 > **Broker Raft 三副本复制**、TC（事务协调）三副本、Kubernetes 部署资产与可观测性。
 
-- **版本**：`2.19.141`（2.x GA，5.5.1 功能面见 [docs/263](docs/263-2.19.141-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
+- **版本**：`2.19.142`（2.x GA，5.5.1 功能面见 [docs/264](docs/264-2.19.142-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
 - **测试**：`cargo test --workspace` → **471 passed / 0 failed**；fmt/clippy 干净
 - **功能矩阵**：官方 4.9.8 Remoting **38/38**、5.5.1 Remoting **38/38**、5.2.2 gRPC **8/8**、5.5.1 gRPC 客户端 5.0.5 **8/8** (lite skipped on 5.0.5)
 - **集群**：Broker Raft 三副本（日志/快照/组提交/连接复用）、仅 leader 注册 namesrv、
   故障切换无已确认消息丢失；kind 三节点 + required anti-affinity + PVC 追平已验证
 - **验收**：`scripts/acceptance.sh quick|full|docker`；quick 含 gate、4.x/5.x SDK、lazy、admin smoke
-- **性能（干净复测）**：2.19.141 采纳“保留 Remoting binary 响应编码”修复：此前协议层
+- **性能（干净复测）**：2.19.142 采纳“保留 Remoting binary 响应编码”修复：此前协议层
   默认 binary，但连接层把响应强制改回请求类型，实际抵消了该优化。Kiri 四轮交错 A/B
   中候选每一轮 async/sync 均高于同轮 HEAD；候选 12 个样本中位 async **18,499** 对
   HEAD **15,229**（+21.5%），sync **6,732** 对 **6,337**（+6.2%），8 次套件 failed=0
@@ -29,7 +29,10 @@
   引擎在长测中途自动休眠；2.19.138 隔离重测响应写合并候选，sync 两轮均低于对照，
   已回退；2.19.139 隔离重测共享 trace topic interner，async/sync 两轮均低于对照，
   已回退；2.19.140 隔离重测修正版响应写合并（单条零复制、仅在已有排队响应时合并），
-  两轮仍无稳定双指标收益并已回退，业务代码保持 2.19.135。2.19.133 以隔离构建重测 mmap、
+  两轮仍无稳定双指标收益并已回退。2.19.142 采纳 `RemotingCommand.language` 的
+  `Cow<'static, str>` 静态借用：每条请求解码与响应构造各去掉一次语言名字符串分配；
+  合并 6 样本中位 async +6.1%、sync +5.7%，protocol 24 / broker lib 95 测试通过。
+  2.19.133 以隔离构建重测 mmap、
   同线程 index-log 缓冲、单缓冲帧编码、
   inline writer 四项候选，均无稳定双指标收益并已回退；完整 WSL 重置后一次 2.19.132
   基线观察到 async 30,637 / sync 12,085，但随后宿主再次漂移，尚不能稳定越过双门槛
@@ -42,7 +45,7 @@
   （[docs/114 §8/§9](docs/114-多语言客户端验证.md)）；2.19.141 对累计业务代码
   2.19.135 重跑 20k/32 并发：send **13,063 TPS**、recv **4,393 TPS**，
   unique/ACK=20,000、failed=0，另一次标准套件 async 中位 25,536 / sync 9,264。
-- **仓库**：`zhangmingze1913/mq-rust`（`main`），版本 `2.19.141`（tag/release `v2.19.141`）
+- **仓库**：`zhangmingze1913/mq-rust`（`main`），版本 `2.19.142`（tag/release `v2.19.142`）
 - **当前事实源**：版本/测试数以本文件、[docs/20](docs/20-交付索引.md) 与最新发布说明为准；历史发布、审计、性能文档中的旧测试数/版本是当时快照。
 
 ---
@@ -161,7 +164,7 @@ Producer / Consumer（RocketMQ Java SDK 4.9.8 / 5.x gRPC）
 ### 4.1 Docker Compose
 
 ```bash
-docker build -f deploy/Dockerfile -t mq-rust:2.19.141 .
+docker build -f deploy/Dockerfile -t mq-rust:2.19.142 .
 docker compose -f deploy/docker-compose.lite.yml up -d   # namesrv + broker + 3×TC
 ```
 
@@ -288,7 +291,7 @@ Broker 支持 `--config-file broker.properties` 或命令行参数（完整列�
 
 | 端点 | 用途 |
 |---|---|
-| `GET /version` | `{"service":"mq-broker","version":"2.19.141"}` |
+| `GET /version` | `{"service":"mq-broker","version":"2.19.142"}` |
 | `GET /health` / `GET /ready` | 存活 / 就绪（`/ready` 仅 leader 200） |
 | `GET /stats` | Broker 统计、topic 明细、消费统计 |
 | `GET /replica` | 复制/ACK 状态 |
@@ -378,7 +381,7 @@ scripts/k8s-kind-pvc.sh                    kind PVC + 杀 broker 追平
 | 集群默认持久性/吞吐 | 默认 interval=0 持久化约 70 sync TPS；高性能需显式 10ms 刷盘窗口（主机断电最多丢该窗口） |
 | p999 | 集群偶发 ≤1.4s 尖峰（写回抖动），未导致失败；长跑 p99 已达标 |
 | Kubernetes | kind 三节点 + required anti-affinity + local-path PVC 已验证；生产请按集群 StorageClass 与 anti-affinity 策略调整 |
-| 版本 | `2.19.141`（见 [docs/263](docs/263-2.19.141-发布说明.md)） |
+| 版本 | `2.19.142`（见 [docs/264](docs/264-2.19.142-发布说明.md)） |
 
 ## 10. 目录结构
 
@@ -431,7 +434,7 @@ R718–R880 存储格式、迁移、容器与性能；R881–R1002 异步优化�
 业务准确性演练、kind/PVC 验证与 1.0 发布。逐轮证据见 `docs/rounds/` 与
 [docs/49-历史轮次索引](docs/49-历史轮次索引.md)。
 
-本项目已按 docs/32 的四项门槛发布 1.0.0，当前版本为 **2.19.141**（5.5.1 功能面见 [docs/263](docs/263-2.19.141-发布说明.md)）。1.0.0 的发布说明需记录两个运维事项：
+本项目已按 docs/32 的四项门槛发布 1.0.0，当前版本为 **2.19.142**（5.5.1 功能面见 [docs/264](docs/264-2.19.142-发布说明.md)）。1.0.0 的发布说明需记录两个运维事项：
 broker readiness 使用 TCP 10921（`/ready` 仅用于 leader 感知探针）；
 集群性能模式需显式设置 `MQ_RAFT_FSYNC_INTERVAL_MS=10`，默认持久化模式约 70 sync TPS。
 
