@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.19.150 — 2026-12-25 (tag `v2.19.150`)
+
+- 新增 broker-only binary SEND 快速解码：未配置任何 ACL/签名校验时，
+  `decode_for_server` 对 binary SEND_MESSAGE/SEND_MESSAGE_V2 直接扫描 ext 字节构造
+  `SendMessageFields`，跳过通用 extFields BTreeMap 及约 26 个临时 String；
+  字段缺失/数值非法自动回退原解码，启用 ACL/签名时完全走原路径。
+- 确定性微基准（binary SEND decode+字段提取、各 100 万次、交替两轮各3次）：
+  normal 中位约 1,053ns、fast 约 280ns（约 -73.4%、3.76×）。
+- protocol 28 passed（新增 v1/v2/回退一致性测试）、broker lib 95、client_e2e 1、
+  ACL 集成 3 tests 通过；sync>13k 仍未稳定达到。
+
 ## 2.19.149 — 2026-12-25 (tag `v2.19.149`)
 
 - 无业务代码改动，保持 2.19.148；WSL 完整内存重置释放到 7.7GB 后立即运行标准套件：

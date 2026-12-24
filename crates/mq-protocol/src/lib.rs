@@ -124,6 +124,9 @@ pub struct RemotingCommand {
     pub body: Bytes,
     #[serde(skip)]
     pub serialize_type: u8,
+    /// Broker-only decoded SEND fields (never populated by public decode).
+    #[serde(skip)]
+    pub fast_send: Option<crate::header::SendMessageFields>,
 }
 
 fn default_language() -> Cow<'static, str> {
@@ -142,6 +145,7 @@ impl RemotingCommand {
             ext_fields: Some(BTreeMap::new()),
             body: Bytes::new(),
             serialize_type: 0,
+            fast_send: None,
         }
     }
 
@@ -158,6 +162,7 @@ impl RemotingCommand {
             // Server responses use the binary header (supported by RocketMQ
             // clients); avoids serde_json allocation/serialization per reply.
             serialize_type: 1,
+            fast_send: None,
         }
     }
 
@@ -192,6 +197,14 @@ impl RemotingCommand {
         self.flag & FLAG_ONEWAY != 0
     }
 
+    pub fn take_fast_send(&mut self) -> Option<crate::header::SendMessageFields> {
+        self.fast_send.take()
+    }
+
+    pub fn fast_send_ref(&self) -> Option<&crate::header::SendMessageFields> {
+        self.fast_send.as_ref()
+    }
+
     pub fn encode(&self) -> Result<BytesMut> {
         if self.serialize_type == 1 {
             return encode_binary_frame(self);
@@ -206,8 +219,20 @@ impl RemotingCommand {
     }
 
     pub fn decode(frame: RemotingFrame) -> Result<Self> {
+        Self::decode_for_server(frame, false)
+    }
+
+    /// Server decode entry. When `allow_fast_send` is true, binary SEND
+    /// frames bypass the generic extFields map and are parsed directly into
+    /// `fast_send`; malformed/missing fields fall back to the normal decoder
+    /// so command error handling is unchanged.
+    pub fn decode_for_server(frame: RemotingFrame, allow_fast_send: bool) -> Result<Self> {
         let mut cmd = if frame.serialize_type == 1 {
-            decode_binary_header(&frame.header)?
+            if allow_fast_send {
+                decode_binary_header_fast(&frame.header)?
+            } else {
+                decode_binary_header(&frame.header)?
+            }
         } else {
             serde_json::from_slice(&frame.header)
                 .map_err(|e| MqError::Protocol(format!("decode remoting header: {e}")))?
@@ -353,6 +378,181 @@ fn decode_binary_header(header: &[u8]) -> Result<RemotingCommand> {
         ext_fields: Some(ext_fields),
         body: Bytes::new(),
         serialize_type: 1,
+        fast_send: None,
+    })
+}
+
+fn decode_binary_header_fast(header: &[u8]) -> Result<RemotingCommand> {
+    // Only SEND_MESSAGE (10) and SEND_MESSAGE_V2 (310) have a broker fast
+    // path. Everything else uses the exact generic decoder.
+    if header.len() < 2 {
+        return decode_binary_header(header);
+    }
+    let peek_code = i16::from_be_bytes([header[0], header[1]]) as i32;
+    if peek_code != 10 && peek_code != 310 {
+        return decode_binary_header(header);
+    }
+    let mut cur = 0usize;
+    let take = |cur: &mut usize, n: usize| -> Result<&[u8]> {
+        if *cur + n > header.len() {
+            return Err(MqError::Protocol("truncated binary remoting header".into()));
+        }
+        let s = &header[*cur..*cur + n];
+        *cur += n;
+        Ok(s)
+    };
+    let code = i16::from_be_bytes(take(&mut cur, 2)?.try_into().unwrap()) as i32;
+    let language = Cow::Borrowed(language_name(take(&mut cur, 1)?[0]));
+    let version = i16::from_be_bytes(take(&mut cur, 2)?.try_into().unwrap()) as i32;
+    let opaque = take(&mut cur, 4)?;
+    let opaque = i32::from_be_bytes(opaque.try_into().unwrap());
+    let flag = take(&mut cur, 4)?;
+    let flag = i32::from_be_bytes(flag.try_into().unwrap());
+    let remark_len_bytes = take(&mut cur, 4)?;
+    let remark_len = i32::from_be_bytes(remark_len_bytes.try_into().unwrap());
+    if remark_len < 0 {
+        return Err(MqError::Protocol("negative remark length".into()));
+    }
+    let remark = if remark_len > 0 {
+        Some(String::from_utf8_lossy(take(&mut cur, remark_len as usize)?).into_owned())
+    } else {
+        None
+    };
+    let ext_len_bytes = take(&mut cur, 4)?;
+    let ext_len = i32::from_be_bytes(ext_len_bytes.try_into().unwrap());
+    if ext_len < 0 {
+        return Err(MqError::Protocol("negative extFields length".into()));
+    }
+    let end = cur + ext_len as usize;
+    if end > header.len() {
+        return Err(MqError::Protocol("extFields exceeds header".into()));
+    }
+    let v2 = code == 310;
+    let mut producer = false;
+    let mut topic: Option<String> = None;
+    let mut properties: Option<String> = None;
+    let mut queue_id: Option<i32> = None;
+    let mut sys_flag: Option<i32> = None;
+    let mut born_timestamp: Option<i64> = None;
+    let mut message_flag: Option<i32> = None;
+    let mut reconsume_times: Option<i32> = None;
+    let mut fast_ok = true;
+    let parse_i32 = |bytes: &[u8]| {
+        std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|s| s.parse::<i32>().ok())
+    };
+    let parse_i64 = |bytes: &[u8]| {
+        std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|s| s.parse::<i64>().ok())
+    };
+
+    while cur < end && fast_ok {
+        let klen_bytes = take(&mut cur, 2)?;
+        let klen = u16::from_be_bytes(klen_bytes.try_into().unwrap()) as usize;
+        let key = take(&mut cur, klen)?;
+        let vlen_bytes = take(&mut cur, 4)?;
+        let vlen = i32::from_be_bytes(vlen_bytes.try_into().unwrap());
+        if vlen < 0 {
+            return Err(MqError::Protocol("negative ext field value length".into()));
+        }
+        let value = take(&mut cur, vlen as usize)?;
+        if v2 {
+            match key {
+                b"a" => producer = true,
+                b"b" => match String::from_utf8(value.to_vec()) {
+                    Ok(s) => topic = Some(s),
+                    Err(_) => fast_ok = false,
+                },
+                b"d" | b"l" => {
+                    if !value.is_empty() && parse_i32(value).is_none() {
+                        fast_ok = false;
+                    }
+                }
+                b"e" => queue_id = parse_i32(value),
+                b"f" => sys_flag = parse_i32(value),
+                b"g" => born_timestamp = parse_i64(value),
+                b"h" => message_flag = parse_i32(value),
+                b"i" => match String::from_utf8(value.to_vec()) {
+                    Ok(s) => properties = Some(s),
+                    Err(_) => fast_ok = false,
+                },
+                b"j" => {
+                    let parsed = if value.is_empty() {
+                        Some(0)
+                    } else {
+                        parse_i32(value)
+                    };
+                    match parsed {
+                        Some(v) => reconsume_times = Some(v),
+                        None => fast_ok = false,
+                    }
+                }
+                _ => {}
+            }
+        } else {
+            match key {
+                b"producerGroup" => producer = true,
+                b"topic" => match String::from_utf8(value.to_vec()) {
+                    Ok(s) => topic = Some(s),
+                    Err(_) => fast_ok = false,
+                },
+                b"defaultTopicQueueNums" | b"maxReconsumeTimes" => {
+                    if !value.is_empty() && parse_i32(value).is_none() {
+                        fast_ok = false;
+                    }
+                }
+                b"queueId" => queue_id = parse_i32(value),
+                b"sysFlag" => sys_flag = parse_i32(value),
+                b"bornTimestamp" => born_timestamp = parse_i64(value),
+                b"flag" => message_flag = parse_i32(value),
+                b"properties" => match String::from_utf8(value.to_vec()) {
+                    Ok(s) => properties = Some(s),
+                    Err(_) => fast_ok = false,
+                },
+                b"reconsumeTimes" => {
+                    let parsed = if value.is_empty() {
+                        Some(0)
+                    } else {
+                        parse_i32(value)
+                    };
+                    match parsed {
+                        Some(v) => reconsume_times = Some(v),
+                        None => fast_ok = false,
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let (Some(topic), Some(queue_id), Some(sys_flag), Some(born_timestamp), Some(message_flag)) =
+        (topic, queue_id, sys_flag, born_timestamp, message_flag)
+    else {
+        return decode_binary_header(header);
+    };
+    if !fast_ok || !producer {
+        return decode_binary_header(header);
+    }
+    Ok(RemotingCommand {
+        code,
+        language,
+        version,
+        opaque,
+        flag,
+        remark,
+        ext_fields: Some(BTreeMap::new()),
+        body: Bytes::new(),
+        serialize_type: 1,
+        fast_send: Some(crate::header::SendMessageFields {
+            topic,
+            queue_id,
+            sys_flag,
+            born_timestamp,
+            flag: message_flag,
+            properties: properties.unwrap_or_default(),
+            reconsume_times: reconsume_times.unwrap_or(0),
+        }),
     })
 }
 
@@ -695,6 +895,88 @@ mod tests {
         assert_eq!(decoded.opaque, 7);
         assert_eq!(decoded.ext("b"), Some("orders"));
         assert_eq!(&decoded.body[..], b"body");
+    }
+
+    #[test]
+    fn fast_send_v2_decode_matches_regular_parser() {
+        let mut cmd = RemotingCommand::request(request_code::SEND_MESSAGE_V2, 7);
+        cmd.serialize_type = 1;
+        for (k, v) in [
+            ("a", "producer"),
+            ("b", "orders"),
+            ("c", "orders"),
+            ("d", "4"),
+            ("e", "3"),
+            ("f", "0"),
+            ("g", "1700000000123"),
+            ("h", "1"),
+            ("i", "UNIQ_KEY\u{1}ID1\u{2}TAGS\u{1}TagA\u{2}"),
+            ("j", "2"),
+            ("k", "false"),
+            ("l", "3"),
+            ("m", "false"),
+            ("n", "broker-a"),
+        ] {
+            cmd.put_ext(k, v);
+        }
+        cmd.body = Bytes::from_static(b"body");
+        let encoded = cmd.encode().unwrap();
+        let mut normal_buf = encoded.clone();
+        let normal_frame = decode_frame(&mut normal_buf).unwrap().unwrap();
+        let normal = RemotingCommand::decode(normal_frame).unwrap();
+        let expected =
+            crate::header::SendMessageFields::from_ext(normal.ext_fields.as_ref(), true).unwrap();
+        let mut fast_buf = encoded;
+        let fast_frame = decode_frame(&mut fast_buf).unwrap().unwrap();
+        let mut fast = RemotingCommand::decode_for_server(fast_frame, true).unwrap();
+        let actual = fast.take_fast_send().expect("fast SEND fields");
+        assert_eq!(actual.topic, expected.topic);
+        assert_eq!(actual.queue_id, expected.queue_id);
+        assert_eq!(actual.sys_flag, expected.sys_flag);
+        assert_eq!(actual.born_timestamp, expected.born_timestamp);
+        assert_eq!(actual.flag, expected.flag);
+        assert_eq!(actual.properties, expected.properties);
+        assert_eq!(actual.reconsume_times, expected.reconsume_times);
+        assert_eq!(&fast.body[..], b"body");
+        assert!(fast.ext_fields.as_ref().unwrap().is_empty());
+    }
+
+    #[test]
+    fn fast_send_decode_falls_back_for_malformed_fields() {
+        let mut cmd = RemotingCommand::request(request_code::SEND_MESSAGE_V2, 8);
+        cmd.serialize_type = 1;
+        cmd.put_ext("a", "producer");
+        cmd.put_ext("b", "orders");
+        cmd.put_ext("e", "not-an-int");
+        let mut buf = cmd.encode().unwrap();
+        let frame = decode_frame(&mut buf).unwrap().unwrap();
+        let mut decoded = RemotingCommand::decode_for_server(frame, true).unwrap();
+        assert!(decoded.take_fast_send().is_none());
+        assert_eq!(decoded.ext("b"), Some("orders"));
+        assert_eq!(decoded.ext("e"), Some("not-an-int"));
+    }
+
+    #[test]
+    fn fast_send_v1_decode_handles_long_field_names() {
+        let mut cmd = RemotingCommand::request(request_code::SEND_MESSAGE, 9);
+        cmd.serialize_type = 1;
+        cmd.put_ext("producerGroup", "producer");
+        cmd.put_ext("topic", "orders");
+        cmd.put_ext("queueId", "2");
+        cmd.put_ext("sysFlag", "0");
+        cmd.put_ext("bornTimestamp", "1700000000456");
+        cmd.put_ext("flag", "0");
+        cmd.put_ext("properties", "UNIQ_KEY\u{1}ID2\u{2}");
+        cmd.put_ext("reconsumeTimes", "1");
+        let mut buf = cmd.encode().unwrap();
+        let frame = decode_frame(&mut buf).unwrap().unwrap();
+        let mut decoded = RemotingCommand::decode_for_server(frame, true).unwrap();
+        let fields = decoded.take_fast_send().expect("fast v1 SEND fields");
+        assert_eq!(fields.topic, "orders");
+        assert_eq!(fields.queue_id, 2);
+        assert_eq!(fields.born_timestamp, 1_700_000_000_456);
+        assert_eq!(fields.properties, "UNIQ_KEY\u{1}ID2\u{2}");
+        assert_eq!(fields.reconsume_times, 1);
     }
 
     /// The constant table is part of the wire contract: a wrong number silently

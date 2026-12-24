@@ -1330,13 +1330,18 @@ where
             return Ok(());
         }
         READ_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let allow_fast_send = config.acl_policy.is_none()
+            && config.acl_secrets.is_empty()
+            && config.acl_keys.is_empty()
+            && config.acl_runtime_path.is_none()
+            && acl2_policy().is_none();
         loop {
             let frame = decode_frame(&mut buf)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
             let Some(frame) = frame else { break };
             READ_FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let serialize_type = frame.serialize_type;
-            let cmd = RemotingCommand::decode(frame)
+            let cmd = RemotingCommand::decode_for_server(frame, allow_fast_send)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
             if cmd.is_response() {
                 if let Some(waiter) = pending_client_requests()
@@ -3388,6 +3393,7 @@ async fn handle_command(
                 _ => fields.get("topic"),
             })
             .map(String::as_str)
+            .or_else(|| cmd.fast_send_ref().map(|req| req.topic.as_str()))
             .unwrap_or("");
         if !perm_topic.is_empty() && config.store.topic_perm(perm_topic) & 2 == 0 {
             return Ok(Some(
@@ -3408,10 +3414,13 @@ async fn handle_command(
                     opaque,
                 )));
             };
-            let mut req = SendMessageFields::from_ext_owned(
-                &mut cmd.ext_fields,
-                cmd.code == request_code::SEND_MESSAGE_V2,
-            )?;
+            let mut req = match cmd.take_fast_send() {
+                Some(req) => req,
+                None => SendMessageFields::from_ext_owned(
+                    &mut cmd.ext_fields,
+                    cmd.code == request_code::SEND_MESSAGE_V2,
+                )?,
+            };
             // Negative queue ids select the first queue, matching the range check
             // below; without this the store would reject the raw -1 value.
             let queue_id = if req.queue_id < 0 { 0 } else { req.queue_id };

@@ -1177,3 +1177,34 @@ admin 配置生效。
   `Cow<'static, str>` 语言名及单缓冲整帧编码；该干净窗口仍未达到
   async>28k/sync>13k 双门槛，未新增或回退代码；
 - 发布 2.19.149 仅记录本轮验证，业务代码保持 2.19.148；目标 active。
+
+## 85. 2.19.150 无 ACL broker 的 binary SEND 快速解码（采纳）
+
+- 背景：binary SEND 每次通用解码都会把所有 ext 字段构建为 BTreeMap<String,String>，
+  约 13 个字段产生约 26 个临时 String 与 BTreeMap 节点；随后 owned 解析只使用其中
+  topic/properties；
+- 实现：
+  - `RemotingCommand` 新增 broker-only `fast_send: Option<SendMessageFields>` 与
+    `decode_for_server(frame, allow_fast_send)`；公共 `decode()` 仍走完整原路径；
+  - 仅当 `allow_fast_send` 为 true（无 `acl_policy`、`acl_secrets`、`acl_keys`、
+    `acl_runtime_path`、ACL2 policy）且帧为 binary SEND_MESSAGE(10) /
+    SEND_MESSAGE_V2(310) 时，直接扫描 ext 字节构造 `SendMessageFields`，
+    不创建通用 extFields map；
+  - required/optional numeric 校验与原解析语义一致；字段缺失、数值非法、
+    topic/properties 非 UTF8 时回退原解码器，由原 handler 给出同样错误响应；
+    启用 ACL/签名时从不进入 fast 路径，保留完整性/签名验证语义；
+  - SEND 热分支优先 `take_fast_send()`，否则回退 `from_ext_owned`；
+    per-topic permission 的 topic 从 fast 字段取得；
+- 测试：`mq-protocol` **28 passed**（新增 binary v2 fast 与普通解析一致性、非法字段
+  回退、v1 长字段名测试）、`mq-broker --lib` **95 passed**、真实 `client_e2e` **1 passed**、
+  `acl_admin` **2 passed**、`acl2_enforcement` **1 passed**；
+- 确定性微基准（binary SEND_V2 请求，decode_frame + decode_for_server + 字段提取，
+  各100万次，normal/fast交替各两轮共3次，字段长度累计一致61,000,000）：
+  - normal：1031.45 / 1052.78 / 1257.79 / 1053.50 / 1054.91 / 1043.65，
+    中位约 **1053.14ns**；
+  - fast：282.64 / 275.99 / 291.03 / 295.20 / 277.62 / 277.14，
+    中位约 **280.13ns**；
+  - 每次少约 **773ns（-73.4%，3.76×更快）**；
+- 该改动显著缩短 binary SEND 的解码阶段且不新增锁；采纳为 2.19.150。
+  标准 Java 套件若使用 JSON header仍走原 JSON 路径，因此不把该微基准收益等同于
+  sync>13k 已达标，目标保持 active。
