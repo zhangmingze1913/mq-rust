@@ -1235,3 +1235,24 @@ admin 配置生效。
   - 每次少约 **221ns（-13.8%，约1.16×）**；
 - 该改动不新增锁，覆盖默认 Java JSON 路径并缩小 decode 分配，采纳为 2.19.151；
   微基准只证明解码阶段收益，标准套件 sync>13k 尚未稳定达到，目标保持 active。
+
+## 87. 2.19.152 JSON fast extFields 改为借用 Vec（采纳）
+
+- 2.19.151 JSON fast 仍用 `BTreeMap<&str,Cow<str>>`，每个请求为约13个字段分配
+  BTreeMap 节点；本轮改为自定义 `Deserialize` 的 `BorrowedExtFields<'a>`：
+  - 单个 `Vec<(&'a str, Cow<'a,str>)>` 保存条目，未转义 key/value 直接借用 header；
+    仅含转义控制字符的 properties 转 owned；
+  - 去掉 BTreeMap 的约13个节点分配，字段查询为13项以内的小型线性扫描；
+  - JSON fast 的 SEND 判定、字段校验、ACL门控与失败回退原 serde 路径保持不变；
+- 测试：`mq-protocol` **31 passed**、`mq-broker --lib` **95 passed**、
+  `client_e2e` **1 passed**、`acl_admin` **2 passed**、`acl2_enforcement` **1 passed**；
+- 确定性微基准（默认 JSON SEND_V2，decode_frame + decode_for_server + 字段提取，
+  各100万次、normal/fast交替两轮共3次，字段长度累计均61,000,000）：
+  - normal：1595.36 / 1528.32 / 1544.47 / 1517.07 / 1562.54 / 1509.45，
+    中位约 **1536.40ns**；
+  - Vec fast：1111.51 / 1110.64 / 1109.95 / 1118.39 / 1114.55 / 1120.05，
+    中位约 **1113.03ns**；
+  - 相对 normal 少约 **423ns（-27.6%，1.38×）**；
+    相对2.19.151 BTreeMap fast 的1379.20ns再降约 **19.3%**；
+- 该改动不新增锁，仅替换借用 extFields 容器，采纳为 2.19.152；
+  标准 Java 套件 sync>13k 尚未稳定达到，目标保持 active。

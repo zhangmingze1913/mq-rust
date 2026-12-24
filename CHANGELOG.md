@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.19.152 — 2026-12-25 (tag `v2.19.152`)
+
+- JSON fast SEND 的 extFields 改为自定义反序列化的单个 `Vec<(&str,Cow<str>)>`：
+  未转义 key/value 仍借用，含控制字符转义的 properties 转 owned；去掉通用
+  `BTreeMap` 的约13个节点分配，字段查找改为小型线性扫描。
+- JSON decode+字段提取确定性微基准：normal 中位1536.4ns、fast1113.0ns
+  （约 -27.6%）；比2.19.151 fast1379.2ns再降约19.3%，字段长度累计一致。
+- protocol31 / broker lib95 / client_e2e1 / ACL集成3 tests通过；sync>13k仍未稳定达到。
+
 ## 2.19.151 — 2026-12-25 (tag `v2.19.151`)
 
 - 将 2.19.150 的 ACL-gated fast SEND decode 扩展到默认 JSON header：

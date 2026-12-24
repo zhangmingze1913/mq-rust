@@ -586,6 +586,48 @@ fn json_may_be_send(header: &[u8]) -> bool {
     (tail.starts_with(b"310") && next_is_delim(3)) || (tail.starts_with(b"10") && next_is_delim(2))
 }
 
+struct BorrowedExtFields<'a> {
+    entries: Vec<(&'a str, Cow<'a, str>)>,
+}
+
+impl<'a> BorrowedExtFields<'a> {
+    fn get(&self, key: &str) -> Option<&Cow<'a, str>> {
+        self.entries
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| value)
+    }
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for BorrowedExtFields<'a> {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct ExtVisitor<'a>(std::marker::PhantomData<&'a ()>);
+        impl<'de: 'a, 'a> serde::de::Visitor<'de> for ExtVisitor<'a> {
+            type Value = BorrowedExtFields<'a>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("an extFields object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> std::result::Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut entries = Vec::with_capacity(map.size_hint().unwrap_or(0).min(32));
+                while let Some(key) = map.next_key::<&'a str>()? {
+                    let value = map.next_value::<Cow<'a, str>>()?;
+                    entries.push((key, value));
+                }
+                Ok(BorrowedExtFields { entries })
+            }
+        }
+        deserializer.deserialize_map(ExtVisitor(std::marker::PhantomData))
+    }
+}
+
 #[derive(Deserialize)]
 struct BorrowedSendJsonHeader<'a> {
     code: i32,
@@ -600,7 +642,7 @@ struct BorrowedSendJsonHeader<'a> {
     #[serde(default, borrow)]
     remark: Option<&'a str>,
     #[serde(rename = "extFields", default, borrow)]
-    ext_fields: Option<BTreeMap<&'a str, Cow<'a, str>>>,
+    ext_fields: Option<BorrowedExtFields<'a>>,
 }
 
 fn language_cow(language: &str) -> Cow<'static, str> {
@@ -626,7 +668,7 @@ fn language_cow(language: &str) -> Cow<'static, str> {
 }
 
 fn send_fields_from_borrowed_map(
-    fields: &BTreeMap<&str, Cow<'_, str>>,
+    fields: &BorrowedExtFields<'_>,
     v2: bool,
 ) -> Option<crate::header::SendMessageFields> {
     let optional_i32_ok = |key: &str| -> bool {
