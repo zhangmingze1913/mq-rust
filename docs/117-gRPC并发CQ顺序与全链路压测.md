@@ -1038,3 +1038,18 @@ admin 配置生效。
     （约 -1.6%）、sync 8,531 对 8,251（约 +3.4%），没有稳定双指标收益；
 - 未采纳，已回退 `server.rs`；业务代码保持 2.19.135，sync>13k 仍未稳定达成，
   目标 active。
+
+## 76. 2.19.141 官方 Rust 客户端压力回归与当前窗口标准套件
+
+- 候选调查：检查了单消息 store append 与 IndexFile 路径；单消息 SEND 走
+  `append_internal/register_message`，已有 LAST_TOPIC/LAST_CQ 线程本地缓存与缓冲 I/O，
+  IndexFile 头部仅写 mmap、无 syscall，本轮未找到低风险可采纳的新改动；
+- 端到端回归：在 Windows 侧 keepalive、Kiri 清理后带明文 gRPC 启动累计业务代码
+  2.19.135，官方 GitHub Rust 客户端 20k/32 并发/1KiB：
+  - send **13,063 TPS**（ok=20000, failed=0）、recv **4,393 TPS**
+    （unique=20000, ACK=20000, failed=0）；
+  - 对比 2.19.131 同规模 10,198 / 3,432 TPS 更高，但非同机配对 A/B；
+- 随后清空 store 重跑标准 Java 套件：async 25,536 / 23,832 / 30,102（中位 25,536），
+  sync 11,488 / 9,264 / 7,695（中位 9,264），failed=0；
+- 无业务代码改动，业务代码仍为 2.19.135；async 本轮中位达到 >28k 门槛的单次样本
+  仅有 30,102，整体中位与 sync 均未稳定达标，目标保持 active。
