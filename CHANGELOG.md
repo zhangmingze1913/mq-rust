@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.19.134 — 2026-12-25 (tag `v2.19.134`)
+
+- 新增 `SendMessageFields` 轻量 SEND 解析器，broker 热路径不再每条消息克隆未使用的
+  `producerGroup/defaultTopic/defaultTopicQueueNums/brokerName` 等字段，并去掉 topic 二次克隆；
+  原 `SendMessageRequest` API 与完整校验保持兼容。
+- 服务端 parse 阶段直接计时约 2.90µs→1.98µs（-32%）；4 个 fresh-VM 候选套件 failed=0；
+  protocol 24 / broker lib 95 / client_e2e 1 测试通过。
+- jemalloc 全局分配器候选在 fresh-VM 配对中 async/sync 无稳定收益，已回退依赖与锁文件；
+  sync>13k 门槛仍未稳定达到，目标 active。
+
 ## 2.19.133 — 2026-12-25 (tag `v2.19.133`)
 
 - 以每轮从 HEAD 重新提取源码的隔离构建、并在每个变体前完整重置 WSL/Kiri 的 fresh-VM A/B，

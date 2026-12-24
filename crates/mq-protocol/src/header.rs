@@ -104,6 +104,52 @@ impl SendMessageRequest {
     }
 }
 
+/// Minimal SEND fields consumed by the broker hot path. Numeric/required
+/// fields are validated exactly like [`SendMessageRequest::from_ext`], but
+/// unused producer/default-topic/broker metadata is not cloned per message.
+#[derive(Clone, Debug)]
+pub struct SendMessageFields {
+    pub topic: String,
+    pub queue_id: i32,
+    pub sys_flag: i32,
+    pub born_timestamp: i64,
+    pub flag: i32,
+    pub properties: String,
+    pub reconsume_times: i32,
+}
+
+impl SendMessageFields {
+    pub fn from_ext(ext: Ext<'_>, v2: bool) -> Result<Self> {
+        if v2 {
+            let _producer_group = get(ext, "a")?;
+            let _default_topic_queues = opt_i32(ext, "d")?;
+            let _max_reconsume_times = opt_i32(ext, "l")?;
+            Ok(Self {
+                topic: get(ext, "b")?.to_string(),
+                queue_id: get_i32(ext, "e")?,
+                sys_flag: get_i32(ext, "f")?,
+                born_timestamp: get_i64(ext, "g")?,
+                flag: get_i32(ext, "h")?,
+                properties: opt(ext, "i").unwrap_or_default().to_string(),
+                reconsume_times: opt_i32(ext, "j")?.unwrap_or(0),
+            })
+        } else {
+            let _producer_group = get(ext, "producerGroup")?;
+            let _default_topic_queues = opt_i32(ext, "defaultTopicQueueNums")?;
+            let _max_reconsume_times = opt_i32(ext, "maxReconsumeTimes")?;
+            Ok(Self {
+                topic: get(ext, "topic")?.to_string(),
+                queue_id: get_i32(ext, "queueId")?,
+                sys_flag: get_i32(ext, "sysFlag")?,
+                born_timestamp: get_i64(ext, "bornTimestamp")?,
+                flag: get_i32(ext, "flag")?,
+                properties: opt(ext, "properties").unwrap_or_default().to_string(),
+                reconsume_times: opt_i32(ext, "reconsumeTimes")?.unwrap_or(0),
+            })
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SendMessageResponse {
     pub msg_id: String,
@@ -384,6 +430,30 @@ mod tests {
         let req = SendMessageRequest::from_ext(Some(&m), false).unwrap();
         assert_eq!(req.topic, "orders");
         assert_eq!(req.queue_id, 1);
+    }
+
+    #[test]
+    fn lightweight_send_fields_match_full_parser_and_validation() {
+        let m = v2_map();
+        let full = SendMessageRequest::from_ext(Some(&m), true).unwrap();
+        let light = SendMessageFields::from_ext(Some(&m), true).unwrap();
+        assert_eq!(light.topic, full.topic);
+        assert_eq!(light.queue_id, full.queue_id);
+        assert_eq!(light.sys_flag, full.sys_flag);
+        assert_eq!(light.born_timestamp, full.born_timestamp);
+        assert_eq!(light.flag, full.flag);
+        assert_eq!(light.properties, full.properties);
+        assert_eq!(light.reconsume_times, full.reconsume_times);
+
+        let mut bad = m.clone();
+        bad.insert("d".to_string(), "not-an-int".to_string());
+        assert!(SendMessageRequest::from_ext(Some(&bad), true).is_err());
+        assert!(SendMessageFields::from_ext(Some(&bad), true).is_err());
+
+        let mut missing_group = m;
+        missing_group.remove("a");
+        assert!(SendMessageRequest::from_ext(Some(&missing_group), true).is_err());
+        assert!(SendMessageFields::from_ext(Some(&missing_group), true).is_err());
     }
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {

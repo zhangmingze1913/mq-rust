@@ -15,7 +15,8 @@ use mq_common::{MqError, Result as MqResult};
 use mq_protocol::header::{
     EarliestStoreTimeRequest, EarliestStoreTimeResponse, GetMaxOffsetRequest, PullMessageRequest,
     PullMessageResponse, QueryConsumerOffsetRequest, QueryMessageRequest, QueryMessageResponse,
-    SearchOffsetRequest, SearchOffsetResponse, SendMessageRequest, SendMessageResponse,
+    SearchOffsetRequest, SearchOffsetResponse, SendMessageFields, SendMessageRequest,
+    SendMessageResponse,
     ViewMessageRequest,
 };
 use mq_protocol::message::{new_msg_id, StoredMessage};
@@ -2909,12 +2910,12 @@ fn send_property_fields(properties: &str) -> SendPropertyFields<'_> {
     fields
 }
 
-fn parse_send_message(req: SendMessageRequest, body: bytes::Bytes, store_port: u16) -> ParsedSend {
+fn parse_send_message(req: SendMessageFields, body: bytes::Bytes, store_port: u16) -> ParsedSend {
     let queue_id = if req.queue_id < 0 { 0 } else { req.queue_id };
     // The Java client may fall back to sending a normal message to
     // %RETRY%group when CONSUMER_SEND_MSG_BACK fails. Enforce the
     // retry limit here too, so DLQ still works.
-    let mut topic = req.topic.clone();
+    let mut topic = req.topic;
     let mut reconsume_times = req.reconsume_times;
     let fields = send_property_fields(&req.properties);
     if let Some(v) = fields.reconsume_time {
@@ -3408,7 +3409,7 @@ async fn handle_command(
                 )));
             };
             let mut req =
-                SendMessageRequest::from_ext(ext, cmd.code == request_code::SEND_MESSAGE_V2)?;
+        SendMessageFields::from_ext(ext, cmd.code == request_code::SEND_MESSAGE_V2)?;
             // Negative queue ids select the first queue, matching the range check
             // below; without this the store would reject the raw -1 value.
             let queue_id = if req.queue_id < 0 { 0 } else { req.queue_id };
@@ -6544,7 +6545,7 @@ async fn handle_command(
             // 324 uses the V1 header (`properties`); 325 is the V2 header where
             // fields are single letters, so decode through SendMessageRequest.
             let properties = if cmd.code == 325 {
-                SendMessageRequest::from_ext(ext, true)
+                SendMessageFields::from_ext(ext, true)
                     .map(|req| req.properties)
                     .unwrap_or_default()
             } else {

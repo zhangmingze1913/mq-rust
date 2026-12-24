@@ -912,3 +912,27 @@ admin 配置生效。
   30,358 / 11,468；但后续同机再次漂移，fresh-VM 配对基线多为 async 约 19k–22k、
   sync 约 7k–9k。单次高峰不能替代稳定门槛，目标保持 active。
 - 当前业务代码仍为 2.19.132 的 binary-response 修复；2.19.133 仅记录验证结果与回退。
+
+## 69. 2.19.134 轻量 SEND 解析与 jemalloc 候选
+
+- **jemalloc（回退）**：在 Unix broker 接入 `tikv-jemallocator 0.8`，在线生成锁文件并隔离
+  构建；fresh-VM 两轮 async 约 17.8k/20.4k 对对照 27.8k/21.4k，sync 8.17k/8.64k 对
+  8.55k/8.53k，未形成稳定收益。已连同依赖、锁文件和全局分配器声明全部回退；
+  一次 A/B 因 Kiri 自动休眠中断，套件作废；随后在 Kiri 启动脚本内用 `setsid sleep`
+  建立随启动脚本存活的 keepalive，避免长测中途休眠。
+- **轻量 SEND 字段解析（采纳）**：
+  - `SendMessageRequest::from_ext` 原来每条消息克隆 producerGroup、defaultTopic、
+    defaultTopicQueueNums、unitMode、batch、maxReconsumeTimes、brokerName 等多数字段，
+    但 broker SEND 热路径并不使用这些字段；
+  - 新增 `SendMessageFields::from_ext`，仅拥有 `topic/properties` 两个必要 String，其余为
+    Copy 标量；仍验证 required 字段及 optional numeric 字段解析错误，保持与原解析器相同的
+    错误语义。原 `SendMessageRequest` 保留供兼容调用；broker 的普通 SEND 与 code 325
+    回复读取改用轻量解析，`parse_send_message` 直接移动 topic，去掉二次克隆；
+  - 新增一致性单测覆盖 v2 字段一致、坏 numeric 与缺失 producerGroup 时两个解析器同样报错；
+  - 服务端 `send_parse_us_sum/count` 直接计时从约 2.90µs/条降至 1.98µs/条（-32%）；
+    fresh-VM 四轮候选套件均 failed=0，async/sync 端到端受宿主先后顺序偏差影响未形成稳定
+    吞吐优势：候选/对照 12 样本中位 async 21,461/21,312（约 +0.7%），
+    sync 8,254/8,417（-1.9%，噪声范围内）。该改动以已证实的 CPU/分配减少采纳，
+    不把它宣称为已补齐 sync 门槛；
+  - 验证：`mq-protocol` 24 passed（含新增一致性测试）、`mq-broker --lib` 95 passed、
+    `client_e2e` 1 passed，4 个 fresh-VM 标准套件均零失败。
