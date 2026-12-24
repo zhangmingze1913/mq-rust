@@ -1268,3 +1268,24 @@ admin 配置生效。
 - 对比2.19.141同规模记录13,063/4,393 TPS基本一致，确认多轮 Remoting fast decode
   未影响 gRPC 路径；本轮无业务代码改动，发布2.19.153仅记录回归；
 - 标准 Java Remoting 套件 sync>13k 尚未稳定达到，目标保持 active。
+
+## 89. 2.19.154 SEND 响应 extFields 静态 key + Vec（采纳）
+
+- 背景：`SendMessageResponse.apply_owned` 每条 SEND 用 BTreeMap 插入
+  msgId/queueId/queueOffset，分配3个 String key、3个 BTreeMap 节点和对应值 String；
+- 实现：
+  - `RemotingCommand` 新增 broker-only `fast_response_ext: Vec<(&'static str,String)>`；
+  - `apply_owned` 直接 push 静态 key 和值（msgId/transactionId 仍为移动所有权），
+    不再创建 BTreeMap/String key；
+  - `RemotingCommand::ext()` 先查 fast 列表，binary整帧编码器优先遍历 fast 列表，
+    静态 key 与值按原三位字段顺序写入；普通请求/其他响应仍使用原 extFields；
+  - serde skip 字段，公共 `decode` 仍生成普通 extFields，不改变客户端解析行为；
+- 验证：`mq-protocol` **32 passed**（新增 apply_owned→ext→binary frame→decode 往返
+  一致性测试）、`mq-broker --lib` **95 passed**、`client_e2e` **1 passed**、
+  `retry_backoff` **2 passed**；
+- 确定性微基准（3M次响应构造，map/fast交替两轮共3次）：
+  - map：96.81 / 93.83 / 98.92 / 100.48 / 96.14 / 97.10，中位约 **96.96ns**；
+  - fast：53.50 / 58.60 / 59.09 / 54.00 / 53.87 / 52.92，中位约 **53.94ns**；
+  - 每次少约 **43.02ns（-44.4%）**；
+- 该改动不新增锁，严格减少响应构造分配；采纳为 2.19.154。
+  微基准仅证明响应构造阶段收益，标准套件 sync>13k 尚未稳定达到，目标保持 active。

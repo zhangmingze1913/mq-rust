@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.19.154 — 2026-12-25 (tag `v2.19.154`)
+
+- 为 SEND 响应增加 broker-only `fast_response_ext: Vec<(&'static str,String)>`；
+  `SendMessageResponse::apply_owned` 直接 push 静态 key，不再分配3个 String key
+  及 BTreeMap 节点；`RemotingCommand::ext()` 与 binary 编码统一读取 fast 列表，
+  普通 extFields/请求/其他响应路径保持不变。
+- 响应构造确定性微基准（3M次，交替各两轮共3次）：map路径中位96.96ns、
+  fast路径53.94ns（约-44.4%）。
+- protocol32 / broker lib95 / client_e2e1 / retry_backoff2 tests通过；sync>13k仍未稳定达到。
+
 ## 2.19.153 — 2026-12-25 (tag `v2.19.153`)
 
 - 用官方 GitHub Rust 客户端对累计业务代码 2.19.152 重跑 20k/32 并发/1 KiB：

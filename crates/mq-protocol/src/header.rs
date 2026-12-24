@@ -242,11 +242,19 @@ impl SendMessageResponse {
     /// Consume the response, moving `msg_id`/`transaction_id` into the ext map
     /// instead of cloning them on the SEND hot path.
     pub fn apply_owned(self, cmd: &mut super::RemotingCommand) {
-        cmd.put_ext("msgId", self.msg_id);
-        cmd.put_ext("queueId", self.queue_id.to_string());
-        cmd.put_ext("queueOffset", self.queue_offset.to_string());
-        if let Some(tx) = self.transaction_id {
-            cmd.put_ext("transactionId", tx);
+        let Self {
+            msg_id,
+            queue_id,
+            queue_offset,
+            transaction_id,
+        } = self;
+        let ext = &mut cmd.fast_response_ext;
+        ext.reserve(3 + usize::from(transaction_id.is_some()));
+        ext.push(("msgId", msg_id));
+        ext.push(("queueId", queue_id.to_string()));
+        ext.push(("queueOffset", queue_offset.to_string()));
+        if let Some(tx) = transaction_id {
+            ext.push(("transactionId", tx));
         }
     }
 }

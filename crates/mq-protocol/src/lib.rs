@@ -127,6 +127,9 @@ pub struct RemotingCommand {
     /// Broker-only decoded SEND fields (never populated by public decode).
     #[serde(skip)]
     pub fast_send: Option<crate::header::SendMessageFields>,
+    /// Broker-only ordered response ext fields with static keys.
+    #[serde(skip)]
+    pub fast_response_ext: Vec<(&'static str, String)>,
 }
 
 fn default_language() -> Cow<'static, str> {
@@ -146,6 +149,7 @@ impl RemotingCommand {
             body: Bytes::new(),
             serialize_type: 0,
             fast_send: None,
+            fast_response_ext: Vec::new(),
         }
     }
 
@@ -163,6 +167,7 @@ impl RemotingCommand {
             // clients); avoids serde_json allocation/serialization per reply.
             serialize_type: 1,
             fast_send: None,
+            fast_response_ext: Vec::new(),
         }
     }
 
@@ -183,6 +188,9 @@ impl RemotingCommand {
     }
 
     pub fn ext(&self, key: &str) -> Option<&str> {
+        if let Some((_, value)) = self.fast_response_ext.iter().find(|(name, _)| *name == key) {
+            return Some(value.as_str());
+        }
         self.ext_fields
             .as_ref()
             .and_then(|m| m.get(key))
@@ -303,17 +311,25 @@ fn encode_binary_frame(cmd: &RemotingCommand) -> Result<BytesMut> {
 
     let ext_len_pos = out.len();
     out.extend_from_slice(&0i32.to_be_bytes());
-    if let Some(fields) = &cmd.ext_fields {
+    let mut write_ext_field = |k: &str, v: &str| -> Result<()> {
+        let kb = k.as_bytes();
+        let vb = v.as_bytes();
+        if kb.len() > u16::MAX as usize || vb.len() > i32::MAX as usize {
+            return Err(MqError::Protocol("ext field too large".into()));
+        }
+        out.extend_from_slice(&(kb.len() as u16).to_be_bytes());
+        out.extend_from_slice(kb);
+        out.extend_from_slice(&(vb.len() as i32).to_be_bytes());
+        out.extend_from_slice(vb);
+        Ok(())
+    };
+    if !cmd.fast_response_ext.is_empty() {
+        for (k, v) in &cmd.fast_response_ext {
+            write_ext_field(k, v)?;
+        }
+    } else if let Some(fields) = &cmd.ext_fields {
         for (k, v) in fields {
-            let kb = k.as_bytes();
-            let vb = v.as_bytes();
-            if kb.len() > u16::MAX as usize || vb.len() > i32::MAX as usize {
-                return Err(MqError::Protocol("ext field too large".into()));
-            }
-            out.extend_from_slice(&(kb.len() as u16).to_be_bytes());
-            out.extend_from_slice(kb);
-            out.extend_from_slice(&(vb.len() as i32).to_be_bytes());
-            out.extend_from_slice(vb);
+            write_ext_field(k, v)?;
         }
     }
     let ext_len = i32::try_from(out.len() - ext_len_pos - 4)
@@ -385,6 +401,7 @@ fn decode_binary_header(header: &[u8]) -> Result<RemotingCommand> {
         body: Bytes::new(),
         serialize_type: 1,
         fast_send: None,
+        fast_response_ext: Vec::new(),
     })
 }
 
@@ -559,6 +576,7 @@ fn decode_binary_header_fast(header: &[u8]) -> Result<RemotingCommand> {
             properties: properties.unwrap_or_default(),
             reconsume_times: reconsume_times.unwrap_or(0),
         }),
+        fast_response_ext: Vec::new(),
     })
 }
 
@@ -759,6 +777,7 @@ fn decode_json_send_fast(header: &[u8]) -> Option<RemotingCommand> {
         body: Bytes::new(),
         serialize_type: 0,
         fast_send: Some(fields),
+        fast_response_ext: Vec::new(),
     })
 }
 
@@ -1101,6 +1120,28 @@ mod tests {
         assert_eq!(decoded.opaque, 7);
         assert_eq!(decoded.ext("b"), Some("orders"));
         assert_eq!(&decoded.body[..], b"body");
+    }
+
+    #[test]
+    fn fast_response_ext_applies_and_encodes_like_map_fields() {
+        let mut response = RemotingCommand::response(response_code::SUCCESS, 55);
+        crate::header::SendMessageResponse {
+            msg_id: "MSG-FAST-1".to_string(),
+            queue_id: 3,
+            queue_offset: 123456,
+            transaction_id: None,
+        }
+        .apply_owned(&mut response);
+        assert_eq!(response.ext("msgId"), Some("MSG-FAST-1"));
+        assert_eq!(response.ext("queueId"), Some("3"));
+        assert_eq!(response.ext("queueOffset"), Some("123456"));
+        assert!(response.ext_fields.as_ref().unwrap().is_empty());
+        let mut buf = response.encode().unwrap();
+        let frame = decode_frame(&mut buf).unwrap().unwrap();
+        let decoded = RemotingCommand::decode(frame).unwrap();
+        assert_eq!(decoded.ext("msgId"), Some("MSG-FAST-1"));
+        assert_eq!(decoded.ext("queueId"), Some("3"));
+        assert_eq!(decoded.ext("queueOffset"), Some("123456"));
     }
 
     #[test]
