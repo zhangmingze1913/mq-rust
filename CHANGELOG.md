@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.19.137 — 2026-12-25 (tag `v2.19.137`)
+
+- 明确 Kiri 长测保活：必须在 Windows 侧保持 `wsl -d kiri -- sleep` 客户端进程；仅发行版内
+  setsid sleep / Docker API ping 时引擎仍可能在套件中途自动休眠，残缺套件作废。
+- 无业务代码改动，保持 2.19.135；记录累计代码在宿主严重降速窗口的完整套件
+  async 中位 10,844 / sync 6,301（failed=0），sync>13k 目标保持 active。
+
 ## 2.19.136 — 2026-12-25 (tag `v2.19.136`)
 
 - 隔离 fresh-VM 重测并发 SEND 调度与单趟 SEND ext 字段遍历两项候选，均无端到端收益，
