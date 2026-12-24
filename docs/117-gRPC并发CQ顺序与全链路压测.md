@@ -1133,3 +1133,19 @@ admin 配置生效。
 - 验证：`mq-protocol` 24 passed；二进制字节布局与业务语义不变；
 - 采纳为 2.19.146。微基准只证明编码阶段 CPU/分配收益，不把它表述为已稳定补齐
   sync>13k 门槛；标准套件双指标仍 active。
+
+## 82. 2.19.147 binary 响应单缓冲整帧编码（采纳）
+
+- 在 2.19.146 单缓冲 header 基础上，`RemotingCommand::encode()` 对
+  `serialize_type == 1` 直接调用 `encode_binary_frame`：
+  - 预先在最终 `BytesMut` 中预留 total_len(4)、header_len/type(4)、ext_len(4)；
+  - 直接写入 header 字段、remark、extFields 与 body，最后回填各长度；
+  - 去掉 header Vec 分配与 `encode_frame_with_type` 的复制；JSON 分支保持原路径；
+- 验证：`mq-protocol` 24 passed；真实 broker 的 `client_e2e` 1 passed；
+- 同一确定性微基准（典型 SEND 响应、300 万次 encode、各 5 次，总字节数均
+  327,000,000）：
+  - 2.19.146：44.36 / 44.76 / 45.13 / 43.34 / 43.44，中位 **44.36 ns/次**；
+  - 候选：41.63 / 45.89 / 45.60 / 40.03 / 41.88，中位 **41.88 ns/次**；
+  - 较 2.19.146 约 **-5.6%**；相比 2.19.146 前的 155.29ns 约 **-73.0%**；
+- 该候选严格减少一次分配与复制、不新增锁；采纳为 2.19.147。微基准仅证明编码阶段
+  收益，标准套件 sync>13k 尚未稳定达到，目标保持 active。

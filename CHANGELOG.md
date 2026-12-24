@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.19.147 — 2026-12-25 (tag `v2.19.147`)
+
+- binary 响应编码直接写入最终 `BytesMut` 帧缓冲：预留 total/header/ext 长度槽，
+  写入 header 与 body 后回填，去掉 `encode_binary_header` 的临时 Vec 分配及复制；
+  JSON 请求编码路径保持原实现，二进制字节布局/业务语义不变。
+- 同一确定性响应编码微基准（300 万次，5 次中位）：2.19.146 为 44.36ns/次，
+  候选 41.88ns/次（约 -5.6%；相比 2.19.146 前的 155.29ns 约 -73.0%）。
+- `mq-protocol` 24 passed、真实 broker `client_e2e` 1 passed；sync>13k 仍未稳定达到。
+
 ## 2.19.146 — 2026-12-25 (tag `v2.19.146`)
 
 - 采纳单缓冲 binary header 编码：extFields 直接在 header Vec 预留长度并追加，

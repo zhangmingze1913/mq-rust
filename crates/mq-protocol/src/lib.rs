@@ -193,12 +193,11 @@ impl RemotingCommand {
     }
 
     pub fn encode(&self) -> Result<BytesMut> {
-        let header = if self.serialize_type == 1 {
-            encode_binary_header(self)?
-        } else {
-            serde_json::to_vec(self)
-                .map_err(|e| MqError::Protocol(format!("encode remoting header: {e}")))?
-        };
+        if self.serialize_type == 1 {
+            return encode_binary_frame(self);
+        }
+        let header = serde_json::to_vec(self)
+            .map_err(|e| MqError::Protocol(format!("encode remoting header: {e}")))?;
         Ok(encode_frame_with_type(
             &header,
             &self.body,
@@ -255,10 +254,15 @@ fn language_name(code: u8) -> &'static str {
     }
 }
 
-fn encode_binary_header(cmd: &RemotingCommand) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(256);
+fn encode_binary_frame(cmd: &RemotingCommand) -> Result<BytesMut> {
+    // Reserve total-length, header-length/type, and extFields length slots so
+    // the complete response frame is built in a single buffer with no
+    // intermediate header Vec or final header copy.
+    let mut out = BytesMut::with_capacity(256 + cmd.body.len());
+    out.put_i32(0);
+    out.put_i32(0);
     out.extend_from_slice(&(cmd.code as i16).to_be_bytes());
-    out.push(language_code(&cmd.language));
+    out.put_u8(language_code(&cmd.language));
     out.extend_from_slice(&(cmd.version as i16).to_be_bytes());
     out.extend_from_slice(&cmd.opaque.to_be_bytes());
     out.extend_from_slice(&cmd.flag.to_be_bytes());
@@ -266,8 +270,6 @@ fn encode_binary_header(cmd: &RemotingCommand) -> Result<Vec<u8>> {
     out.extend_from_slice(&(remark.len() as i32).to_be_bytes());
     out.extend_from_slice(remark.as_bytes());
 
-    // Reserve the extFields length in place, then append fields directly to
-    // the header buffer. This avoids a second growing Vec and its final copy.
     let ext_len_pos = out.len();
     out.extend_from_slice(&0i32.to_be_bytes());
     if let Some(fields) = &cmd.ext_fields {
@@ -286,6 +288,15 @@ fn encode_binary_header(cmd: &RemotingCommand) -> Result<Vec<u8>> {
     let ext_len = i32::try_from(out.len() - ext_len_pos - 4)
         .map_err(|_| MqError::Protocol("ext field too large".into()))?;
     out[ext_len_pos..ext_len_pos + 4].copy_from_slice(&ext_len.to_be_bytes());
+    let header_len = i32::try_from(out.len() - 8)
+        .map_err(|_| MqError::Protocol("header too large".into()))?;
+    let header_field =
+        (((cmd.serialize_type as i32) & 0xFF) << 24) | (header_len & 0x00FF_FFFF);
+    out[4..8].copy_from_slice(&header_field.to_be_bytes());
+    out.extend_from_slice(&cmd.body);
+    let total_len = i32::try_from(out.len() - 4)
+        .map_err(|_| MqError::Protocol("frame too large".into()))?;
+    out[0..4].copy_from_slice(&total_len.to_be_bytes());
     Ok(out)
 }
 
