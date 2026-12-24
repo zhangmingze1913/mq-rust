@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.19.145 — 2026-12-25 (tag `v2.19.145`)
+
+- WSL 内存重置后，用官方 GitHub Rust 客户端对 2.19.142 累计业务代码重跑
+  100k/64 并发/1 KiB：send 12,271 TPS、ok=100000 failed=0；recv 2,699 TPS、
+  got/unique/acked=100000，passed=true。
+- 本轮无业务代码改动；sync>13k 仍未稳定达成，目标 active。
+
 ## 2.19.144 — 2026-12-25 (tag `v2.19.144`)
 
 - WSL 完整重置释放内存（可用 0.65GB→7.6GB）后复查单缓冲 binary header 候选；

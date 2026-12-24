@@ -1103,3 +1103,17 @@ admin 配置生效。
     此时宿主可用内存仍为 6.65GB；
 - 保守起见候选继续回退，业务代码保持 2.19.142；sync>13k 尚未稳定达成，
   目标 active。
+
+## 80. 2.19.145 官方 Rust 客户端 100k/64 高并发回归
+
+- 宿主内存从 2.03GB 完整 WSL 重置恢复到 9.13GB；Kiri 引擎启动后以 Windows 侧
+  `wsl -d kiri -- sleep` 进程保活，清理客户端与 broker 容器/store 后，
+  以官方 GitHub Rust 客户端对 2.19.142 累计业务代码跑明文 gRPC、1KiB、100k/64：
+  - send：`ok=100000 failed=0 ms=8149 tps=12271`；
+  - recv：`got=100000 unique=100000 expected=100000 acked=100000 ms=37047 tps=2699`；
+  - `RUST_STRESS_RESULT passed=true`；
+- 与 2.19.131 同规模记录（send 9,537、recv 2,831 TPS）相比，本次 send 较高、
+  recv 较低；宿主窗口不同，不作同机 A/B 或性能回退结论；端到端发送失败 0、
+  unique/ACK 均 100,000 已确认；
+- 本轮仅做回归验证与版本文档更新，无业务代码改动；业务代码保持 2.19.142；
+  标准 Java 套件 sync>13k 尚未稳定达成，目标 active。
