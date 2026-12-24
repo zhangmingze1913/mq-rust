@@ -8,7 +8,7 @@
 > messages, **three-replica Broker Raft replication**, a three-replica TC
 > (transaction coordinator), Kubernetes assets and observability.
 
-- **Version**: `2.19.129` (2.x GA; 5.5.1 surface in [docs/251](docs/251-2.19.129-发布说明.md); 1.0.0 history in [docs/32](docs/32-1.0-checklist.md))
+- **Version**: `2.19.130` (2.x GA; 5.5.1 surface in [docs/252](docs/252-2.19.130-发布说明.md); 1.0.0 history in [docs/32](docs/32-1.0-checklist.md))
 - **Tests**: `cargo test --workspace` → **471 passed / 0 failed**; fmt/clippy clean
 - **Client matrices**: official 4.9.8 Remoting **38/38**, 5.5.1 Remoting **38/38**;
   official 5.2.2 gRPC **8/8**, RocketMQ 5.5.1's gRPC client 5.0.5 **8/8** (lite skipped on 5.0.5)
@@ -17,14 +17,20 @@
   three-node kind with required anti-affinity and PVC catch-up validated
 - **Acceptance**: `scripts/acceptance.sh quick|full|docker`; quick covers the gate,
   4.x/5.x SDKs, lazy startup and the admin smoke
-- **Performance (clean re-runs)**: on 2.19.129 the host was slow, standard suite async
-  medians were **20,032–21,441 TPS**, sync **7,120–9,515** (fail=0); the same code
-  measured async **25,536** / sync **11,501** in the 2.19.81/82 clean run
-  (see [docs/117 §23/§30](docs/117-gRPC并发CQ顺序与全链路压测.md));
+- **Performance (clean re-runs)**: 2.19.130 keeps the 2.19.129 business code. The best
+  clean Kiri standard suite this round measured async **28,297 TPS**, sync **10,947 TPS**
+  (fail=0): async crossed 28k once, while sync remains below the >13k gate. Under later
+  host drift the same code measured roughly 14k–25k async and 5.7k–9.5k sync. Async
+  index-log, inline writer, mmap CommitLog and connection-level batching candidates were
+  all reverted after interleaved A/B showed no gain
+  (see [docs/117 §66](docs/117-gRPC并发CQ顺序与全链路压测.md));
   Java 5.2.2 Perf5 same-host comparison ([docs/114](docs/114-多语言客户端验证.md)): mq-rs send
   4,679 / recv 1,914 TPS vs official 5.5.1 proxy send 2,312–2,345 / recv 657–690 TPS;
   historical R929 comparison and cluster numbers in §8/docs/39
-- **Repository**: `zhangmingze1913/mq-rust` (`main`), version `2.19.129` (tag/release `v2.19.129`; the tag
+- **Official GitHub Rust client**: source at `apache/rocketmq-clients@4dc481d` passed
+  100/100 sends, 100 unique receives and ACK against mq-rust plaintext gRPC
+  ([docs/114 §8](docs/114-多语言客户端验证.md))
+- **Repository**: `zhangmingze1913/mq-rust` (`main`), version `2.19.130` (tag/release `v2.19.130`; the tag
   is created by the release process)
 - **Current facts**: the version/test count come from this file, [docs/20](docs/20-交付索引.md)
   and the latest release notes; older numbers in historical release/audit/benchmark docs are snapshots.
@@ -146,7 +152,7 @@ Design docs: [00-project overview](docs/00-项目总览.md), [06-technical archi
 ### 4.1 Docker Compose
 
 ```bash
-docker build -f deploy/Dockerfile -t mq-rust:2.19.129 .
+docker build -f deploy/Dockerfile -t mq-rust:2.19.130 .
 docker compose -f deploy/docker-compose.lite.yml up -d   # namesrv + broker + 3×TC
 ```
 
@@ -277,7 +283,7 @@ Admin port (`--admin-listen`) and metrics port (`--metrics-listen`):
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /version` | `{"service":"mq-broker","version":"2.19.129"}` |
+| `GET /version` | `{"service":"mq-broker","version":"2.19.130"}` |
 | `GET /health` / `GET /ready` | liveness / readiness (`/ready` returns 200 only on the leader) |
 | `GET /stats` | broker statistics, topic detail, consumer statistics |
 | `GET /replica` | replication/ACK state |
@@ -369,7 +375,7 @@ Cluster (3 brokers + namesrv, fixed CPUs, performance mode
 | Cluster default durability/throughput | default interval=0 durable mode about 70 sync TPS; high performance needs an explicit 10 ms flush window (host power loss can lose that window) |
 | p999 | occasional cluster spikes ≤1.4 s (writeback jitter), no failures observed; long-run p99 meets the gate |
 | Kubernetes | three-node kind + required anti-affinity + local-path PVC validated; adjust StorageClass and anti-affinity for production |
-| Version | `2.19.129` (see [docs/251](docs/251-2.19.129-发布说明.md)) |
+| Version | `2.19.130` (see [docs/252](docs/252-2.19.130-发布说明.md)) |
 
 ## 10. Repository layout
 
@@ -425,7 +431,7 @@ optimization, cluster replication/connection pooling, p999 tuning, business-accu
 drills, kind/PVC validation and the 1.0 release. Round evidence: `docs/rounds/` and
 [docs/49-history index](docs/49-历史轮次索引.md).
 
-The project released 1.0.0 against the four gates in docs/32; the current version is **2.19.129** (5.5.1 surface in [docs/251](docs/251-2.19.129-发布说明.md)). Two operational
+The project released 1.0.0 against the four gates in docs/32; the current version is **2.19.130** (5.5.1 surface in [docs/252](docs/252-2.19.130-发布说明.md)). Two operational
 notes belong in the release notes: broker readiness uses TCP 10921 (`/ready` is a
 leader-only probe), and the cluster performance mode requires
 `MQ_RAFT_FSYNC_INTERVAL_MS=10` (the default durable mode is about 70 sync TPS).

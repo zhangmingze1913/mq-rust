@@ -831,3 +831,28 @@ admin 配置生效。
   仍可能受宿主波动影响）；采纳 `append.rs` 该改动作为新的优化基线以先满足 async 门槛，
   下一阶段重点补齐 sync>13k；
 - 变更仍保持消息顺序、physical_offset/CRC 语义不变。
+
+## 66. 2.19.130 Kiri 干净复测、官方 Rust 客户端与 A/B 回放
+
+- 2.19.130 业务代码与 2.19.129 相同；本轮清理 Kiri 旧容器/存储、重启 WSL+Kiri 引擎后，
+  用原始 Java 标准压测 jar 重测（20k 预热 + 3×async 50k + 3×sync 20k，8 线程、1 KiB）：
+  - 最佳干净一轮：async 28,297 / 29,586 / 27,778（中位 **28,297**），
+    sync 11,648 / 10,947 / 9,833（中位 **10,947**），failed=0；
+  - 后续同宿主持续降速（同一 HEAD 可见 async 14k–25k、sync 5.7k–9.5k），故单次结果不作
+    完成门槛依据；async 本轮达标一次，sync 仍未达 >13k，目标 active。
+- 新增/复核官方 GitHub Rust 客户端：`apache/rocketmq-clients@4dc481d` 的 `rust/` 源码
+  作为 path 依赖编译，Kiri 干净 broker 明文 gRPC 上 100/100 发送、100 唯一接收并 ACK，
+  明细见 [docs/114 §8](114-多语言客户端验证.md)。
+- 本轮逐项回放但**无收益并已回退**（均先清理 Kiri 容器/broker store/客户端日志）：
+  - 单条 SEND 的 index-log 入有界 worker：暖条件约 async 21.0k/sync 8.0k 对 HEAD
+    约 21.6k/8.8k；新增线程未抵消写锁收益，sync p50 约 440→510µs；
+  - inline writer（去掉每连接 writer task）：探针 sync 约 7.1k 对邻近 HEAD 约 7.7k；
+  - CommitLog mmap 写：两轮交替均未超过 HEAD（候选 async 约 17k、sync 约 7.4k；
+    对照第一轮 async 22.6k/sync 7.65k，宿主同时漂移）；
+  - 连接级 SEND 批处理：50k async 确认触发 18,852 个 `phase_batches`（平均批仅 2.65 条），
+    但 append_batch 注册/索引开销抵消合并写，r1 async 中位约 15.4k 对 HEAD 21.2k，
+    sync 无改善，已完整回退；
+  - `MQ_TOKIO_WORKERS=4`（r1 async 18.8k 对 25.0k）、1 MiB TCP 缓冲、关闭 trace 的
+    系统探针均无稳定正收益，未改代码/默认配置。
+- 提醒：压测 Java 4.9.8 客户端偶发在打印结果后因非守护调度线程不退出；装置只在该完整
+  JSON 结果行出现后终止 JVM，并在下次测试前清理残留进程、临时目录与客户端日志。

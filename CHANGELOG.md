@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.19.130 — 2026-12-25 (tag `v2.19.130`)
+
+- 官方 GitHub Rust 客户端 `apache/rocketmq-clients@4dc481d` 在 Kiri 明文 gRPC 上通过
+  100/100 发送、100 条唯一接收与 ACK。
+- Kiri 干净标准套件最佳复测 async 中位 28,297、sync 中位 10,947（fail=0）；async
+  本轮达到 >28k，sync 仍未达 >13k，目标 active。
+- async index-log、inline writer、mmap CommitLog、连接级批处理、worker/缓冲调参均未在
+  交错 A/B 中证明收益，全部回退；无业务代码改动。
+
 ## 2.19.129 — 2026-12-21 (tag `v2.19.129`)
 
 - Kiri 交替 A/B 采纳 encode-outside-lock：async 中位 28,992（>28k）、sync 10,802；继续优化 sync。
