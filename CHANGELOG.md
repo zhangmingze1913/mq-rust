@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.19.143 — 2026-12-25 (tag `v2.19.143`)
+
+- 重测单缓冲 binary header 编码候选（extFields 直接追加 header、去掉临时 Vec 与复制）；
+  protocol 24 tests 通过，但宿主严重降速波动，A/B 未显示可靠双指标收益，已回退；
+  无业务代码改动，保持 2.19.142。
+- sync>13k 仍未稳定达成，目标 active。
+
 ## 2.19.142 — 2026-12-25 (tag `v2.19.142`)
 
 - `RemotingCommand.language` 改为 `Cow<'static, str>`：binary 请求解码与默认
