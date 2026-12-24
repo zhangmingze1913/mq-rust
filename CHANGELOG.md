@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.19.139 — 2026-12-25 (tag `v2.19.139`)
+
+- 隔离重测 TraceEvent.topic 共享 `Arc<str>` + 有界 topic interner 候选；5 个 trace 单测通过，
+  但 fresh-VM 两轮 async/sync 均低于对照，已回退 trace 与 serde rc 改动；无业务代码改动。
+- 业务代码保持 2.19.135，sync>13k 仍未稳定达成，目标 active。
+
 ## 2.19.138 — 2026-12-25 (tag `v2.19.138`)
 
 - 隔离 fresh-VM 重测有界响应写合并（最多 64 条/64 KiB）与 produce 统计缓存两项候选；
