@@ -856,3 +856,34 @@ admin 配置生效。
     系统探针均无稳定正收益，未改代码/默认配置。
 - 提醒：压测 Java 4.9.8 客户端偶发在打印结果后因非守护调度线程不退出；装置只在该完整
   JSON 结果行出现后终止 JVM，并在下次测试前清理残留进程、临时目录与客户端日志。
+- **更正（2.19.132）**：后查发现上述 inline writer、mmap CommitLog、连接级批处理
+  三项构建复用了临时编译目录，混入了先前候选的 `store/mod.rs`、`store/append.rs`
+  或 `mq-store/lib.rs`，因此三项 A/B 结果作废，不能作为“无收益”的最终结论；后续
+  必须用每次从 HEAD 重新提取源码的隔离构建重测。idxlog、worker、TCP 缓冲、trace
+  探针和官方客户端结果不受该问题影响。
+
+## 67. 2.19.132 保留 Remoting binary 响应编码并四轮交错 A/B
+
+- 根因：`RemotingCommand::response` 自 2.19.127 起默认 `serialize_type=1`（binary
+  头），但 `handle_connection` 在收到请求后无条件 `resp.serialize_type = request.serialize_type`。
+  Java 4.9.8 请求为 JSON(0)，于是响应实际又变回 JSON，抵消协议层优化；
+- 修复：新增 `keep_response_encoding`，仅当响应本身为 JSON(0) 时镜像请求类型；显式
+  binary(1) 响应保持 binary。主循环与 PULL 异步响应路径共用该 helper，并增加单元测试
+  验证 binary 不被降级、旧 JSON 响应仍按原逻辑镜像；
+- 隔离构建：每次从 `git archive HEAD` 重新提取完整临时源码树，只叠加该候选修改过的
+  `server.rs`；避免前轮临时源码残留污染结果；
+- Kiri 四轮交错 A/B（每轮 clean namesrv/broker，20k 预热 + 3×async 50k +
+  3×sync 20k，8 线程、1 KiB、queues=4），逐轮中位：
+
+| 轮次 | HEAD async / sync | binaryresp async / sync | async / sync 变化 |
+|---|---:|---:|---:|
+| 1（对照先） | 16,218 / 6,588 | 17,271 / 6,707 | +6.5% / +1.8% |
+| 2（候选先） | 13,620 / 5,579 | 18,025 / 6,315 | +32.3% / +13.2% |
+| 3（对照先） | 14,806 / 5,879 | 19,670 / 7,383 | +32.9% / +25.6% |
+| 4（候选先） | 16,667 / 6,821 | 19,493 / 6,935 | +17.0% / +1.7% |
+
+- 8 次套件 `failed=0`，共 230k×4=920k 次发送验证 Java 4.9.8 可正常解码 binary 响应；
+  候选 12 个 async 样本中位 18,499（HEAD 15,229），sync 样本中位 6,732（HEAD 6,337）；
+  四轮共 8 个候选/对照指标全部方向一致，采纳该修复；
+- 当前宿主降速下绝对值仍低于 async>28k/sync>13k 门槛（例如候选 async 16.4k–20.1k、
+  sync 6.3k–7.7k），因此继续优化，目标保持 active。

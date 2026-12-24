@@ -1359,7 +1359,7 @@ where
                 tokio::spawn(async move {
                     match handle_command(cmd, &config, &tx, peer, principal.as_deref()).await {
                         Ok(Some(mut resp)) => {
-                            resp.serialize_type = serialize_type;
+                            keep_response_encoding(&mut resp, serialize_type);
                             let _ = tx.send(resp);
                         }
                         Ok(None) => {}
@@ -1376,13 +1376,21 @@ where
             };
             if !oneway {
                 if let Some(mut resp) = resp {
-                    resp.serialize_type = serialize_type;
+                    keep_response_encoding(&mut resp, serialize_type);
                     tx.send(resp).map_err(|_| {
                         std::io::Error::new(std::io::ErrorKind::BrokenPipe, "writer closed")
                     })?;
                 }
             }
         }
+    }
+}
+
+/// Preserve an explicitly binary response (serialize_type == 1). Older
+/// JSON-constructed responses still mirror the request encoding as before.
+fn keep_response_encoding(resp: &mut RemotingCommand, request_serialize_type: u8) {
+    if resp.serialize_type == 0 {
+        resp.serialize_type = request_serialize_type;
     }
 }
 
@@ -7267,6 +7275,22 @@ mod tests {
     use super::{delay_level_ms, tag_matches};
     use std::sync::Arc;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn binary_response_is_not_downgraded_to_json_request() {
+        let mut resp = mq_protocol::RemotingCommand::response(
+            mq_protocol::response_code::SUCCESS,
+            7,
+        );
+        assert_eq!(resp.serialize_type, 1);
+        super::keep_response_encoding(&mut resp, 0);
+        assert_eq!(resp.serialize_type, 1);
+
+        let mut legacy_json = mq_protocol::RemotingCommand::request(0, 1);
+        legacy_json.serialize_type = 0;
+        super::keep_response_encoding(&mut legacy_json, 1);
+        assert_eq!(legacy_json.serialize_type, 1);
+    }
 
     #[test]
     fn tag_filter_matches_expression() {
