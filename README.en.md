@@ -8,7 +8,7 @@
 > messages, **three-replica Broker Raft replication**, a three-replica TC
 > (transaction coordinator), Kubernetes assets and observability.
 
-- **Version**: `2.19.139` (2.x GA; 5.5.1 surface in [docs/261](docs/261-2.19.139-发布说明.md); 1.0.0 history in [docs/32](docs/32-1.0-checklist.md))
+- **Version**: `2.19.140` (2.x GA; 5.5.1 surface in [docs/262](docs/262-2.19.140-发布说明.md); 1.0.0 history in [docs/32](docs/32-1.0-checklist.md))
 - **Tests**: `cargo test --workspace` → **471 passed / 0 failed**; fmt/clippy clean
 - **Client matrices**: official 4.9.8 Remoting **38/38**, 5.5.1 Remoting **38/38**;
   official 5.2.2 gRPC **8/8**, RocketMQ 5.5.1's gRPC client 5.0.5 **8/8** (lite skipped on 5.0.5)
@@ -17,7 +17,7 @@
   three-node kind with required anti-affinity and PVC catch-up validated
 - **Acceptance**: `scripts/acceptance.sh quick|full|docker`; quick covers the gate,
   4.x/5.x SDKs, lazy startup and the admin smoke
-- **Performance (clean re-runs)**: 2.19.139 adopts the remoting binary-response encoding
+- **Performance (clean re-runs)**: 2.19.140 adopts the remoting binary-response encoding
   fix: the protocol layer already defaulted responses to binary, but the connection
   forced them back to the request encoding, cancelling the optimization. Across four
   interleaved Kiri A/B rounds every candidate async and sync median beat its paired HEAD;
@@ -45,8 +45,10 @@
   engine from auto-sleeping during long suites. Release 2.19.138 re-tested response
   write coalescing; sync was lower than control in both fresh-VM rounds and it was
   reverted. Release 2.19.139 re-tested a shared trace-topic interner; async and sync
-  were lower than control in both fresh-VM rounds, so it was reverted too. Business
-  code remains 2.19.135.
+  were lower than control in both fresh-VM rounds, so it was reverted too. Release
+  2.19.140 re-tested response coalescing with a zero-copy lone-reply path; the two
+  rounds still did not show a stable win on both metrics and it was reverted.
+  Business code remains 2.19.135.
   Java 5.2.2 Perf5 same-host comparison ([docs/114](docs/114-多语言客户端验证.md)): mq-rs send
   4,679 / recv 1,914 TPS vs official 5.5.1 proxy send 2,312–2,345 / recv 657–690 TPS;
   historical R929 comparison and cluster numbers in §8/docs/39
@@ -55,7 +57,7 @@
   **10,198 send TPS**, 100k at 64 concurrency measured **9,537 send TPS**; both runs
   received every unique message and ACKed it with failed=0
   ([docs/114 §8/§9](docs/114-多语言客户端验证.md))
-- **Repository**: `zhangmingze1913/mq-rust` (`main`), version `2.19.139` (tag/release `v2.19.139`; the tag
+- **Repository**: `zhangmingze1913/mq-rust` (`main`), version `2.19.140` (tag/release `v2.19.140`; the tag
   is created by the release process)
 - **Current facts**: the version/test count come from this file, [docs/20](docs/20-交付索引.md)
   and the latest release notes; older numbers in historical release/audit/benchmark docs are snapshots.
@@ -177,7 +179,7 @@ Design docs: [00-project overview](docs/00-项目总览.md), [06-technical archi
 ### 4.1 Docker Compose
 
 ```bash
-docker build -f deploy/Dockerfile -t mq-rust:2.19.139 .
+docker build -f deploy/Dockerfile -t mq-rust:2.19.140 .
 docker compose -f deploy/docker-compose.lite.yml up -d   # namesrv + broker + 3×TC
 ```
 
@@ -308,7 +310,7 @@ Admin port (`--admin-listen`) and metrics port (`--metrics-listen`):
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /version` | `{"service":"mq-broker","version":"2.19.139"}` |
+| `GET /version` | `{"service":"mq-broker","version":"2.19.140"}` |
 | `GET /health` / `GET /ready` | liveness / readiness (`/ready` returns 200 only on the leader) |
 | `GET /stats` | broker statistics, topic detail, consumer statistics |
 | `GET /replica` | replication/ACK state |
@@ -400,7 +402,7 @@ Cluster (3 brokers + namesrv, fixed CPUs, performance mode
 | Cluster default durability/throughput | default interval=0 durable mode about 70 sync TPS; high performance needs an explicit 10 ms flush window (host power loss can lose that window) |
 | p999 | occasional cluster spikes ≤1.4 s (writeback jitter), no failures observed; long-run p99 meets the gate |
 | Kubernetes | three-node kind + required anti-affinity + local-path PVC validated; adjust StorageClass and anti-affinity for production |
-| Version | `2.19.139` (see [docs/261](docs/261-2.19.139-发布说明.md)) |
+| Version | `2.19.140` (see [docs/262](docs/262-2.19.140-发布说明.md)) |
 
 ## 10. Repository layout
 
@@ -456,7 +458,7 @@ optimization, cluster replication/connection pooling, p999 tuning, business-accu
 drills, kind/PVC validation and the 1.0 release. Round evidence: `docs/rounds/` and
 [docs/49-history index](docs/49-历史轮次索引.md).
 
-The project released 1.0.0 against the four gates in docs/32; the current version is **2.19.139** (5.5.1 surface in [docs/261](docs/261-2.19.139-发布说明.md)). Two operational
+The project released 1.0.0 against the four gates in docs/32; the current version is **2.19.140** (5.5.1 surface in [docs/262](docs/262-2.19.140-发布说明.md)). Two operational
 notes belong in the release notes: broker readiness uses TCP 10921 (`/ready` is a
 leader-only probe), and the cluster performance mode requires
 `MQ_RAFT_FSYNC_INTERVAL_MS=10` (the default durable mode is about 70 sync TPS).
