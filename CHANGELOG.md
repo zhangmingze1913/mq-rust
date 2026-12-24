@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.19.133 — 2026-12-25 (tag `v2.19.133`)
+
+- 以每轮从 HEAD 重新提取源码的隔离构建、并在每个变体前完整重置 WSL/Kiri 的 fresh-VM A/B，
+  重测 mmap CommitLog、同线程 index-log 写缓冲、单缓冲 binary 帧编码、inline writer；
+  四项均未获得稳定双指标收益，全部回退，无业务代码改动。
+- 记录宿主内存/漂移与失败套件剔除规则；一次完整 WSL 重置后的 2.19.132 基线达到
+  async 30,637 / sync 12,085，但未能稳定越过 sync>13k，目标 active。
+
 ## 2.19.132 — 2026-12-25 (tag `v2.19.132`)
 
 - 修复 Remoting 响应编码被覆盖：保留协议层显式 binary(1) 响应，仅对 JSON(0) 构造的响应

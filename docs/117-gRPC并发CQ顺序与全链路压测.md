@@ -887,3 +887,28 @@ admin 配置生效。
   四轮共 8 个候选/对照指标全部方向一致，采纳该修复；
 - 当前宿主降速下绝对值仍低于 async>28k/sync>13k 门槛（例如候选 async 16.4k–20.1k、
   sync 6.3k–7.7k），因此继续优化，目标保持 active。
+
+## 68. 2.19.133 隔离重测四项候选与 fresh-VM A/B 方法
+
+- 背景：2.19.132 后发现宿主可用内存一度仅 0.84 GB，且 Kiri 引擎会在空闲或内存压力下
+  中途停止；平台曾出现 `ok=443 failed=19,557` 的整轮失败，根因是引擎停止、broker
+  退出而非候选编码错误。此类非零失败或非 READY 的套件一律作废；
+- 隔离构建：`build_variant.sh` 每轮先 `git archive HEAD` 到全新临时源码树，再只叠加
+  候选明确修改的文件，避免 2.19.130 的旧临时文件污染；必要时每个变体前执行
+  `wsl --shutdown` → `kiri engine start` → 启动 keepalive → clean 容器/store；
+- 本轮候选均未达到“async 与 sync 稳定正向、零失败”的采纳标准，全部保持回退：
+  - **mmap CommitLog**：服务端阶段计时 append 约 70µs→48µs，但端到端前两轮 sync
+    -0.6%/-9.3%、后两轮 sync -2.6%/-3.6%，async 也多为负；判定为把 pwrite 成本转移成
+    页错误/回写成本，未采纳；
+  - **同线程 index-log 写缓冲（128 条/批）**：新增单条 SEND 的 sync/drop flush 恢复
+    单测通过；fresh-VM 两轮 async -9.5%/-7.0%，sync -1.0%/+1.4%，无稳定收益，回退；
+  - **单缓冲 binary 帧编码**：23 个 mq-protocol 测试通过；四轮普通 A/B 的 sync 都高于
+    同轮对照，但 async 方向不一致；宿主重置后 async 约 20.1k/19.5k 对基线 30.6k/21.7k，
+    未采纳；
+  - **inline writer（去掉每连接 writer task）**：fresh-VM 两轮 async -7.6%/-4.2%，
+    sync -6.2%/+16.7%，未采纳。
+- 宿主观察：完整 `wsl --shutdown` 后可用内存由 0.84 GB 恢复到约 7.26 GB，2.19.132
+  基线有一次 async 30,637 / 3×sync 11,827/12,085/12,180（中位 12,085），另有
+  30,358 / 11,468；但后续同机再次漂移，fresh-VM 配对基线多为 async 约 19k–22k、
+  sync 约 7k–9k。单次高峰不能替代稳定门槛，目标保持 active。
+- 当前业务代码仍为 2.19.132 的 binary-response 修复；2.19.133 仅记录验证结果与回退。
