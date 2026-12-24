@@ -3,11 +3,12 @@
 use bytes::Bytes;
 use mq_protocol::message::{new_msg_id, StoredMessage};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -16,7 +17,7 @@ use crate::store::BrokerStore;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TraceEvent {
-    pub event: String,
+    pub event: Cow<'static, str>,
     pub msg_id: String,
     pub topic: String,
     pub queue_id: i32,
@@ -165,6 +166,7 @@ pub struct TraceLog {
     sample: u32,
     seq: AtomicU64,
     enabled: bool,
+    persist_enabled: AtomicBool,
     topic_store: Mutex<Option<Arc<BrokerStore>>>,
 }
 
@@ -177,6 +179,7 @@ impl TraceLog {
             sample: 1,
             seq: AtomicU64::new(0),
             enabled: true,
+            persist_enabled: AtomicBool::new(false),
             topic_store: Mutex::new(None),
         }
     }
@@ -190,6 +193,7 @@ impl TraceLog {
             sample: 1,
             seq: AtomicU64::new(0),
             enabled: false,
+            persist_enabled: AtomicBool::new(false),
             topic_store: Mutex::new(None),
         }
     }
@@ -241,6 +245,7 @@ impl TraceLog {
             sample: sample.max(1),
             seq: AtomicU64::new(0),
             enabled: true,
+            persist_enabled: AtomicBool::new(false),
             topic_store: Mutex::new(None),
         })
     }
@@ -248,6 +253,7 @@ impl TraceLog {
     /// Mirror trace events into `RMQ_SYS_TRACE_TOPIC`.
     pub fn attach_store(&self, store: Arc<BrokerStore>) {
         *self.topic_store.lock().unwrap() = Some(store);
+        self.persist_enabled.store(true, Ordering::Release);
     }
 
     fn persist_topic(&self, event: &TraceEvent) {
@@ -285,7 +291,7 @@ impl TraceLog {
 
     pub fn record(
         &self,
-        event: impl Into<String>,
+        event: impl Into<Cow<'static, str>>,
         topic: &str,
         queue_id: i32,
         queue_offset: i64,
@@ -320,7 +326,9 @@ impl TraceLog {
                 }
             }
         }
-        self.persist_topic(&event);
+        if self.persist_enabled.load(Ordering::Acquire) {
+            self.persist_topic(&event);
+        }
         let mut events = self.events.lock().unwrap();
         if events.len() >= self.capacity {
             events.pop_front();
@@ -347,17 +355,17 @@ impl TraceLog {
         if context.trace_beans.is_empty() {
             return false;
         }
-        let event = match context.trace_type.as_str() {
-            "Pub" => "send",
-            "Sub" => "consume",
-            "Store" => "store",
-            "EndTransaction" => "end_transaction",
-            "Recall" => "recall",
-            other => other,
+        let event: Cow<'static, str> = match context.trace_type.as_str() {
+            "Pub" => Cow::Borrowed("send"),
+            "Sub" => Cow::Borrowed("consume"),
+            "Store" => Cow::Borrowed("store"),
+            "EndTransaction" => Cow::Borrowed("end_transaction"),
+            "Recall" => Cow::Borrowed("recall"),
+            other => Cow::Owned(other.to_string()),
         };
         for bean in &context.trace_beans {
             self.record(
-                event,
+                event.clone(),
                 &bean.topic,
                 0,
                 0,

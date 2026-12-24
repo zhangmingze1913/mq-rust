@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.19.135 — 2026-12-25 (tag `v2.19.135`)
+
+- Trace 热路径：`TraceEvent.event` 改为 `Cow<'static, str>`，固定事件名直接借用静态字符串；
+  新增 `persist_enabled` 原子标志，未 attach trace store 时跳过持久化 Mutex；挂载语义不变。
+- fresh-VM 两轮 A/B：候选 6 样本中位 async 20,679 对 20,492（+0.9%），sync 8,666 对
+  7,770（+11.5%），全部 failed=0；broker 库测试 95 passed（含 5 个 trace 测试）。
+- 同步补齐 Kiri Docker API keepalive，消除长测中引擎自动休眠；sync>13k 仍未稳定达标，目标 active。
+
 ## 2.19.134 — 2026-12-25 (tag `v2.19.134`)
 
 - 新增 `SendMessageFields` 轻量 SEND 解析器，broker 热路径不再每条消息克隆未使用的

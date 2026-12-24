@@ -936,3 +936,25 @@ admin 配置生效。
     不把它宣称为已补齐 sync 门槛；
   - 验证：`mq-protocol` 24 passed（含新增一致性测试）、`mq-broker --lib` 95 passed、
     `client_e2e` 1 passed，4 个 fresh-VM 标准套件均零失败。
+
+## 70. 2.19.135 Trace 热路径去分配与锁定 + Docker API keepalive
+
+- **Kiri keepalive 修复**：发现 Kiri 引擎自动休眠由 Docker API 空闲驱动，仅 `setsid sleep`
+  不能阻止长测中途停止。`kiri_start.sh` 增加 detached `while :; do docker ps; sleep 2; done`
+  后台循环存活于 Kiri 发行版内；此后 fresh-VM A/B（每个变体 `wsl --shutdown` → engine
+  start → clean → suite）四轮均完整结束，不再出现引擎休眠导致的批量失败。
+- **Trace 热路径（采纳）**：
+  - `TraceEvent.event` 从 `String` 改为 `Cow<'static, str>`；`record` 接受
+    `impl Into<Cow<'static, str>>`，`"send"` 等静态字面量不再每消息分配 String；
+  - `TraceLog` 新增 `persist_enabled: AtomicBool`，`attach_store` 时 Release 置 true；
+    `record` 先 Acquire 检查，默认未挂载 trace topic 时完全跳过持久化 Mutex 及 clone；
+    挂载后的镜像持久化语义保持（trace_topic 测试通过）；
+  - 动态 TraceContext 事件名转为 owned `Cow`，5 个 trace 单测与 broker lib 95 tests 通过；
+  - fresh-VM 两轮 A/B（对照 2.19.134），候选 6 个样本中位：
+    - async **20,679** 对 **20,492**（+0.9%）；每轮配对中位 +0.7% / +12.6%；
+    - sync **8,666** 对 **7,770**（+11.5%）；每轮配对中位 +4.7% / +11.5%；
+    - 两轮候选 6 个套件全部 failed=0；采纳该改动。
+  - 绝对值仍受宿主快慢窗口影响（本轮候选 async 20.1k–23.0k、sync 8.3k–9.2k），
+    sync>13k 尚未稳定达到，目标保持 active。
+- 未采纳：在 2.19.134 基础上将轻量 SEND 解析进一步改为单趟 BTreeMap 遍历的
+  `sendparse2`，fresh-VM 两轮吞吐无改善，已回退；保留 2.19.134 的分字段轻量解析。
