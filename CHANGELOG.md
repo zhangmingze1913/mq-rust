@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.19.153 — 2026-12-25 (tag `v2.19.153`)
+
+- 用官方 GitHub Rust 客户端对累计业务代码 2.19.152 重跑 20k/32 并发/1 KiB：
+  send 13,422 TPS（ok=20000, failed=0）、recv 4,325 TPS（unique/ACK=20000），
+  passed=true；与 2.19.141 同规模 13,063/4,393 基本一致，gRPC 无回归。
+- 无业务代码改动，sync>13k 仍未稳定达到，目标 active。
+
 ## 2.19.152 — 2026-12-25 (tag `v2.19.152`)
 
 - JSON fast SEND 的 extFields 改为自定义反序列化的单个 `Vec<(&str,Cow<str>)>`：

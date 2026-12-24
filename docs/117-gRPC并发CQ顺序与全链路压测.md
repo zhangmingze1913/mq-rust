@@ -1256,3 +1256,15 @@ admin 配置生效。
     相对2.19.151 BTreeMap fast 的1379.20ns再降约 **19.3%**；
 - 该改动不新增锁，仅替换借用 extFields 容器，采纳为 2.19.152；
   标准 Java 套件 sync>13k 尚未稳定达到，目标保持 active。
+
+## 88. 2.19.153 官方 Rust 客户端在累计 2.19.152 上的回归
+
+- 测试前清理 Ubuntu 客户端日志与 Kiri 旧容器/store，在同一命令内启动 Windows 侧
+  `wsl -d kiri -- sleep 600` keepalive，broker 启用明文 gRPC 18081；
+- 官方 pin `apache/rocketmq-clients@4dc481dc...`，20,000条/32并发/1KiB：
+  - send：ok=20000, failed=0, ms=1490, **tps=13422**；
+  - recv：got=20000, unique=20000, expected=20000, acked=20000, ms=4624, **tps=4325**；
+  - `RUST_STRESS_RESULT passed=true`；
+- 对比2.19.141同规模记录13,063/4,393 TPS基本一致，确认多轮 Remoting fast decode
+  未影响 gRPC 路径；本轮无业务代码改动，发布2.19.153仅记录回归；
+- 标准 Java Remoting 套件 sync>13k 尚未稳定达到，目标保持 active。
