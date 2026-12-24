@@ -256,7 +256,7 @@ fn language_name(code: u8) -> &'static str {
 }
 
 fn encode_binary_header(cmd: &RemotingCommand) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(64);
+    let mut out = Vec::with_capacity(256);
     out.extend_from_slice(&(cmd.code as i16).to_be_bytes());
     out.push(language_code(&cmd.language));
     out.extend_from_slice(&(cmd.version as i16).to_be_bytes());
@@ -266,7 +266,10 @@ fn encode_binary_header(cmd: &RemotingCommand) -> Result<Vec<u8>> {
     out.extend_from_slice(&(remark.len() as i32).to_be_bytes());
     out.extend_from_slice(remark.as_bytes());
 
-    let mut ext = Vec::new();
+    // Reserve the extFields length in place, then append fields directly to
+    // the header buffer. This avoids a second growing Vec and its final copy.
+    let ext_len_pos = out.len();
+    out.extend_from_slice(&0i32.to_be_bytes());
     if let Some(fields) = &cmd.ext_fields {
         for (k, v) in fields {
             let kb = k.as_bytes();
@@ -274,14 +277,15 @@ fn encode_binary_header(cmd: &RemotingCommand) -> Result<Vec<u8>> {
             if kb.len() > u16::MAX as usize || vb.len() > i32::MAX as usize {
                 return Err(MqError::Protocol("ext field too large".into()));
             }
-            ext.extend_from_slice(&(kb.len() as u16).to_be_bytes());
-            ext.extend_from_slice(kb);
-            ext.extend_from_slice(&(vb.len() as i32).to_be_bytes());
-            ext.extend_from_slice(vb);
+            out.extend_from_slice(&(kb.len() as u16).to_be_bytes());
+            out.extend_from_slice(kb);
+            out.extend_from_slice(&(vb.len() as i32).to_be_bytes());
+            out.extend_from_slice(vb);
         }
     }
-    out.extend_from_slice(&(ext.len() as i32).to_be_bytes());
-    out.extend_from_slice(&ext);
+    let ext_len = i32::try_from(out.len() - ext_len_pos - 4)
+        .map_err(|_| MqError::Protocol("ext field too large".into()))?;
+    out[ext_len_pos..ext_len_pos + 4].copy_from_slice(&ext_len.to_be_bytes());
     Ok(out)
 }
 
