@@ -667,6 +667,11 @@ thread_local! {
     static ENCODE_BUF: std::cell::RefCell<Vec<u8>> = const {
         std::cell::RefCell::new(Vec::new())
     };
+    /// Second reusable buffer for the LITE bind + LMQ shadow pair, encoded
+    /// back-to-back and persisted in one CommitLog write.
+    static ENCODE_BUF_SECOND: std::cell::RefCell<Vec<u8>> = const {
+        std::cell::RefCell::new(Vec::new())
+    };
     static FRAME_BUF: std::cell::RefCell<Vec<u8>> = const {
         std::cell::RefCell::new(Vec::new())
     };

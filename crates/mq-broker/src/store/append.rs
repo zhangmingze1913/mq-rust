@@ -21,6 +21,86 @@ impl BrokerStore {
         self.append_internal(msg, true)
     }
 
+    /// LITE writes its bind-topic message and `%LMQ%` shadow consecutively.
+    /// Keep the exact two-record layout while sharing one CommitLog write,
+    /// then register each message through the normal single-append path.
+    /// Any non-standard case falls back to the original two appends.
+    pub fn append_lite_pair(
+        &self,
+        bind: StoredMessage,
+        shadow: StoredMessage,
+    ) -> Result<StoredMessage> {
+        let bind_shard = bind.queue_id.rem_euclid(self.shards as i32) as usize;
+        let shadow_shard = shadow.queue_id.rem_euclid(self.shards as i32) as usize;
+        let bind_dedup_shard = dedup_shard(&bind.topic, &bind.msg_id);
+        let duplicate = self.dedup[bind_dedup_shard]
+            .lock()
+            .get(bind.topic.as_str())
+            .is_some_and(|ids| ids.contains_key(bind.msg_id.as_str()));
+        if self.writer.is_some()
+            || bind_shard != shadow_shard
+            || self.logs.get(bind_shard).is_none()
+            || duplicate
+        {
+            let saved = self.append(bind)?;
+            if let Err(err) = self.append(shadow) {
+                tracing::warn!(%err, "lite LMQ fallback multi-dispatch failed");
+            }
+            return Ok(saved);
+        }
+        let shadow_dedup_shard = dedup_shard(&shadow.topic, &shadow.msg_id);
+        let log = self.logs.get(bind_shard).unwrap();
+        let mut log = log.lock();
+        let cursor = log.len();
+        let (first_result, second_result, first_len, second_len) = ENCODE_BUF.with(|first_buf| {
+            let mut first_buf = first_buf.borrow_mut();
+            ENCODE_BUF_SECOND.with(|second_buf| -> Result<_> {
+                let mut second_buf = second_buf.borrow_mut();
+                bind.encode_at_into(cursor as i64, &mut first_buf);
+                let second_offset = cursor
+                    + (mq_store::RECORD_HEADER_LEN + first_buf.len()) as u64;
+                shadow.encode_at_into(second_offset as i64, &mut second_buf);
+                let (first_result, second_result) =
+                    log.append_pair(&first_buf, &second_buf)?;
+                Ok((
+                    first_result,
+                    second_result,
+                    first_buf.len(),
+                    second_buf.len(),
+                ))
+            })
+        })?;
+        if self.sync_flush() {
+            log.sync()?;
+        }
+        drop(log);
+        let saved = self.register_message(
+            bind,
+            Some(first_result.physical_offset as i64),
+            true,
+            first_len,
+            false,
+            None,
+            true,
+            true,
+            Some(bind_dedup_shard),
+        )?;
+        if let Err(err) = self.register_message(
+            shadow,
+            Some(second_result.physical_offset as i64),
+            true,
+            second_len,
+            false,
+            None,
+            true,
+            true,
+            Some(shadow_dedup_shard),
+        ) {
+            tracing::warn!(topic = %saved.topic, %err, "lite LMQ multi-dispatch registration failed");
+        }
+        Ok(saved)
+    }
+
     /// Persist a batch in one writer job, then register each message.
     pub fn append_batch(&self, msgs: Vec<StoredMessage>) -> Result<Vec<StoredMessage>> {
         if msgs.is_empty() {

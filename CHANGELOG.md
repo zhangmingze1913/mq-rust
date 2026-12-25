@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.19.163 — 2026-12-25 (tag `v2.19.163`)
+
+- LITE subject专项优化：
+  - 低分配构造LMQ shadow：用final stored topic作bind名，显式逐字段构造；
+    properties按最终长度一次分配、直接追加bind属性，去掉deep clone/format!临时串/扩容；
+  - 新增mq-store `CommitLog::append_pair`，bind+LMQ影子两条原格式记录一次pwrite；
+  - 新增`BrokerStore::append_lite_pair`，双thread-local编码缓冲并分别走原
+    register_message（CQ/dedup/index/maps/notify语义不变）；异常/重复/跨shard回退原双append。
+- 当前实体机原生、官方Go1KiB、每格清理重启：
+  - 异步SendAsync c192：基线27,210→三次28,790/29,211/24,906，中位28,790（+5.8%），failed=0；
+  - 同步blocking Send c128：基线25,773→三次28,149/24,660/27,322，中位27,322（+6.0%），failed=0；
+- 原生测试：mq-broker --lib lite 1 passed；grpc_messaging lite 4 passed。
+
 ## 2.19.162 — 2026-12-25 (tag `v2.19.162`)
 
 - 高门槛99k/43k下继续用官方Rust batch_send原生实体机分类型复测：

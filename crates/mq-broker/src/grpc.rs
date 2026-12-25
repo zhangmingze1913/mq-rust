@@ -1471,11 +1471,7 @@ impl MessagingService for MessagingSvc {
             } else {
                 system.queue_id.max(0)
             };
-            let lite_bind_topic = if message_type_name == "LITE" {
-                Some(topic.clone())
-            } else {
-                None
-            };
+            let is_lite = message_type_name == "LITE";
             let stored = StoredMessage {
                 msg_id,
                 topic,
@@ -1513,37 +1509,61 @@ impl MessagingService for MessagingSvc {
             // 5.5.1 broker multi-dispatches LITE messages to %LMQ%<lite>
             // alongside the bind topic, so normalize/lite consumers keep
             // independent LMQ offsets while normal consumers still read bind.
-            let lite_shadow = if let Some(lite_bind_topic) = lite_bind_topic {
+            let lite_shadow = if is_lite {
                 system
                     .lite_topic
                     .as_deref()
                     .filter(|lite_topic| !lite_topic.is_empty())
                     .map(|lite_topic| {
-                        let mut shadow = stored.clone();
-                        shadow.topic = mq_lite::encode_lite_lmq_topic(&lite_bind_topic, lite_topic);
-                        shadow.queue_id = 0;
-                        shadow.queue_offset = 0;
-                        shadow.physical_offset = 0;
-                        shadow
-                            .properties
-                            .push_str(&format!("__LMQ_BIND_TOPIC\u{1}{lite_bind_topic}\u{2}"));
-                        shadow
+                        // Build the LMQ shadow directly from the final stored
+                        // fields. Avoid the former deep clone (whose topic was
+                        // immediately overwritten), a separate bind-topic
+                        // clone, format! temporary, and a properties realloc.
+                        const BIND_PROPERTY: &str = "__LMQ_BIND_TOPIC";
+                        let bind_topic = stored.topic.as_str();
+                        let mut properties = String::with_capacity(
+                            stored.properties.len()
+                                + BIND_PROPERTY.len()
+                                + bind_topic.len()
+                                + 3,
+                        );
+                        properties.push_str(&stored.properties);
+                        properties.push_str(BIND_PROPERTY);
+                        properties.push('\u{1}');
+                        properties.push_str(bind_topic);
+                        properties.push('\u{2}');
+                        StoredMessage {
+                            msg_id: stored.msg_id.clone(),
+                            topic: mq_lite::encode_lite_lmq_topic(bind_topic, lite_topic),
+                            queue_id: 0,
+                            queue_offset: 0,
+                            physical_offset: 0,
+                            sys_flag: stored.sys_flag,
+                            flag: stored.flag,
+                            born_timestamp: stored.born_timestamp,
+                            born_host: stored.born_host,
+                            born_port: stored.born_port,
+                            store_timestamp: stored.store_timestamp,
+                            store_host: stored.store_host,
+                            store_port: stored.store_port,
+                            reconsume_times: stored.reconsume_times,
+                            prepared_transaction_offset: stored.prepared_transaction_offset,
+                            body: stored.body.clone(),
+                            properties,
+                        }
                     })
             } else {
                 None
             };
             let saved = if is_transaction {
                 self.store.prepare_half(stored)
+            } else if let Some(shadow) = lite_shadow {
+                self.store.append_lite_pair(stored, shadow)
             } else {
                 self.store.append(stored)
             };
             match saved {
                 Ok(saved) => {
-                    if let Some(shadow) = lite_shadow {
-                        if let Err(err) = self.store.append(shadow) {
-                            tracing::warn!(topic = %saved.topic, %err, "lite LMQ multi-dispatch failed");
-                        }
-                    }
                     self.delivery_notify.notify_waiters();
                     entries.push(messaging::SendResultEntry {
                         status: Some(status_ok()),

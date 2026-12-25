@@ -1390,6 +1390,22 @@ admin 配置生效。
   同步MIXED/FIFO/PRIORITY按最佳采样过43k；DELAY/TRANSACTION半消息/LITE仍低；
 - 无服务端代码改动；业务2.19.156，发布2.19.162记录复测。
 
+## 98. 2.19.163 LITE专项：低分配shadow + bind/LMQ双记录单次CommitLog写入
+
+- 热路径发现LITE每消息除双append外，还重复clone bind topic、deep clone StoredMessage后
+  覆盖topic、format!临时串、properties追加扩容。改为显式低分配构造shadow，并在
+  `CommitLog::append_pair`内用一次pwrite写入两个原格式CRC帧；`append_lite_pair`
+  使用双thread-local编码缓冲、分别原register_message，保留CQ/dedup/index/maps/notify；
+  重复、不同shard、writer或异常回退原路径，不跳过LMQ影子写入。
+- 官方Go压力（实体机原生、每格清理重启、1KiB、GOGC400）：
+  - 异步SendAsync c192/60000：基线27,210→优化后28,790/29,211/24,906，中位
+    **28,790（+5.8%）**，三次failed=0；
+  - 同步blocking Send c128/40000：基线25,773→28,149/24,660/27,322，中位
+    **27,322（+6.0%）**，三次failed=0；
+  - 两组各有1次宿主尖峰低值，中位改善为正；仍低于通用99k/43k门槛。
+- 原生测试：broker lib lite 1 passed；grpc_messaging lite 4 passed（订阅过滤、
+  offset reset、bind-topic隔离、recall/lite订阅同步）。业务版本2.19.163，进程/数据已清理。
+
 ## 89. 2.19.154 SEND 响应 extFields 静态 key + Vec（采纳）
 
 - 背景：`SendMessageResponse.apply_owned` 每条 SEND 用 BTreeMap 插入

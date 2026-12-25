@@ -558,6 +558,58 @@ impl CommitLog {
         })
     }
 
+    /// Append two MqRust records with one write syscall. Record headers, CRC,
+    /// offsets, segment rotation and returned offsets are identical to two
+    /// consecutive `append_buffered` calls; the caller registers both messages
+    /// after the durable layout has been extended.
+    pub fn append_pair(
+        &mut self,
+        first: &[u8],
+        second: &[u8],
+    ) -> Result<(AppendResult, AppendResult)> {
+        if self.format != RecordFormat::MqRust {
+            return Ok((self.append(first)?, self.append(second)?));
+        }
+        if first.is_empty() || second.is_empty() {
+            return Err(MqError::Store("empty commitlog payload".into()));
+        }
+        if first.len() > MAX_RECORD_LEN || second.len() > MAX_RECORD_LEN {
+            return Err(MqError::Store("commitlog payload too large".into()));
+        }
+        let first_len = framed_len(self.format, first.len());
+        let second_len = framed_len(self.format, second.len());
+        let total = first_len + second_len;
+        self.ensure_capacity(total)?;
+        let segment = self
+            .segments
+            .last_mut()
+            .ok_or_else(|| MqError::Store("missing commitlog segment".into()))?;
+        let offset = segment.base + segment.len;
+        let mut buf = Vec::with_capacity(total);
+        for payload in [first, second] {
+            buf.extend_from_slice(&RECORD_MAGIC.to_be_bytes());
+            buf.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+            buf.extend_from_slice(&crc32c(payload).to_be_bytes());
+            buf.extend_from_slice(payload);
+        }
+        Self::write_at(&mut segment.file, segment.len, &buf)?;
+        segment.len += total as u64;
+        segment.map = None;
+        self.len = offset + total as u64;
+        Ok((
+            AppendResult {
+                physical_offset: offset,
+                wrote: first_len,
+                payload_len: first.len(),
+            },
+            AppendResult {
+                physical_offset: offset + first_len as u64,
+                wrote: second_len,
+                payload_len: second.len(),
+            },
+        ))
+    }
+
     fn ensure_capacity(&mut self, record_len: usize) -> Result<()> {
         let need_new = match self.segments.last() {
             Some(segment) => {
