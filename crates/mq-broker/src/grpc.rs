@@ -720,7 +720,11 @@ fn rocketmq_properties(
     system: &messaging::SystemProperties,
     msg_id: &str,
 ) -> String {
-    let mut out = String::new();
+    let user_bytes: usize = user.iter().map(|(k, v)| k.len() + v.len() + 2).sum();
+    let tag_bytes = system.tag.as_deref().map_or(0, |tag| tag.len() + 6);
+    let mut out = String::with_capacity(
+        64 + msg_id.len() + user_bytes + tag_bytes,
+    );
     let mut push = |key: &str, value: &str| {
         out.push_str(key);
         out.push('\u{1}');
@@ -1380,6 +1384,7 @@ impl MessagingService for MessagingSvc {
         // the first validation failure aborts the whole request with a
         // response-level Status and no entries.
         let validation_now = mq_common::now_ms();
+        let default_system = messaging::SystemProperties::default();
         for message in &messages {
             let topic = message
                 .topic
@@ -1401,10 +1406,10 @@ impl MessagingService for MessagingSvc {
                     entries: Vec::new(),
                 }));
             }
-            let system = message.system_properties.clone().unwrap_or_default();
+            let system = message.system_properties.as_ref().unwrap_or(&default_system);
             if let Some((code, error)) = grpc_validate_send_message(
                 &message.user_properties,
-                &system,
+                system,
                 message.body.len(),
                 validation_now,
             ) {
@@ -1413,7 +1418,7 @@ impl MessagingService for MessagingSvc {
                     entries: Vec::new(),
                 }));
             }
-            let message_type_name = grpc_send_message_type_name(&system, validation_now);
+            let message_type_name = grpc_send_message_type_name(system, validation_now);
             if !self.store.topic_accepts_message_type(topic, message_type_name) {
                 return Ok(Response::new(messaging::SendMessageResponse {
                     status: Some(grpc_status(
@@ -1428,12 +1433,15 @@ impl MessagingService for MessagingSvc {
         }
         let mut entries = Vec::with_capacity(messages.len());
         for message in messages {
-            let topic = message
-                .topic
-                .as_ref()
-                .map(|topic| topic.name.clone())
-                .unwrap_or_default();
-            let system = message.system_properties.clone().unwrap_or_default();
+            let messaging::Message {
+                topic: topic_resource,
+                system_properties,
+                user_properties,
+                body,
+                ..
+            } = message;
+            let topic = topic_resource.map(|resource| resource.name).unwrap_or_default();
+            let system = system_properties.unwrap_or_default();
             let now = mq_common::now_ms();
             let message_type_name = grpc_send_message_type_name(&system, now);
             let msg_id = if system.message_id.is_empty() {
@@ -1447,7 +1455,7 @@ impl MessagingService for MessagingSvc {
             } else {
                 delay_due_ms(&system, now)
             };
-            let mut properties = rocketmq_properties(&message.user_properties, &system, &msg_id);
+            let mut properties = rocketmq_properties(&user_properties, &system, &msg_id);
             if is_transaction {
                 properties.push_str("TRAN_MSG\u{1}true\u{2}");
             }
@@ -1463,9 +1471,13 @@ impl MessagingService for MessagingSvc {
             } else {
                 system.queue_id.max(0)
             };
-            let lite_bind_topic = topic.clone();
+            let lite_bind_topic = if message_type_name == "LITE" {
+                Some(topic.clone())
+            } else {
+                None
+            };
             let stored = StoredMessage {
-                msg_id: msg_id.clone(),
+                msg_id,
                 topic,
                 queue_id,
                 queue_offset: 0,
@@ -1484,15 +1496,16 @@ impl MessagingService for MessagingSvc {
                 store_port: 0,
                 reconsume_times: 0,
                 prepared_transaction_offset: 0,
-                body: bytes::Bytes::from(message.body),
+                body: bytes::Bytes::from(body),
                 properties,
             };
             if let Some(due) = delay_due {
+                let result_id = stored.msg_id.clone();
                 self.store.schedule_delay(stored, due);
                 entries.push(messaging::SendResultEntry {
                     status: Some(status_ok()),
-                    message_id: msg_id.clone(),
-                    recall_handle: msg_id,
+                    message_id: result_id.clone(),
+                    recall_handle: result_id,
                     ..Default::default()
                 });
                 continue;
@@ -1500,7 +1513,7 @@ impl MessagingService for MessagingSvc {
             // 5.5.1 broker multi-dispatches LITE messages to %LMQ%<lite>
             // alongside the bind topic, so normalize/lite consumers keep
             // independent LMQ offsets while normal consumers still read bind.
-            let lite_shadow = if message_type_name == "LITE" {
+            let lite_shadow = if let Some(lite_bind_topic) = lite_bind_topic {
                 system
                     .lite_topic
                     .as_deref()
@@ -1528,7 +1541,7 @@ impl MessagingService for MessagingSvc {
                 Ok(saved) => {
                     if let Some(shadow) = lite_shadow {
                         if let Err(err) = self.store.append(shadow) {
-                            tracing::warn!(topic = %lite_bind_topic, %err, "lite LMQ multi-dispatch failed");
+                            tracing::warn!(topic = %saved.topic, %err, "lite LMQ multi-dispatch failed");
                         }
                     }
                     self.delivery_notify.notify_waiters();

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.19.156 — 2026-12-25 (tag `v2.19.156`)
+
+- gRPC SEND 热路径减少每消息分配/克隆：校验借用 SystemProperties、发送循环 move
+  topic/system_properties、msg_id move 入 StoredMessage、仅 LITE clone topic、
+  properties 按容量预分配；校验/事务/延迟/LITE 等语义不变。
+- 当前 Windows 实体机原生（无VM/WSL/Kiri/容器），官方 Go pin 4dc481dc、1KiB、
+  客户端 GOGC400，每次前清理 store/log/重启：
+  - 异步100k/128 in-flight：35,714 / 35,063 / 35,161 TPS，中位 **35,161 > 33k**；
+  - 同步20k/8：24,479 / 23,894 / 24,844 TPS，中位 **24,479 > 22k**；
+  - 六次 failed=0；原生 Rust gRPC tests 5 passed。
+
 ## 2.19.155 — 2026-12-25 (tag `v2.19.155`)
 
 - 当前 Windows 10 Pro 实体机（8逻辑CPU/15.73GB，原生进程，无 WSL/Kiri/Docker）用官方

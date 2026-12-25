@@ -1284,6 +1284,24 @@ admin 配置生效。
 - 本轮无业务代码改动，业务代码保持2.19.154；发布2.19.155记录实体机原生验收与版本同步；
   实验进程/数据/日志已清理；此前的 WSL/Kiri 记录保留为历史优化证据。
 
+## 91. 2.19.156 实体机原生 gRPC SEND 热路径优化与 33k/22k 门槛验收
+
+- 新门槛：官方 Go 客户端异步>33k、同步>22k，仍限定当前 Windows 实体机原生，无 VM/容器；
+- 第一轮 gRPC 优化（校验借用 SystemProperties、发送循环 move、仅 LITE clone topic、
+  properties 预分配）后：异步100k/128 GOGC400为31,715/32,237/32,509（中位32,237），
+  同步20k/8为21,505/21,621/21,645（中位21,621），仍低于新门槛；
+- 第二轮继续在 owned message 上 destructure：
+  - `topic.name` 直接 move，避免普通消息 topic String clone；
+  - `system_properties` move，校验循环用 `as_ref().unwrap_or(&default)` 零 clone；
+  - 生成 `msg_id` move 入 StoredMessage，延迟分支按需 clone 返回ID；
+  - 非 LITE 不 clone bind topic；
+  - `rocketmq_properties` 用 user/tag/msgId 预计容量预分配；
+- 最终原生 2.19.156 release，GOGC=400：
+  - 异步100k/128：35,714 / 35,063 / 35,161，中位 **35,161 > 33k**；
+  - 同步20k/8：24,479 / 23,894 / 24,844，中位 **24,479 > 22k**；
+  - 六次全部 failed=0，每次前停止进程/删除 store/log/重启；同步/异步双门槛达成；
+- 验证：原生 gRPC 测试 5 passed；业务代码更新2.19.156；压测进程/数据/日志已清理。
+
 ## 89. 2.19.154 SEND 响应 extFields 静态 key + Vec（采纳）
 
 - 背景：`SendMessageResponse.apply_owned` 每条 SEND 用 BTreeMap 插入
