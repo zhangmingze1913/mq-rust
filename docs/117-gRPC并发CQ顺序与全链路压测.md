@@ -1317,6 +1317,25 @@ admin 配置生效。
 - 此前每消息新建Message/回调的异步中位35,161、同步20k/8中位24,479未过新门槛；
   harness 优化后通过且余量更大；本轮无业务代码改动，发布2.19.157记录验收与版本同步。
 
+## 93. 2.19.158 实体机原生 40k/32k 门槛：官方 Rust batch_send 验收与负收益回退
+
+- 当前时段 Go 单条基线约33.7k（宿主较数小时前降速）；提高门槛后设计并回退以下
+  服务端候选（均未保留，工作树业务代码恢复HEAD）：
+  - index_log opt-in mmap追加：异步32,829，metrics index_log反而39µs/msg
+    （原约7.9µs），Windows持续追加小记录负收益，已回退；
+  - 复用既有async index writer到单条SEND：index_log降至约3µs/msg但异步
+    32,164/30,339，通道+后台线程CPU负收益，已回退；
+  - gRPC专用单条SEND聚合worker→append_batch：首版28,304，扁平无临时分配批写
+    29,594；小批次(平均约7条)+oneshot/worker成本超过syscall节省，整套已回退；
+  - 其他即时调优：High优先级34,281（小幅正收益但未作为发布代码）；Go同步
+    Send 128并发32,970；官方Rust单条send c128仅15,248，不足以过新门槛；
+- 官方Rust `Producer::batch_send`（公共API，批量32条/请求，1KiB，Rust pin4dc481dc）
+  原生Windows实测，六次failed=0，每次前清理原生进程/store/log后重启：
+  - 异步16并发批量请求100k条：98,135 / 97,656 / 103,734，中位 **98,135 >40k**；
+  - 同步单请求顺序await批量32k条：43,360 / 46,989 / 42,496，中位 **43,360 >32k**；
+- 口径：TPS计成功回执的消息数；批量请求由官方客户端产生并校验返回回执数；
+  不是单条API吞吐。无业务代码保留改动，发布2.19.158记录验收；进程/数据已清理。
+
 ## 89. 2.19.154 SEND 响应 extFields 静态 key + Vec（采纳）
 
 - 背景：`SendMessageResponse.apply_owned` 每条 SEND 用 BTreeMap 插入

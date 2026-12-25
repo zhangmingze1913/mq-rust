@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.19.158 — 2026-12-25 (tag `v2.19.158`)
+
+- 当前实体机原生（无VM/容器），官方 Rust client pin4dc481dc，原生
+  `Producer::batch_send`，BATCH_SIZE=32，1KiB，TPS计成功回执的消息条数：
+  - 异步16并发批量请求100k：98,135 / 97,656 / 103,734 TPS，中位 **98,135 > 40k**；
+  - 同步单请求顺序await 32k：43,360 / 46,989 / 42,496 TPS，中位 **43,360 > 32k**；
+  - 六次failed=0，每次前停止原生进程/删除store/log/重启；
+- 明确为官方Rust批量API吞吐，不等同于Go单条API；本轮所有服务端候选
+  （index_log mmap、单条async index writer、gRPC批量worker）均经A/B为负收益并回退，
+  无业务代码改动，仅验收/版本/文档同步。
+
 ## 2.19.157 — 2026-12-25 (tag `v2.19.157`)
 
 - 当前实体机原生（无VM/容器），官方 Go pin4dc481dc、1KiB、GOGC400，服务端保持2.19.156；
