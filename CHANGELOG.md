@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.19.159 — 2026-12-25 (tag `v2.19.159`)
+
+- 实体机原生Windows按subject（消息语义）与topic类型（TopicMessageType）分表测试，
+  Rust官方batch_send batch32/1KiB（Go补充LITE），每格清store/log/重启：
+  - 异步：NORMAL107,023、MIXED(NORMAL)104,575、FIFO86,486、DELAY53,156、
+    PRIORITY88,888、TRANSACTION半消息294、LITE(Go c192)27,210 TPS；
+  - 同步：NORMAL42,895、MIXED(NORMAL)41,504、FIFO40,000、DELAY29,304、
+    PRIORITY41,078、TRANSACTION半消息292、LITE(Go c128)25,773 TPS；
+- 常规/兼容五类双模式通过30k/15k且failed=0；特殊LITE异步与TRANSACTION半消息低于门槛，
+  已在文档明确标记；LITE官方Rust batch_send拒绝batch>1，TRANSACTION本轮仅测prepare。
+- 无业务代码改动，仅分表测试、版本/Tag/文档同步。
+
 ## 2.19.158 — 2026-12-25 (tag `v2.19.158`)
 
 - 当前实体机原生（无VM/容器），官方 Rust client pin4dc481dc，原生

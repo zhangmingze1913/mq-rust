@@ -1336,6 +1336,21 @@ admin 配置生效。
 - 口径：TPS计成功回执的消息数；批量请求由官方客户端产生并校验返回回执数；
   不是单条API吞吐。无业务代码保留改动，发布2.19.158记录验收；进程/数据已清理。
 
+## 94. 2.19.159 实体机原生 subject/topic 类型分表（2026-12-25）
+
+- 新增测试工具：Remoting `UPDATE_AND_CREATE_TOPIC`原生admin helper（仅创建topic并设
+  `+message.type=`）；官方Rust harness增加 `SUBJECT`、官方专用message builder、
+  batch RTT p50/p95/p99；官方Go harness增加subject setter支持。
+- 每格独立：停止原生进程/删除store/log/重启→admin创建对应类型topic→发送→停止清理；
+  Rust batch32、1KiB，async16并发batch_send、sync单请求顺序await。
+- 异步：NORMAL107,023；MIXED(NORMAL)104,575；FIFO86,486；DELAY53,156；
+  PRIORITY88,888；TRANSACTION半消息prepare(c4)294；LITE(Go SendAsync c192)27,210。
+- 同步：NORMAL42,895；MIXED(NORMAL)41,504；FIFO40,000；DELAY29,304；
+  PRIORITY41,078；TRANSACTION半消息prepare292；LITE(Go blocking Send c128)25,773。
+- 常规/兼容类型双模式通过30k/15k；LITE异步低于30k、TRANSACTION半消息两模式均低，
+  已在[docs/114 §17](114-多语言客户端验证.md)明确标记，不宣称所有subject达标。
+- 本轮未保留业务代码改动；业务保持2.19.156，发布2.19.159记录矩阵与边界。
+
 ## 89. 2.19.154 SEND 响应 extFields 静态 key + Vec（采纳）
 
 - 背景：`SendMessageResponse.apply_owned` 每条 SEND 用 BTreeMap 插入

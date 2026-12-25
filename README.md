@@ -6,27 +6,26 @@
 > 同时提供 **5.x gRPC** 接口；内置 CommitLog/ConsumeQueue 存储、事务/延时/重试/顺序消息、
 > **Broker Raft 三副本复制**、TC（事务协调）三副本、Kubernetes 部署资产与可观测性。
 
-- **版本**：`2.19.158`（2.x GA，5.5.1 功能面见 [docs/280](docs/280-2.19.158-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
+- **版本**：`2.19.159`（2.x GA，5.5.1 功能面见 [docs/281](docs/281-2.19.159-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
 - **测试**：`cargo test --workspace` → **471 passed / 0 failed**；fmt/clippy 干净
 - **功能矩阵**：官方 4.9.8 Remoting **38/38**、5.5.1 Remoting **38/38**、5.2.2 gRPC **8/8**、5.5.1 gRPC 客户端 5.0.5 **8/8** (lite skipped on 5.0.5)
 - **集群**：Broker Raft 三副本（日志/快照/组提交/连接复用）、仅 leader 注册 namesrv、
   故障切换无已确认消息丢失；kind 三节点 + required anti-affinity + PVC 追平已验证
 - **验收**：`scripts/acceptance.sh quick|full|docker`；quick 含 gate、4.x/5.x SDK、lazy、admin smoke
-- **性能（实体机原生验收，2026-12-25）**：Windows 10 Pro 实体机（8 逻辑 CPU / 15.73GB RAM，
-  不使用 WSL/Kiri/Docker），原生编译 mq-broker/mq-namesrv，使用官方
-  `apache/rocketmq-clients` **Rust 客户端**（pin `4dc481dc`）的原生 `Producer::batch_send`
-  公开API压测，`BATCH_SIZE=32`、1KiB、TPS按成功回执的消息数计：
-  - 异步（16个并发 `batch_send` 请求）：100k 条为 98,135 / 97,656 / 103,734 TPS，
-    中位 **98,135 > 40k**；
-  - 同步（单请求顺序 `await`，最多1个in-flight批量请求）：32k 条为
-    43,360 / 46,989 / 42,496 TPS，中位 **43,360 > 32k**；
-  - 六次测量全部 failed=0，每次前停止原生进程、删除 store/log 后重启；每次批量请求
-    32条，服务端全部实际存储并逐条返回回执；
-  - **口径说明**：这是官方Rust批量API吞吐，不能与此前Go单条API结果直接比较；
-    升门前的Go单条异步/同步中位36,310/30,097未达新40k/32k门槛；
-  - 2.19.156 为 gRPC SEND 减少 SystemProperties 克隆、移动 topic/system/msg_id
-    所有权、仅 LITE 克隆 topic、为 properties 预分配容量；2.19.158 记录Rust批量API验收。
-  详见 [docs/280](docs/280-2.19.158-发布说明.md)、[docs/114 §16](docs/114-多语言客户端验证.md)。
+- **性能（实体机原生分类型矩阵，2026-12-25，门槛 async>30k / sync>15k）**：
+  Windows 10 Pro 实体机（8 逻辑 CPU / 15.73GB RAM），仅原生 mq-broker/mq-namesrv，
+  无 WSL/Kiri/Docker；官方 Rust pin `4dc481dc`、1KiB，`batch_send` batch32
+  （异步16并发批量请求 / 同步单请求顺序await），每个单元格前清理store/log并重启：
+  - NORMAL subject + NORMAL topic：异步 **107,023**、同步 **42,895** TPS；
+  - MIXED topic + NORMAL subject：104,575 / 41,504；FIFO：86,486 / 40,000；
+    DELAY：53,156 / 29,304；PRIORITY：88,888 / 41,078；全部failed=0且双门槛通过；
+  - TRANSACTION半消息prepare：异步294（c4/批32）、同步292（c1/批32），
+    **低于门槛**；本轮只测官方客户端半消息prepare，不含事务commit/rollback吞吐；
+  - LITE：官方Rust `batch_send`拒绝批>1；官方Go SendAsync最佳c192为27,210，
+    **异步低于30k**；Go blocking Send c128为25,773，同步>15k；
+  - 完整subject/topic类型分表、失败数、batch延迟与API口径见
+    [docs/281 §2](docs/281-2.19.159-发布说明.md)、[docs/114 §17](docs/114-多语言客户端验证.md)。
+    业务代码保持2.19.156；2.19.159记录分类型验收。
 - **历史 Kiri/WSL 干净复测**：2.19.154 采纳“保留 Remoting binary 响应编码”修复：此前协议层
   默认 binary，但连接层把响应强制改回请求类型，实际抵消了该优化。Kiri 四轮交错 A/B
   中候选每一轮 async/sync 均高于同轮 HEAD；候选 12 个样本中位 async **18,499** 对
@@ -90,11 +89,11 @@
   只读共享 Message/复用回调）；同步 40k/16 中位 **30,097 TPS > 25k**，异步
   100k/128 in-flight 中位 **36,310 TPS > 36k**，全部 failed=0
   （[docs/114 §15](docs/114-多语言客户端验证.md)）。
-- **官方 GitHub Rust 客户端（当前40k/32k门槛验收）**：Rust pin `4dc481dc` 原生
+- **官方 GitHub Rust 客户端（2.19.158 历史40k/32k门槛验收）**：Rust pin `4dc481dc` 原生
   `Producer::batch_send`、BATCH_SIZE=32、1KiB；异步16并发批量请求中位 **98,135 TPS
   > 40k**，同步单请求顺序await中位 **43,360 TPS > 32k**，六次failed=0
   （[docs/114 §16](docs/114-多语言客户端验证.md)；明确是批量API口径）。
-- **仓库**：`zhangmingze1913/mq-rust`（`main`），版本 `2.19.158`（tag/release `v2.19.158`）
+- **仓库**：`zhangmingze1913/mq-rust`（`main`），版本 `2.19.159`（tag/release `v2.19.159`）
 - **当前事实源**：版本/测试数以本文件、[docs/20](docs/20-交付索引.md) 与最新发布说明为准；历史发布、审计、性能文档中的旧测试数/版本是当时快照。
 
 ---
@@ -213,7 +212,7 @@ Producer / Consumer（RocketMQ Java SDK 4.9.8 / 5.x gRPC）
 ### 4.1 Docker Compose
 
 ```bash
-docker build -f deploy/Dockerfile -t mq-rust:2.19.158 .
+docker build -f deploy/Dockerfile -t mq-rust:2.19.159 .
 docker compose -f deploy/docker-compose.lite.yml up -d   # namesrv + broker + 3×TC
 ```
 
@@ -340,7 +339,7 @@ Broker 支持 `--config-file broker.properties` 或命令行参数（完整列�
 
 | 端点 | 用途 |
 |---|---|
-| `GET /version` | `{"service":"mq-broker","version":"2.19.158"}` |
+| `GET /version` | `{"service":"mq-broker","version":"2.19.159"}` |
 | `GET /health` / `GET /ready` | 存活 / 就绪（`/ready` 仅 leader 200） |
 | `GET /stats` | Broker 统计、topic 明细、消费统计 |
 | `GET /replica` | 复制/ACK 状态 |
@@ -430,7 +429,7 @@ scripts/k8s-kind-pvc.sh                    kind PVC + 杀 broker 追平
 | 集群默认持久性/吞吐 | 默认 interval=0 持久化约 70 sync TPS；高性能需显式 10ms 刷盘窗口（主机断电最多丢该窗口） |
 | p999 | 集群偶发 ≤1.4s 尖峰（写回抖动），未导致失败；长跑 p99 已达标 |
 | Kubernetes | kind 三节点 + required anti-affinity + local-path PVC 已验证；生产请按集群 StorageClass 与 anti-affinity 策略调整 |
-| 版本 | `2.19.158`（见 [docs/280](docs/280-2.19.158-发布说明.md)） |
+| 版本 | `2.19.159`（见 [docs/281](docs/281-2.19.159-发布说明.md)） |
 
 ## 10. 目录结构
 
@@ -483,7 +482,7 @@ R718–R880 存储格式、迁移、容器与性能；R881–R1002 异步优化�
 业务准确性演练、kind/PVC 验证与 1.0 发布。逐轮证据见 `docs/rounds/` 与
 [docs/49-历史轮次索引](docs/49-历史轮次索引.md)。
 
-本项目已按 docs/32 的四项门槛发布 1.0.0，当前版本为 **2.19.158**（5.5.1 功能面见 [docs/280](docs/280-2.19.158-发布说明.md)）。1.0.0 的发布说明需记录两个运维事项：
+本项目已按 docs/32 的四项门槛发布 1.0.0，当前版本为 **2.19.159**（5.5.1 功能面见 [docs/281](docs/281-2.19.159-发布说明.md)）。1.0.0 的发布说明需记录两个运维事项：
 broker readiness 使用 TCP 10921（`/ready` 仅用于 leader 感知探针）；
 集群性能模式需显式设置 `MQ_RAFT_FSYNC_INTERVAL_MS=10`，默认持久化模式约 70 sync TPS。
 

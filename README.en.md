@@ -8,7 +8,7 @@
 > messages, **three-replica Broker Raft replication**, a three-replica TC
 > (transaction coordinator), Kubernetes assets and observability.
 
-- **Version**: `2.19.158` (2.x GA; 5.5.1 surface in [docs/280](docs/280-2.19.158-发布说明.md); 1.0.0 history in [docs/32](docs/32-1.0-checklist.md))
+- **Version**: `2.19.159` (2.x GA; 5.5.1 surface in [docs/281](docs/281-2.19.159-发布说明.md); 1.0.0 history in [docs/32](docs/32-1.0-checklist.md))
 - **Tests**: `cargo test --workspace` → **471 passed / 0 failed**; fmt/clippy clean
 - **Client matrices**: official 4.9.8 Remoting **38/38**, 5.5.1 Remoting **38/38**;
   official 5.2.2 gRPC **8/8**, RocketMQ 5.5.1's gRPC client 5.0.5 **8/8** (lite skipped on 5.0.5)
@@ -17,25 +17,21 @@
   three-node kind with required anti-affinity and PVC catch-up validated
 - **Acceptance**: `scripts/acceptance.sh quick|full|docker`; quick covers the gate,
   4.x/5.x SDKs, lazy startup and the admin smoke
-- **Performance (native-machine acceptance, 2026-12-25)**: on a physical Windows 10 Pro
-  host (8 logical CPUs / 15.73GB RAM; no WSL, Kiri or Docker), mq-broker and mq-namesrv
-  were built natively and stressed with the official `apache/rocketmq-clients` **Rust
-  client** (pin `4dc481dc`) public `Producer::batch_send` API, `BATCH_SIZE=32`, 1KiB;
-  TPS counts messages with successful receipts:
-  - async (16 concurrent `batch_send` requests), 100k messages: 98,135 / 97,656 / 103,734
-    TPS, median **98,135 > 40k**;
-  - sync (one request awaited at a time, at most one in-flight batch), 32k messages:
-    43,360 / 46,989 / 42,496 TPS, median **43,360 > 32k**;
-  - all six runs had failed=0; each batch request carries 32 messages, all stored with
-    individual receipts; each run began after stopping native processes and removing
-    store/log data;
-  - **Measurement scope**: this is official-Rust batch-API throughput and is not directly
-    comparable to the earlier single-message Go results; the pre-raise Go medians
-    36,310/30,097 did not meet the new 40k/32k gates;
-  - 2.19.156 removes gRPC SEND SystemProperties clones, moves topic/system/msg_id
-    ownership, clones topic only for LITE, and preallocates properties capacity;
-    2.19.158 records the Rust batch-API acceptance.
-  See [docs/280](docs/280-2.19.158-发布说明.md) and [docs/114 §16](docs/114-多语言客户端验证.md).
+- **Performance (native per-type matrix, 2026-12-25, gates async>30k / sync>15k)**:
+  physical Windows 10 Pro (8 logical CPUs / 15.73GB RAM), native-only
+  mq-broker/mq-namesrv, no WSL/Kiri/Docker. Official Rust pin `4dc481dc`, 1KiB,
+  `batch_send` batch32 (async: 16 concurrent batch requests; sync: one request awaited
+  sequentially); each cell ran after cleaning store/log and restarting native processes:
+  - NORMAL subject + NORMAL topic: async **107,023**, sync **42,895** TPS;
+  - MIXED topic + NORMAL subject: 104,575 / 41,504; FIFO: 86,486 / 40,000;
+    DELAY: 53,156 / 29,304; PRIORITY: 88,888 / 41,078; all failed=0 and both gates passed;
+  - TRANSACTION half-message prepare: async 294 (c4/batch32), sync 292 (c1/batch32),
+    **below the gates**; only half-message prepare was measured, not commit/rollback;
+  - LITE: official Rust `batch_send` rejects batch>1; official Go SendAsync best at
+    c192 was 27,210, **below the 30k async gate**; Go blocking Send at c128 was
+    25,773, passing the 15k sync gate;
+  - full subject/topic tables, failures and batch latency: [docs/281 §2](docs/281-2.19.159-发布说明.md),
+    [docs/114 §17](docs/114-多语言客户端验证.md). Business code remains 2.19.156.
 - **Historical Kiri/WSL clean re-runs**: 2.19.154 adopts the remoting binary-response encoding
   fix: the protocol layer already defaulted responses to binary, but the connection
   forced them back to the request encoding, cancelling the optimization. Across four
@@ -114,11 +110,11 @@
   and a shared read-only Message/reusable callback; sync 40k/16 median
   **30,097 TPS > 25k**, async 100k/128 in-flight median **36,310 TPS > 36k**,
   all failed=0 ([docs/114 §15](docs/114-多语言客户端验证.md)).
-- **Official GitHub Rust client (current 40k/32k gates)**: Rust pin `4dc481dc`, native
+- **Official GitHub Rust client (2.19.158 historical 40k/32k gates)**: Rust pin `4dc481dc`, native
   `Producer::batch_send`, BATCH_SIZE=32, 1KiB; async 16 concurrent batch requests median
   **98,135 TPS > 40k**, sync one request awaited at a time median **43,360 TPS > 32k**,
   all six failed=0 ([docs/114 §16](docs/114-多语言客户端验证.md); batch-API scope).
-- **Repository**: `zhangmingze1913/mq-rust` (`main`), version `2.19.158` (tag/release `v2.19.158`; the tag
+- **Repository**: `zhangmingze1913/mq-rust` (`main`), version `2.19.159` (tag/release `v2.19.159`; the tag
   is created by the release process)
 - **Current facts**: the version/test count come from this file, [docs/20](docs/20-交付索引.md)
   and the latest release notes; older numbers in historical release/audit/benchmark docs are snapshots.
@@ -240,7 +236,7 @@ Design docs: [00-project overview](docs/00-项目总览.md), [06-technical archi
 ### 4.1 Docker Compose
 
 ```bash
-docker build -f deploy/Dockerfile -t mq-rust:2.19.158 .
+docker build -f deploy/Dockerfile -t mq-rust:2.19.159 .
 docker compose -f deploy/docker-compose.lite.yml up -d   # namesrv + broker + 3×TC
 ```
 
@@ -371,7 +367,7 @@ Admin port (`--admin-listen`) and metrics port (`--metrics-listen`):
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /version` | `{"service":"mq-broker","version":"2.19.158"}` |
+| `GET /version` | `{"service":"mq-broker","version":"2.19.159"}` |
 | `GET /health` / `GET /ready` | liveness / readiness (`/ready` returns 200 only on the leader) |
 | `GET /stats` | broker statistics, topic detail, consumer statistics |
 | `GET /replica` | replication/ACK state |
@@ -463,7 +459,7 @@ Cluster (3 brokers + namesrv, fixed CPUs, performance mode
 | Cluster default durability/throughput | default interval=0 durable mode about 70 sync TPS; high performance needs an explicit 10 ms flush window (host power loss can lose that window) |
 | p999 | occasional cluster spikes ≤1.4 s (writeback jitter), no failures observed; long-run p99 meets the gate |
 | Kubernetes | three-node kind + required anti-affinity + local-path PVC validated; adjust StorageClass and anti-affinity for production |
-| Version | `2.19.158` (see [docs/280](docs/280-2.19.158-发布说明.md)) |
+| Version | `2.19.159` (see [docs/281](docs/281-2.19.159-发布说明.md)) |
 
 ## 10. Repository layout
 
@@ -519,7 +515,7 @@ optimization, cluster replication/connection pooling, p999 tuning, business-accu
 drills, kind/PVC validation and the 1.0 release. Round evidence: `docs/rounds/` and
 [docs/49-history index](docs/49-历史轮次索引.md).
 
-The project released 1.0.0 against the four gates in docs/32; the current version is **2.19.158** (5.5.1 surface in [docs/280](docs/280-2.19.158-发布说明.md)). Two operational
+The project released 1.0.0 against the four gates in docs/32; the current version is **2.19.159** (5.5.1 surface in [docs/281](docs/281-2.19.159-发布说明.md)). Two operational
 notes belong in the release notes: broker readiness uses TCP 10921 (`/ready` is a
 leader-only probe), and the cluster performance mode requires
 `MQ_RAFT_FSYNC_INTERVAL_MS=10` (the default durable mode is about 70 sync TPS).
