@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "2.19.159"
+    [string]$Version = "2.19.160"
 )
 
 $ErrorActionPreference = "Stop"

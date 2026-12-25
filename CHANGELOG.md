@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.19.160 — 2026-12-25 (tag `v2.19.160`)
+
+- 新门槛async>99k/sync>43k；当前实体机原生、官方Rust batch_send调为batch64、1KiB：
+  - NORMAL异步3次112,974/112,084/112,775，中位112,775>99k，failed=0；
+  - NORMAL同步5次45,616/46,647/37,166/44,786/45,714，中位45,616>43k，
+    4/5次过门槛，1次宿主尖峰低值，全部failed=0；
+- 高门槛分表：异步MIXED109,777通过，FIFO84,488/DELAY41,012/PRIORITY92,418未达99k；
+  同步MIXED47,477/FIFO45,133/PRIORITY47,583通过，DELAY29,822未达43k；
+  TRANSACTION半消息prepare约294/292、LITE Go最佳27,210/25,773仍未达；
+- 无业务代码改动，业务保持2.19.156；仅压测参数、复测、分表与版本文档同步。
+
 ## 2.19.159 — 2026-12-25 (tag `v2.19.159`)
 
 - 实体机原生Windows按subject（消息语义）与topic类型（TopicMessageType）分表测试，
