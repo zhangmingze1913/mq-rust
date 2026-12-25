@@ -8,7 +8,7 @@
 > messages, **three-replica Broker Raft replication**, a three-replica TC
 > (transaction coordinator), Kubernetes assets and observability.
 
-- **Version**: `2.19.163` (2.x GA; 5.5.1 surface in [docs/285](docs/285-2.19.163-发布说明.md); 1.0.0 history in [docs/32](docs/32-1.0-checklist.md))
+- **Version**: `2.19.164` (2.x GA; 5.5.1 surface in [docs/286](docs/286-2.19.164-发布说明.md); 1.0.0 history in [docs/32](docs/32-1.0-checklist.md))
 - **Tests**: `cargo test --workspace` → **471 passed / 0 failed**; fmt/clippy clean
 - **Client matrices**: official 4.9.8 Remoting **38/38**, 5.5.1 Remoting **38/38**;
   official 5.2.2 gRPC **8/8**, RocketMQ 5.5.1's gRPC client 5.0.5 **8/8** (lite skipped on 5.0.5)
@@ -30,14 +30,16 @@
   - async by type: MIXED109,777(batch64) passes; FIFO c24/batch256 three runs
     101,475 /98,972 /102,080, median **101,475 >99k**; PRIORITY c24/batch256 three runs
     100,721 /99,347 /102,107, median **100,721 >99k**; both pass by median with 2/3
-    runs above the gate and one low run each; DELAY best53,156 misses;
-  - TRANSACTION half prepare~294/292 TPS and optimized LITE Go median28,790/27,322
-    remain below; LITE 2.19.163 uses one CommitLog write for bind+LMQ shadow and a
+    runs above the gate and one low run each; optimized DELAY async55,363/54,841
+    (mean55,102 vs baseline53,156), sync28,985/27,467 shows no proven gain; still low;
+  - TRANSACTION half prepare async7,036 (from294), sync5,969 (from292) after deferred
+    fsync (~23.9x/20.4x) but remains below99k/43k; LITE Go median28,790/27,322 remains
+    below; LITE 2.19.164 uses one CommitLog write for bind+LMQ shadow and a
     lower-allocation shadow, improving baseline27,210/25,773 medians by ~5.8%/6.0%;
     raw runs are in docs/114 §21; only transaction prepare was tested; all rows failed=0;
-  - full tables/latency: [docs/285 §2](docs/285-2.19.163-发布说明.md),
-    [docs/114 §21](docs/114-多语言客户端验证.md). Business code is2.19.163
-    (LITE bind+shadow single-write optimization).
+  - full tables/latency: [docs/286 §2](docs/286-2.19.164-发布说明.md),
+    [docs/114 §21](docs/114-多语言客户端验证.md). Business code is2.19.164
+    (LITE, DELAY and TRANSACTION optimizations; docs/114 §21–§22).
 - **Historical Kiri/WSL clean re-runs**: 2.19.154 adopts the remoting binary-response encoding
   fix: the protocol layer already defaulted responses to binary, but the connection
   forced them back to the request encoding, cancelling the optimization. Across four
@@ -120,7 +122,7 @@
   `Producer::batch_send`, BATCH_SIZE=32, 1KiB; async 16 concurrent batch requests median
   **98,135 TPS > 40k**, sync one request awaited at a time median **43,360 TPS > 32k**,
   all six failed=0 ([docs/114 §16](docs/114-多语言客户端验证.md); batch-API scope).
-- **Repository**: `zhangmingze1913/mq-rust` (`main`), version `2.19.163` (tag/release `v2.19.163`; the tag
+- **Repository**: `zhangmingze1913/mq-rust` (`main`), version `2.19.164` (tag/release `v2.19.164`; the tag
   is created by the release process)
 - **Current facts**: the version/test count come from this file, [docs/20](docs/20-交付索引.md)
   and the latest release notes; older numbers in historical release/audit/benchmark docs are snapshots.
@@ -242,7 +244,7 @@ Design docs: [00-project overview](docs/00-项目总览.md), [06-technical archi
 ### 4.1 Docker Compose
 
 ```bash
-docker build -f deploy/Dockerfile -t mq-rust:2.19.163 .
+docker build -f deploy/Dockerfile -t mq-rust:2.19.164 .
 docker compose -f deploy/docker-compose.lite.yml up -d   # namesrv + broker + 3×TC
 ```
 
@@ -373,7 +375,7 @@ Admin port (`--admin-listen`) and metrics port (`--metrics-listen`):
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /version` | `{"service":"mq-broker","version":"2.19.163"}` |
+| `GET /version` | `{"service":"mq-broker","version":"2.19.164"}` |
 | `GET /health` / `GET /ready` | liveness / readiness (`/ready` returns 200 only on the leader) |
 | `GET /stats` | broker statistics, topic detail, consumer statistics |
 | `GET /replica` | replication/ACK state |
@@ -465,7 +467,7 @@ Cluster (3 brokers + namesrv, fixed CPUs, performance mode
 | Cluster default durability/throughput | default interval=0 durable mode about 70 sync TPS; high performance needs an explicit 10 ms flush window (host power loss can lose that window) |
 | p999 | occasional cluster spikes ≤1.4 s (writeback jitter), no failures observed; long-run p99 meets the gate |
 | Kubernetes | three-node kind + required anti-affinity + local-path PVC validated; adjust StorageClass and anti-affinity for production |
-| Version | `2.19.163` (see [docs/285](docs/285-2.19.163-发布说明.md)) |
+| Version | `2.19.164` (see [docs/286](docs/286-2.19.164-发布说明.md)) |
 
 ## 10. Repository layout
 
@@ -521,7 +523,7 @@ optimization, cluster replication/connection pooling, p999 tuning, business-accu
 drills, kind/PVC validation and the 1.0 release. Round evidence: `docs/rounds/` and
 [docs/49-history index](docs/49-历史轮次索引.md).
 
-The project released 1.0.0 against the four gates in docs/32; the current version is **2.19.163** (5.5.1 surface in [docs/285](docs/285-2.19.163-发布说明.md)). Two operational
+The project released 1.0.0 against the four gates in docs/32; the current version is **2.19.164** (5.5.1 surface in [docs/286](docs/286-2.19.164-发布说明.md)). Two operational
 notes belong in the release notes: broker readiness uses TCP 10921 (`/ready` is a
 leader-only probe), and the cluster performance mode requires
 `MQ_RAFT_FSYNC_INTERVAL_MS=10` (the default durable mode is about 70 sync TPS).

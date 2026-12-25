@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.19.164 — 2026-12-25 (tag `v2.19.164`)
+
+- TRANSACTION半消息prepare同请求批量fsync：新增prepare_half_deferred/sync_half_log，
+  每条仍append/持久化half消息，请求末尾一次sync后才返回回执；原单条/commit/rollback立即sync。
+  官方Rust批量API原生实体机：异步从294→7,036 TPS（约23.9×）、同步292→5,969（约20.4×），
+  failed=0；仍低于通用99k/43k，只测半消息prepare。
+- DELAY低分配：delay event借用序列化、SCHEDULE properties一次容量+write!、
+  显式构造避免深clone；异步基线53,156→55,363/54,841（均值+3.7%），
+  同步29,822→28,985/27,467未证明改善；格式/恢复语义不变，未达99k/43k。
+- 原生测试half 4 passed、delay 2 passed；LITE已在2.19.163发布。
+
 ## 2.19.163 — 2026-12-25 (tag `v2.19.163`)
 
 - LITE subject专项优化：

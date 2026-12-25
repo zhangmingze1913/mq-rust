@@ -1432,6 +1432,7 @@ impl MessagingService for MessagingSvc {
             }
         }
         let mut entries = Vec::with_capacity(messages.len());
+        let mut deferred_tx_sync = false;
         for message in messages {
             let messaging::Message {
                 topic: topic_resource,
@@ -1556,7 +1557,8 @@ impl MessagingService for MessagingSvc {
                 None
             };
             let saved = if is_transaction {
-                self.store.prepare_half(stored)
+                deferred_tx_sync = true;
+                self.store.prepare_half_deferred(stored)
             } else if let Some(shadow) = lite_shadow {
                 self.store.append_lite_pair(stored, shadow)
             } else {
@@ -1578,6 +1580,9 @@ impl MessagingService for MessagingSvc {
                     });
                 }
                 Err(err) => {
+                    if deferred_tx_sync {
+                        let _ = self.store.sync_half_log();
+                    }
                     // 5.5.1 reports a broker send failure as the response-level
                     // Status only (no entries).
                     return Ok(Response::new(messaging::SendMessageResponse {
@@ -1588,6 +1593,17 @@ impl MessagingService for MessagingSvc {
                         entries: Vec::new(),
                     }));
                 }
+            }
+        }
+        if deferred_tx_sync {
+            if let Err(err) = self.store.sync_half_log() {
+                return Ok(Response::new(messaging::SendMessageResponse {
+                    status: Some(grpc_status(
+                        messaging::Code::InternalServerError,
+                        err.to_string(),
+                    )),
+                    entries: Vec::new(),
+                }));
             }
         }
         Ok(Response::new(messaging::SendMessageResponse {

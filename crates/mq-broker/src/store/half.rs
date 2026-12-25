@@ -3,7 +3,25 @@
 use super::*;
 
 impl BrokerStore {
-    pub fn prepare_half(&self, mut msg: StoredMessage) -> Result<StoredMessage> {
+    pub fn prepare_half(&self, msg: StoredMessage) -> Result<StoredMessage> {
+        self.prepare_half_mode(msg, true)
+    }
+
+    /// Prepare half messages in one gRPC request. Event bytes are appended for
+    /// every message and flushed once by `sync_half_log` before the response is
+    /// acknowledged, so each returned receipt is still backed by fsynced data.
+    pub fn prepare_half_deferred(&self, msg: StoredMessage) -> Result<StoredMessage> {
+        self.prepare_half_mode(msg, false)
+    }
+
+    pub fn sync_half_log(&self) -> Result<()> {
+        if let Some(log) = &self.half_log {
+            log.lock().unwrap().sync()?;
+        }
+        Ok(())
+    }
+
+    fn prepare_half_mode(&self, mut msg: StoredMessage, sync_event: bool) -> Result<StoredMessage> {
         if msg.queue_id < 0 || msg.queue_id >= self.queue_nums() {
             msg.queue_id = 0;
         }
@@ -13,7 +31,11 @@ impl BrokerStore {
         if let Some(existing) = self.half.read().unwrap().get(&msg.msg_id) {
             return Ok(existing.msg.clone());
         }
-        self.persist_half_event(&msg, "prepared", created_at_ms)?;
+        if sync_event {
+            self.persist_half_event(&msg, "prepared", created_at_ms)?;
+        } else {
+            self.append_half_event(&msg, "prepared", created_at_ms)?;
+        }
         let mut half_msg = msg.clone();
         half_msg.topic = mq_txn::HALF_TOPIC.to_string();
         half_msg.queue_id = 0;
@@ -112,24 +134,37 @@ impl BrokerStore {
         // in-memory queue below still drives the actual delivery.
         let delay_ms = (due_at_ms - mq_common::now_ms()).max(0);
         let level = schedule_level_for_delay_ms(delay_ms);
-        let mut properties = msg.properties.clone();
-        for (key, value) in [
-            ("REAL_TOPIC", msg.topic.clone()),
-            ("REAL_QUEUE_ID", msg.queue_id.to_string()),
-            ("DELAY_LEVEL", level.to_string()),
-        ] {
-            properties.push_str(key);
-            properties.push('\u{1}');
-            properties.push_str(&value);
-            properties.push('\u{2}');
-        }
+        let mut properties = String::with_capacity(
+            msg.properties.len() + msg.topic.len() + 80,
+        );
+        properties.push_str(&msg.properties);
+        properties.push_str("REAL_TOPIC\u{1}");
+        properties.push_str(&msg.topic);
+        properties.push('\u{2}');
+        use std::fmt::Write as _;
+        let _ = write!(
+            properties,
+            "REAL_QUEUE_ID\u{1}{}\u{2}DELAY_LEVEL\u{1}{}\u{2}",
+            msg.queue_id, level
+        );
         let scheduled = StoredMessage {
+            msg_id: msg.msg_id.clone(),
             topic: SCHEDULE_TOPIC.to_string(),
             queue_id: level - 1,
             queue_offset: 0,
             physical_offset: 0,
+            sys_flag: msg.sys_flag,
+            flag: msg.flag,
+            born_timestamp: msg.born_timestamp,
+            born_host: msg.born_host,
+            born_port: msg.born_port,
+            store_timestamp: msg.store_timestamp,
+            store_host: msg.store_host,
+            store_port: msg.store_port,
+            reconsume_times: msg.reconsume_times,
+            prepared_transaction_offset: msg.prepared_transaction_offset,
+            body: msg.body.clone(),
             properties,
-            ..msg.clone()
         };
         let _ = self.append(scheduled);
         #[cfg(feature = "rocksdb")]
@@ -274,11 +309,13 @@ impl BrokerStore {
         let Some(log) = &self.delay_log else {
             return;
         };
-        let event = DelayEvent {
-            msg: msg.clone(),
-            due_at_ms,
-            state: state.to_string(),
-        };
+        #[derive(serde::Serialize)]
+        struct DelayEventRef<'a> {
+            msg: &'a StoredMessage,
+            due_at_ms: i64,
+            state: &'a str,
+        }
+        let event = DelayEventRef { msg, due_at_ms, state };
         if let Ok(payload) = serde_json::to_vec(&event) {
             let mut log = log.lock().unwrap();
             let _ = log.append(&payload);
@@ -374,19 +411,10 @@ impl BrokerStore {
         state: &str,
         created_at_ms: i64,
     ) -> Result<()> {
-        let Some(log) = &self.half_log else {
-            return Ok(());
-        };
-        let event = HalfEvent {
-            msg: msg.clone(),
-            state: state.to_string(),
-            created_at_ms,
-        };
-        let payload = serde_json::to_vec(&event)
-            .map_err(|e| MqError::Store(format!("encode half event: {e}")))?;
-        let mut log = log.lock().unwrap();
-        log.append(&payload)?;
-        log.sync()?;
+        self.append_half_event(msg, state, created_at_ms)?;
+        if let Some(log) = &self.half_log {
+            log.lock().unwrap().sync()?;
+        }
         if state != "prepared" {
             self.op_done.write().unwrap().insert(msg.msg_id.clone());
             if let Some(op_log) = &self.op_log {
@@ -415,6 +443,27 @@ impl BrokerStore {
                 self.append_internal(op_msg, true)?;
             }
         }
+        Ok(())
+    }
+
+    /// Serialize and append a half event without forcing a device sync.
+    pub(super) fn append_half_event(
+        &self,
+        msg: &StoredMessage,
+        state: &str,
+        created_at_ms: i64,
+    ) -> Result<()> {
+        let Some(log) = &self.half_log else {
+            return Ok(());
+        };
+        let event = HalfEvent {
+            msg: msg.clone(),
+            state: state.to_string(),
+            created_at_ms,
+        };
+        let payload = serde_json::to_vec(&event)
+            .map_err(|e| MqError::Store(format!("encode half event: {e}")))?;
+        log.lock().unwrap().append(&payload)?;
         Ok(())
     }
 }

@@ -6,7 +6,7 @@
 > 同时提供 **5.x gRPC** 接口；内置 CommitLog/ConsumeQueue 存储、事务/延时/重试/顺序消息、
 > **Broker Raft 三副本复制**、TC（事务协调）三副本、Kubernetes 部署资产与可观测性。
 
-- **版本**：`2.19.163`（2.x GA，5.5.1 功能面见 [docs/285](docs/285-2.19.163-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
+- **版本**：`2.19.164`（2.x GA，5.5.1 功能面见 [docs/286](docs/286-2.19.164-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
 - **测试**：`cargo test --workspace` → **471 passed / 0 failed**；fmt/clippy 干净
 - **功能矩阵**：官方 4.9.8 Remoting **38/38**、5.5.1 Remoting **38/38**、5.2.2 gRPC **8/8**、5.5.1 gRPC 客户端 5.0.5 **8/8** (lite skipped on 5.0.5)
 - **集群**：Broker Raft 三副本（日志/快照/组提交/连接复用）、仅 leader 注册 namesrv、
@@ -24,14 +24,16 @@
   - 异步分类型：MIXED 109,777(batch64)通过；FIFO c24/batch256三次
     101,475 / 98,972 / 102,080，中位 **101,475 >99k**；PRIORITY c24/batch256三次
     100,721 / 99,347 / 102,107，中位 **100,721 >99k**；两者均2/3次过门槛，
-    按中位通过但各有1次低值；DELAY最佳53,156(batch32)未达；
-  - TRANSACTION半消息prepare约294/292 TPS、LITE Go优化后中位28,790/27,322，均未达；
-    LITE 2.19.163采用bind+LMQ影子的单次CommitLog写入与低分配shadow构造，
+    按中位通过但各有1次低值；DELAY优化后异步55,363/54,841（均值55,102，基线53,156），
+    同步28,985/27,467未证明改善，仍远低于99k/43k；
+  - TRANSACTION半消息prepare deferred-fsync后异步7,036（基线294）、同步5,969（基线292），
+    约23.9×/20.4×提升但仍低于99k/43k；LITE Go优化后中位28,790/27,322，均未达；
+    LITE 2.19.164采用bind+LMQ影子的单次CommitLog写入与低分配shadow构造，
     相对基线27,210/25,773中位提升约5.8%/6.0%，三次原始值见docs/114 §21；
   - TRANSACTION只测prepare，不含commit/rollback；全部行failed=0；
   - 完整高门槛分表、失败数、batch延迟与API口径见
-    [docs/285 §2](docs/285-2.19.163-发布说明.md)、[docs/114 §20](docs/114-多语言客户端验证.md)。
-    业务代码更新为2.19.163（LITE双记录单写优化）；分表见docs/114 §21。
+    [docs/286 §2](docs/286-2.19.164-发布说明.md)、[docs/114 §20](docs/114-多语言客户端验证.md)。
+    业务代码更新为2.19.164（LITE、DELAY、TRANSACTION专项优化）；见docs/114 §21–§22。
 - **历史 Kiri/WSL 干净复测**：2.19.154 采纳“保留 Remoting binary 响应编码”修复：此前协议层
   默认 binary，但连接层把响应强制改回请求类型，实际抵消了该优化。Kiri 四轮交错 A/B
   中候选每一轮 async/sync 均高于同轮 HEAD；候选 12 个样本中位 async **18,499** 对
@@ -99,7 +101,7 @@
   `Producer::batch_send`、BATCH_SIZE=32、1KiB；异步16并发批量请求中位 **98,135 TPS
   > 40k**，同步单请求顺序await中位 **43,360 TPS > 32k**，六次failed=0
   （[docs/114 §16](docs/114-多语言客户端验证.md)；明确是批量API口径）。
-- **仓库**：`zhangmingze1913/mq-rust`（`main`），版本 `2.19.163`（tag/release `v2.19.163`）
+- **仓库**：`zhangmingze1913/mq-rust`（`main`），版本 `2.19.164`（tag/release `v2.19.164`）
 - **当前事实源**：版本/测试数以本文件、[docs/20](docs/20-交付索引.md) 与最新发布说明为准；历史发布、审计、性能文档中的旧测试数/版本是当时快照。
 
 ---
@@ -218,7 +220,7 @@ Producer / Consumer（RocketMQ Java SDK 4.9.8 / 5.x gRPC）
 ### 4.1 Docker Compose
 
 ```bash
-docker build -f deploy/Dockerfile -t mq-rust:2.19.163 .
+docker build -f deploy/Dockerfile -t mq-rust:2.19.164 .
 docker compose -f deploy/docker-compose.lite.yml up -d   # namesrv + broker + 3×TC
 ```
 
@@ -345,7 +347,7 @@ Broker 支持 `--config-file broker.properties` 或命令行参数（完整列�
 
 | 端点 | 用途 |
 |---|---|
-| `GET /version` | `{"service":"mq-broker","version":"2.19.163"}` |
+| `GET /version` | `{"service":"mq-broker","version":"2.19.164"}` |
 | `GET /health` / `GET /ready` | 存活 / 就绪（`/ready` 仅 leader 200） |
 | `GET /stats` | Broker 统计、topic 明细、消费统计 |
 | `GET /replica` | 复制/ACK 状态 |
@@ -435,7 +437,7 @@ scripts/k8s-kind-pvc.sh                    kind PVC + 杀 broker 追平
 | 集群默认持久性/吞吐 | 默认 interval=0 持久化约 70 sync TPS；高性能需显式 10ms 刷盘窗口（主机断电最多丢该窗口） |
 | p999 | 集群偶发 ≤1.4s 尖峰（写回抖动），未导致失败；长跑 p99 已达标 |
 | Kubernetes | kind 三节点 + required anti-affinity + local-path PVC 已验证；生产请按集群 StorageClass 与 anti-affinity 策略调整 |
-| 版本 | `2.19.163`（见 [docs/285](docs/285-2.19.163-发布说明.md)） |
+| 版本 | `2.19.164`（见 [docs/286](docs/286-2.19.164-发布说明.md)） |
 
 ## 10. 目录结构
 
@@ -488,7 +490,7 @@ R718–R880 存储格式、迁移、容器与性能；R881–R1002 异步优化�
 业务准确性演练、kind/PVC 验证与 1.0 发布。逐轮证据见 `docs/rounds/` 与
 [docs/49-历史轮次索引](docs/49-历史轮次索引.md)。
 
-本项目已按 docs/32 的四项门槛发布 1.0.0，当前版本为 **2.19.163**（5.5.1 功能面见 [docs/285](docs/285-2.19.163-发布说明.md)）。1.0.0 的发布说明需记录两个运维事项：
+本项目已按 docs/32 的四项门槛发布 1.0.0，当前版本为 **2.19.164**（5.5.1 功能面见 [docs/286](docs/286-2.19.164-发布说明.md)）。1.0.0 的发布说明需记录两个运维事项：
 broker readiness 使用 TCP 10921（`/ready` 仅用于 leader 感知探针）；
 集群性能模式需显式设置 `MQ_RAFT_FSYNC_INTERVAL_MS=10`，默认持久化模式约 70 sync TPS。
 

@@ -1406,6 +1406,19 @@ admin 配置生效。
 - 原生测试：broker lib lite 1 passed；grpc_messaging lite 4 passed（订阅过滤、
   offset reset、bind-topic隔离、recall/lite订阅同步）。业务版本2.19.163，进程/数据已清理。
 
+## 99. 2.19.164 TRANSACTION同请求合并fsync与DELAY低分配序列化
+
+- TRANSACTION `prepare_half_deferred`：每条半消息仍append prepared事件并持久化half消息，
+  但同一SendMessageRequest末尾统一`half_log.sync()`一次后才返回回执（原每条fsync）；
+  错误返回前也sync，单条/commit/rollback仍立即sync。官方Rust batch_send：
+  异步c16/batch32/32000从294→7,036 TPS（约23.9×，原c16超时现failed=0）；
+  同步c1/batch32从292→5,969 TPS（约20.4×）；仍低于99k/43k，只测半消息prepare。
+- DELAY借用DelayEventRef序列化避免整条clone；SCHEDULE properties一次容量+write!、
+  显式构造scheduled避免深clone。异步c16/batch32/64000基线53,156→55,363/54,841
+  （均值55,102，约+3.7%）；同步c1/batch64基线29,822→28,985/27,467，未证明同步收益。
+- 原生测试：half 4 passed（WAL恢复/提交/过期等）、delay 2 passed（WAL reopen/level）；
+  全部压测failed=0。业务版本2.19.164；进程/数据已清理，负收益或无改善不夸大。
+
 ## 89. 2.19.154 SEND 响应 extFields 静态 key + Vec（采纳）
 
 - 背景：`SendMessageResponse.apply_owned` 每条 SEND 用 BTreeMap 插入
