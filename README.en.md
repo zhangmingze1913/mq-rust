@@ -8,7 +8,7 @@
 > messages, **three-replica Broker Raft replication**, a three-replica TC
 > (transaction coordinator), Kubernetes assets and observability.
 
-- **Version**: `2.19.154` (2.x GA; 5.5.1 surface in [docs/276](docs/276-2.19.154-发布说明.md); 1.0.0 history in [docs/32](docs/32-1.0-checklist.md))
+- **Version**: `2.19.155` (2.x GA; 5.5.1 surface in [docs/277](docs/277-2.19.155-发布说明.md); 1.0.0 history in [docs/32](docs/32-1.0-checklist.md))
 - **Tests**: `cargo test --workspace` → **471 passed / 0 failed**; fmt/clippy clean
 - **Client matrices**: official 4.9.8 Remoting **38/38**, 5.5.1 Remoting **38/38**;
   official 5.2.2 gRPC **8/8**, RocketMQ 5.5.1's gRPC client 5.0.5 **8/8** (lite skipped on 5.0.5)
@@ -17,14 +17,24 @@
   three-node kind with required anti-affinity and PVC catch-up validated
 - **Acceptance**: `scripts/acceptance.sh quick|full|docker`; quick covers the gate,
   4.x/5.x SDKs, lazy startup and the admin smoke
-- **Performance (clean re-runs)**: 2.19.154 adopts the remoting binary-response encoding
+- **Performance (native-machine acceptance, 2026-12-25)**: on a physical Windows 10 Pro
+  host (8 logical CPUs / 15.73GB RAM; no WSL, Kiri or Docker), mq-broker and mq-namesrv
+  were built natively and stressed with the official `apache/rocketmq-clients` Go client
+  (pin `4dc481dc`):
+  - sync 20k / 8 concurrency / 1KiB: 21,834 / 21,574 / 20,855 TPS, median **21,574 > 13k**;
+  - async 100k / 128 in-flight / 1KiB: **30,969 / 30,998 TPS** (one 50k run at 30,432),
+    median **30,969 > 28k**;
+  - all six runs had failed=0; each run stopped the native processes and removed
+    store/log data before restarting.
+  See [docs/277](docs/277-2.19.155-发布说明.md) and [docs/114 §13](docs/114-多语言客户端验证.md).
+- **Historical Kiri/WSL clean re-runs**: 2.19.154 adopts the remoting binary-response encoding
   fix: the protocol layer already defaulted responses to binary, but the connection
   forced them back to the request encoding, cancelling the optimization. Across four
   interleaved Kiri A/B rounds every candidate async and sync median beat its paired HEAD;
   the 12-sample candidate median was async **18,499** vs **15,229** (+21.5%), sync
   **6,732** vs **6,337** (+6.2%), with eight suites at failed=0
   (see [docs/117 §67](docs/117-gRPC并发CQ顺序与全链路压测.md)). Absolute results on the
-  currently slow host remain below sync>13k, so the objective stays active; the best
+  then-slow host remain below sync>13k, so that phase stayed active; the best
   clean historical 2.19.129 suite was async 28,297 / sync 10,947. Release 2.19.133
   re-tested mmap CommitLog, in-thread index-log buffering, single-buffer frame encoding
   and inline response writing with isolated builds; none delivered a stable win on both
@@ -90,7 +100,11 @@
   business code: send **12,271 TPS** (failed=0), recv **2,699 TPS**
   (unique/ACK=100,000), passed=true. Release 2.19.153 re-ran 20k/32 on cumulative
   2.19.152 code: send **13,422 TPS**, recv **4,325 TPS**, unique/ACK=20,000, failed=0.
-- **Repository**: `zhangmingze1913/mq-rust` (`main`), version `2.19.154` (tag/release `v2.19.154`; the tag
+- **Official GitHub Go client (physical-machine acceptance)**: Go pin `4dc481dc` from
+  `apache/rocketmq-clients` stressed the natively built 2.19.154 server; sync 20k/8
+  median **21,574 TPS > 13k**, async 100k/128 in-flight median **30,969 TPS > 28k**,
+  all failed=0 ([docs/114 §13](docs/114-多语言客户端验证.md)).
+- **Repository**: `zhangmingze1913/mq-rust` (`main`), version `2.19.155` (tag/release `v2.19.155`; the tag
   is created by the release process)
 - **Current facts**: the version/test count come from this file, [docs/20](docs/20-交付索引.md)
   and the latest release notes; older numbers in historical release/audit/benchmark docs are snapshots.
@@ -212,7 +226,7 @@ Design docs: [00-project overview](docs/00-项目总览.md), [06-technical archi
 ### 4.1 Docker Compose
 
 ```bash
-docker build -f deploy/Dockerfile -t mq-rust:2.19.154 .
+docker build -f deploy/Dockerfile -t mq-rust:2.19.155 .
 docker compose -f deploy/docker-compose.lite.yml up -d   # namesrv + broker + 3×TC
 ```
 
@@ -343,7 +357,7 @@ Admin port (`--admin-listen`) and metrics port (`--metrics-listen`):
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /version` | `{"service":"mq-broker","version":"2.19.154"}` |
+| `GET /version` | `{"service":"mq-broker","version":"2.19.155"}` |
 | `GET /health` / `GET /ready` | liveness / readiness (`/ready` returns 200 only on the leader) |
 | `GET /stats` | broker statistics, topic detail, consumer statistics |
 | `GET /replica` | replication/ACK state |
@@ -435,7 +449,7 @@ Cluster (3 brokers + namesrv, fixed CPUs, performance mode
 | Cluster default durability/throughput | default interval=0 durable mode about 70 sync TPS; high performance needs an explicit 10 ms flush window (host power loss can lose that window) |
 | p999 | occasional cluster spikes ≤1.4 s (writeback jitter), no failures observed; long-run p99 meets the gate |
 | Kubernetes | three-node kind + required anti-affinity + local-path PVC validated; adjust StorageClass and anti-affinity for production |
-| Version | `2.19.154` (see [docs/276](docs/276-2.19.154-发布说明.md)) |
+| Version | `2.19.155` (see [docs/277](docs/277-2.19.155-发布说明.md)) |
 
 ## 10. Repository layout
 
@@ -491,7 +505,7 @@ optimization, cluster replication/connection pooling, p999 tuning, business-accu
 drills, kind/PVC validation and the 1.0 release. Round evidence: `docs/rounds/` and
 [docs/49-history index](docs/49-历史轮次索引.md).
 
-The project released 1.0.0 against the four gates in docs/32; the current version is **2.19.154** (5.5.1 surface in [docs/276](docs/276-2.19.154-发布说明.md)). Two operational
+The project released 1.0.0 against the four gates in docs/32; the current version is **2.19.155** (5.5.1 surface in [docs/277](docs/277-2.19.155-发布说明.md)). Two operational
 notes belong in the release notes: broker readiness uses TCP 10921 (`/ready` is a
 leader-only probe), and the cluster performance mode requires
 `MQ_RAFT_FSYNC_INTERVAL_MS=10` (the default durable mode is about 70 sync TPS).

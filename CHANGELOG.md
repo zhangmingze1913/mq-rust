@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.19.155 — 2026-12-25 (tag `v2.19.155`)
+
+- 当前 Windows 10 Pro 实体机（8逻辑CPU/15.73GB，原生进程，无 WSL/Kiri/Docker）用官方
+  Apache RocketMQ Go 客户端 pin 4dc481dc 压测原生编译的 2.19.154 server，1KiB gRPC：
+  - 同步 20k/8 并发：21,834 / 21,574 / 20,855 TPS，中位 21,574 > 13k；
+  - 异步 100k/128 in-flight：30,969 / 30,998 TPS（另50k/128为30,432），中位 30,969 > 28k；
+  - 六次 failed=0；每次测量前停止进程、删除 store/log 后重启；
+- 原生 Rust/GCC/Go 工具链构建通过；本轮无业务代码改动，记录实体机验收与版本同步。
+
 ## 2.19.154 — 2026-12-25 (tag `v2.19.154`)
 
 - 为 SEND 响应增加 broker-only `fast_response_ext: Vec<(&'static str,String)>`；

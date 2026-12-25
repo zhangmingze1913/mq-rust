@@ -6,18 +6,26 @@
 > 同时提供 **5.x gRPC** 接口；内置 CommitLog/ConsumeQueue 存储、事务/延时/重试/顺序消息、
 > **Broker Raft 三副本复制**、TC（事务协调）三副本、Kubernetes 部署资产与可观测性。
 
-- **版本**：`2.19.154`（2.x GA，5.5.1 功能面见 [docs/276](docs/276-2.19.154-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
+- **版本**：`2.19.155`（2.x GA，5.5.1 功能面见 [docs/277](docs/277-2.19.155-发布说明.md)；1.0.0 历史见 [docs/32](docs/32-1.0-checklist.md)）
 - **测试**：`cargo test --workspace` → **471 passed / 0 failed**；fmt/clippy 干净
 - **功能矩阵**：官方 4.9.8 Remoting **38/38**、5.5.1 Remoting **38/38**、5.2.2 gRPC **8/8**、5.5.1 gRPC 客户端 5.0.5 **8/8** (lite skipped on 5.0.5)
 - **集群**：Broker Raft 三副本（日志/快照/组提交/连接复用）、仅 leader 注册 namesrv、
   故障切换无已确认消息丢失；kind 三节点 + required anti-affinity + PVC 追平已验证
 - **验收**：`scripts/acceptance.sh quick|full|docker`；quick 含 gate、4.x/5.x SDK、lazy、admin smoke
-- **性能（干净复测）**：2.19.154 采纳“保留 Remoting binary 响应编码”修复：此前协议层
+- **性能（实体机原生验收，2026-12-25）**：Windows 10 Pro 实体机（8 逻辑 CPU / 15.73GB RAM，
+  不使用 WSL/Kiri/Docker），原生编译 mq-broker/mq-namesrv，使用官方
+  `apache/rocketmq-clients` Go 客户端（pin `4dc481dc`）压测：
+  - 同步 20k / 8 并发 / 1KiB：21,834 / 21,574 / 20,855 TPS，中位 **21,574 > 13k**；
+  - 异步 100k / 128 in-flight / 1KiB：**30,969 / 30,998 TPS**（另 50k 一次 30,432），
+    中位 **30,969 > 28k**；
+  - 六次测量全部 failed=0，每次测量前停止进程并删除 store/log 后重启。
+  详见 [docs/277](docs/277-2.19.155-发布说明.md)、[docs/114 §13](docs/114-多语言客户端验证.md)。
+- **历史 Kiri/WSL 干净复测**：2.19.154 采纳“保留 Remoting binary 响应编码”修复：此前协议层
   默认 binary，但连接层把响应强制改回请求类型，实际抵消了该优化。Kiri 四轮交错 A/B
   中候选每一轮 async/sync 均高于同轮 HEAD；候选 12 个样本中位 async **18,499** 对
   HEAD **15,229**（+21.5%），sync **6,732** 对 **6,337**（+6.2%），8 次套件 failed=0
   （见 [docs/117 §67](docs/117-gRPC并发CQ顺序与全链路压测.md)）。当前宿主降速下绝对值
-  仍未达 sync>13k，目标 active；2.19.129 最佳干净标准套件历史值为 async 28,297 /
+  仍未达 sync>13k，当时目标保持 active（现已由实体机原生验收达成）；2.19.129 最佳干净标准套件历史值为 async 28,297 /
   sync 10,947。2.19.134 另采纳轻量 SEND 字段解析：移除每条消息对
   `producerGroup/defaultTopic/brokerName` 等未使用字段的克隆，服务端 parse 阶段
   约 2.90µs→1.98µs（-32%），4 个 fresh-VM 候选套件 failed=0；jemalloc 全局分配器
@@ -70,7 +78,11 @@
   （failed=0）、recv **2,699 TPS**（unique/ACK=100,000），`passed=true`；
   2.19.153 对累计 2.19.152 代码重跑 20k/32：send **13,422 TPS**、recv
   **4,325 TPS**，unique/ACK=20,000、failed=0。
-- **仓库**：`zhangmingze1913/mq-rust`（`main`），版本 `2.19.154`（tag/release `v2.19.154`）
+- **官方 GitHub Go 客户端（实体机原生验收）**：`apache/rocketmq-clients` Go pin
+  `4dc481dc` 对 Windows 原生编译的 2.19.154 server 做发送压力测试；同步 20k/8 中位
+  **21,574 TPS > 13k**，异步 100k/128 in-flight 中位 **30,969 TPS > 28k**，
+  全部 failed=0（[docs/114 §13](docs/114-多语言客户端验证.md)）。
+- **仓库**：`zhangmingze1913/mq-rust`（`main`），版本 `2.19.155`（tag/release `v2.19.155`）
 - **当前事实源**：版本/测试数以本文件、[docs/20](docs/20-交付索引.md) 与最新发布说明为准；历史发布、审计、性能文档中的旧测试数/版本是当时快照。
 
 ---
@@ -189,7 +201,7 @@ Producer / Consumer（RocketMQ Java SDK 4.9.8 / 5.x gRPC）
 ### 4.1 Docker Compose
 
 ```bash
-docker build -f deploy/Dockerfile -t mq-rust:2.19.154 .
+docker build -f deploy/Dockerfile -t mq-rust:2.19.155 .
 docker compose -f deploy/docker-compose.lite.yml up -d   # namesrv + broker + 3×TC
 ```
 
@@ -316,7 +328,7 @@ Broker 支持 `--config-file broker.properties` 或命令行参数（完整列�
 
 | 端点 | 用途 |
 |---|---|
-| `GET /version` | `{"service":"mq-broker","version":"2.19.154"}` |
+| `GET /version` | `{"service":"mq-broker","version":"2.19.155"}` |
 | `GET /health` / `GET /ready` | 存活 / 就绪（`/ready` 仅 leader 200） |
 | `GET /stats` | Broker 统计、topic 明细、消费统计 |
 | `GET /replica` | 复制/ACK 状态 |
@@ -406,7 +418,7 @@ scripts/k8s-kind-pvc.sh                    kind PVC + 杀 broker 追平
 | 集群默认持久性/吞吐 | 默认 interval=0 持久化约 70 sync TPS；高性能需显式 10ms 刷盘窗口（主机断电最多丢该窗口） |
 | p999 | 集群偶发 ≤1.4s 尖峰（写回抖动），未导致失败；长跑 p99 已达标 |
 | Kubernetes | kind 三节点 + required anti-affinity + local-path PVC 已验证；生产请按集群 StorageClass 与 anti-affinity 策略调整 |
-| 版本 | `2.19.154`（见 [docs/276](docs/276-2.19.154-发布说明.md)） |
+| 版本 | `2.19.155`（见 [docs/277](docs/277-2.19.155-发布说明.md)） |
 
 ## 10. 目录结构
 
@@ -459,7 +471,7 @@ R718–R880 存储格式、迁移、容器与性能；R881–R1002 异步优化�
 业务准确性演练、kind/PVC 验证与 1.0 发布。逐轮证据见 `docs/rounds/` 与
 [docs/49-历史轮次索引](docs/49-历史轮次索引.md)。
 
-本项目已按 docs/32 的四项门槛发布 1.0.0，当前版本为 **2.19.154**（5.5.1 功能面见 [docs/276](docs/276-2.19.154-发布说明.md)）。1.0.0 的发布说明需记录两个运维事项：
+本项目已按 docs/32 的四项门槛发布 1.0.0，当前版本为 **2.19.155**（5.5.1 功能面见 [docs/277](docs/277-2.19.155-发布说明.md)）。1.0.0 的发布说明需记录两个运维事项：
 broker readiness 使用 TCP 10921（`/ready` 仅用于 leader 感知探针）；
 集群性能模式需显式设置 `MQ_RAFT_FSYNC_INTERVAL_MS=10`，默认持久化模式约 70 sync TPS。
 

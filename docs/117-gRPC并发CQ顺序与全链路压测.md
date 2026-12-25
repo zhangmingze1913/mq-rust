@@ -1269,6 +1269,21 @@ admin 配置生效。
   未影响 gRPC 路径；本轮无业务代码改动，发布2.19.153仅记录回归；
 - 标准 Java Remoting 套件 sync>13k 尚未稳定达到，目标保持 active。
 
+## 90. 2.19.155 当前实体机原生 Windows Go 官方客户端验收（不使用 VM/容器）
+
+- 新目标要求当前实体机、不使用 VM 或容器；本轮全部使用 Windows 原生进程：
+  namesrv/broker 由 `target-native/release/*.exe` 直接启动，未调用 WSL/Kiri/Docker；
+- 环境：Windows 10 Pro19045、8逻辑CPU、15.73GB RAM；原生 GNU Rust1.101.0 + WinLibs
+  GCC16.2 构建 release。官方 Go client pin `4dc481dc...`、Go1.27.5 windows/amd64；
+  外部 harness 仅适配客户端 logger 路径（不改发送/协议逻辑）；
+- 每次测量前停止进程、删除 native-bench store/log 后重启；发送 gRPC 明文 1KiB：
+  - 同步 20k/8：21,834 / 21,574 / 20,855 TPS，中位 **21,574**；
+  - 异步 100k/128 in-flight：30,969 / 30,998 TPS；另50k/128为30,432；中位 **30,969**；
+  - 六次全部 failed=0，**async 30,969 > 28k、sync 21,574 > 13k，实体机原生门槛达成**；
+  - 异步64 in-flight探索两次28,968/27,188，不稳定，最终采用128 in-flight并三次确认；
+- 本轮无业务代码改动，业务代码保持2.19.154；发布2.19.155记录实体机原生验收与版本同步；
+  实验进程/数据/日志已清理；此前的 WSL/Kiri 记录保留为历史优化证据。
+
 ## 89. 2.19.154 SEND 响应 extFields 静态 key + Vec（采纳）
 
 - 背景：`SendMessageResponse.apply_owned` 每条 SEND 用 BTreeMap 插入
